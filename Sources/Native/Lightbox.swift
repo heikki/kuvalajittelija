@@ -23,6 +23,7 @@ struct Lightbox: View {
     /// Closes the lightbox. The caller first scrolls the page so that the small copy is in view.
     let close: () -> Void
     @Environment(\.photoNamespace) private var ns
+    @Environment(\.textScale) private var scale
     @State private var big: NSImage?
     @State private var moving = false
     @FocusState private var focused: Bool
@@ -39,16 +40,16 @@ struct Lightbox: View {
                 VStack(spacing: 10) {
                     photoView(photo)
                     Text(title(photo))
-                        .font(.system(size: 15))
+                        .font(.scaled(15, .regular, scale))
                         .foregroundStyle(.white)
                     Text(caption(photo))
-                        .font(.system(size: 17).italic())
+                        .font(.scaled(17, .regular, scale).italic())
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 700)
+                        .frame(maxWidth: 700 * scale)
                     if moving {
                         MovePicker(photo: photo, store: store) { moving = false; close() }
-                            .frame(width: 480)
+                            .frame(width: 480 * scale)
                     } else {
                         Button("Siirrä albumiin…") { moving = true }
                             .keyboardShortcut("m", modifiers: [])
@@ -175,6 +176,7 @@ struct MovePicker: View {
     let photo: String
     let store: Store
     let done: () -> Void
+    @Environment(\.textScale) private var scale
     @State private var query = ""
     @FocusState private var focused: Bool
 
@@ -204,7 +206,7 @@ struct MovePicker: View {
         VStack(spacing: 6) {
             TextField("Hae albumia, esim. rippi", text: $query)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 16))
+                .font(.scaled(16, .regular, scale))
                 .focused($focused)
                 .onAppear { focused = true }
                 .onSubmit { if let first = options.first { choose(first.id) } }
@@ -213,6 +215,7 @@ struct MovePicker: View {
                     ForEach(options) { o in
                         Button { choose(o.id) } label: {
                             Text(o.text)
+                                .font(.scaled(13, .regular, scale))
                                 .fontWeight(o.id == now ? .bold : .regular)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 8)
