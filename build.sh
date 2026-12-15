@@ -38,7 +38,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Web"
 cp "$SRC"/Web/* "$APP/Contents/Resources/Web/"
 [[ -f $SRC/Resources/AppIcon.icns ]] && cp "$SRC/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 "$SRC"/Sources/**/*.swift \
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos27.0 "$SRC"/Sources/**/*.swift \
   -o "$APP/Contents/MacOS/Kuvalajittelija"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -54,7 +54,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>27.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSPhotoLibraryUsageDescription</key><string>Kuvalajittelija lukee albumien kuvat ja luo niistä uusia albumeja.</string>

@@ -1,0 +1,49 @@
+import AppKit
+import Photos
+
+/// Gets the images of the photos from the Photos library for the native view.
+/// Photos keeps its own small copies, so the small images come fast. A cache keeps the images that the view used.
+@MainActor
+final class PhotoImages {
+    let project: Project
+    private let manager = PHCachingImageManager()
+    private let cache = NSCache<NSString, NSImage>()
+
+    init(project: Project) {
+        self.project = project
+        cache.countLimit = 3000
+    }
+
+    /// The pixel size of a request. Two sizes keep the cache small: one for the strips, one for a big view.
+    static func pixels(for points: CGFloat) -> CGFloat { points * 2 <= 400 ? 400 : 2000 }
+
+    /// Gives the image of a photo for the given size in points.
+    /// A file in the project folder is used only when the library does not give the photo.
+    func image(_ photo: String, points: CGFloat) async -> NSImage? {
+        let px = Self.pixels(for: points)
+        let key = "\(Int(px))/\(photo)" as NSString
+        if let image = cache.object(forKey: key) { return image }
+        var image: NSImage?
+        if [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
+           let id = project.ids[photo], let asset = Library.asset(id) {
+            image = await request(asset, pixels: px)
+        }
+        if image == nil { image = NSImage(contentsOf: px <= 400 ? project.thumb(photo) : project.big(photo)) }
+        if let image { cache.setObject(image, forKey: key) }
+        return image
+    }
+
+    private func request(_ asset: PHAsset, pixels: CGFloat) async -> NSImage? {
+        let options = PHImageRequestOptions()
+        // The high quality mode calls the handler one time only.
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+        let size = CGSize(width: pixels, height: pixels)
+        return await withCheckedContinuation { done in
+            manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFit, options: options) { image, _ in
+                done.resume(returning: image)
+            }
+        }
+    }
+}

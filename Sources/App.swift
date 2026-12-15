@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Photos
 import UniformTypeIdentifiers
 import Vision
@@ -18,6 +19,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     var web: WKWebView!
     let project = Project.current()
     var busy = false
+    lazy var store = Store(project: project)
+    lazy var images = PhotoImages(project: project)
+    lazy var nativeView = NSHostingView(rootView: TimelineView(store: store, images: images))
+    let nativeItem = NSMenuItem(title: "Natiivinäkymä", action: #selector(toggleNative), keyEquivalent: "1")
+    /// True when the window shows the native view. KL_NATIVE=1 starts with it.
+    var showsNative = ProcessInfo.processInfo.environment["KL_NATIVE"] != nil || UserDefaults.standard.bool(forKey: "native")
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
@@ -37,6 +44,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Kuvalajittelija"
         window.contentView = web
+        if showsNative { showNative(true) }
         window.setFrameAutosaveName("main")
         if !window.setFrameUsingName("main") { window.center() }
         window.makeKeyAndOrderFront(nil)
@@ -61,7 +69,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             let changed = self.runSync()
             DispatchQueue.main.async {
                 self.busy = false; self.window.subtitle = ""
-                if changed { self.web.reload() }
+                if changed { self.web.reload(); self.store.reload() }
             }
         }
     }
@@ -69,6 +77,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     /// Writes a picture of the page after some seconds. KL_SNAP=<file> starts it, and KL_JS=<code> runs code first.
     func snap(to path: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 4)) {
+            if self.showsNative { self.snapNative(to: path); return }
             let check = ProcessInfo.processInfo.environment["KL_CHECK"] != nil
             let js = check ? "exportPlan()" : ProcessInfo.processInfo.environment["KL_JS"] ?? "document.title"
             self.web.evaluateJavaScript(js) { r, e in
@@ -89,6 +98,18 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
                   }
                 }
             }
+        }
+    }
+
+    /// Writes a picture of the native view. The view gets 2 more seconds for the photos.
+    func snapNative(to path: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            let v = self.nativeView
+            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
+            NSApp.terminate(nil)
         }
     }
 
@@ -140,12 +161,34 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         menu("Muokkaa", [item("Kumoa", Selector(("undo:")), "z"), item("Tee uudelleen", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          item("Leikkaa", #selector(NSText.cut(_:)), "x"), item("Kopioi", #selector(NSText.copy(_:)), "c"),
                          item("Sijoita", #selector(NSText.paste(_:)), "v"), item("Valitse kaikki", #selector(NSText.selectAll(_:)), "a")])
+        nativeItem.target = self
+        menu("Näytä", [nativeItem])
         menu("Ikkuna", [item("Pienennä", #selector(NSWindow.miniaturize(_:)), "m"), item("Sulje", #selector(NSWindow.performClose(_:)), "w")])
         NSApp.mainMenu = main
     }
 
     @objc func showFolder() { NSWorkspace.shared.open(project.folder) }
-    @objc func reload() { web.reload() }
+    @objc func reload() { web.reload(); store.reload() }
+
+    /// Changes the view from the menu. The app keeps the choice for the next start.
+    @objc func toggleNative() {
+        showNative(!showsNative)
+        UserDefaults.standard.set(showsNative, forKey: "native")
+    }
+
+    /// Shows the native view or the review page in the window.
+    /// The native view reads the project files again, because the page can have changed them.
+    func showNative(_ on: Bool) {
+        showsNative = on
+        nativeItem.state = on ? .on : .off
+        if on {
+            store.reload()
+            window.contentView = nativeView
+        } else {
+            web.reload()
+            window.contentView = web
+        }
+    }
 
     func status(_ text: String) {
         DispatchQueue.main.async { self.window.subtitle = text }
@@ -192,7 +235,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             busy = true
             DispatchQueue.global(qos: .userInitiated).async {
                 self.runImport(chosen)
-                DispatchQueue.main.async { self.busy = false; self.window.subtitle = ""; self.web.reload() }
+                DispatchQueue.main.async { self.busy = false; self.window.subtitle = ""; self.web.reload(); self.store.reload() }
             }
         }
     }
