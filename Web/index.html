@@ -176,6 +176,10 @@ body.flat #groups .lz{padding:12px 4px}
 #groups .lz .ph{opacity:1}
 /* Each photo fits in the same square in all states, open or closed, small album or big album. A wide photo keeps its width. */
 body #groups .g.open.big .ph figure img,body #groups .g.open .ph figure img,body #groups .lz.open .ph figure img{width:auto;height:auto;max-width:var(--ts);max-height:var(--ts)}
+/* The year dot sits on the middle of the line of the year number: padding + line height / 2 - dot size / 2. */
+.yl{line-height:31px}
+.yrow:not(.empty) .yl::before{top:14px}
+body.flat .yrow:not(.empty) .yl::before{top:20px}
 </style>
 </head>
 <body>
