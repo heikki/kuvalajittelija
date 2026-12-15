@@ -409,7 +409,7 @@ struct AlbumRow: View {
                 .animation(.easeOut(duration: 0.12), value: isOpen)
         }
         .overlay(alignment: .leading) {
-            if isOpen || targeted { Rectangle().fill(.primary.opacity(targeted ? 0.7 : 1)).frame(width: 3) }
+            if isOpen { Rectangle().fill(.primary).frame(width: 3) }
         }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
