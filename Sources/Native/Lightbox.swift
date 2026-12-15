@@ -1,44 +1,50 @@
 import AppKit
 import SwiftUI
 
-extension EnvironmentValues {
-    /// The namespace of the flight of a photo between its small copy and the lightbox.
-    @Entry var photoNamespace: Namespace.ID? = nil
-}
+/// The coordinate space of the time line. The frames of the small photos and the flight of the lightbox use it.
+let timelineSpace = "timeline"
 
-extension View {
-    /// Joins the view to the flight of a photo, when the view is in a namespace.
-    @ViewBuilder
-    func flight(_ photo: String, _ ns: Namespace.ID?) -> some View {
-        if let ns { matchedGeometryEffect(id: photo, in: ns) } else { self }
-    }
+/// The places of the small photos on the time line. The lightbox flies from and to them.
+/// The class is not observable: a change of a place does not draw the view again.
+final class PhotoFrames {
+    var frames: [String: CGRect] = [:]
 }
 
 /// A large view of one photo over the page. The photo flies from its small copy and back.
+/// The small copy stays in its place under the lightbox.
 /// The arrow keys show the other photos of the same album or loose photo block.
 struct Lightbox: View {
     let store: Store
     let ui: TimelineState
     let images: PhotoImages
-    /// Closes the lightbox. The caller first scrolls the page so that the small copy is in view.
-    let close: () -> Void
-    @Environment(\.photoNamespace) private var ns
+    /// Scrolls the page so that the small copy of a photo is in view. The close flight then lands in view.
+    let reveal: (String) -> Void
     @Environment(\.textScale) private var scale
     @State private var big: NSImage?
     @State private var moving = false
+    /// False at the small copy, true at the full size. The flight animates this value.
+    @State private var open = false
+    /// The free area for the photo, above the texts.
+    @State private var box: CGRect = .zero
     @FocusState private var focused: Bool
 
     var body: some View {
         if let photo = ui.lightbox {
-            ZStack {
+            let image = big ?? images.anyCached(photo)
+            let size = image?.size ?? CGSize(width: 3, height: 2)
+            let start = ui.frames.frames[photo] ?? CGRect(x: box.midX, y: box.midY, width: 1, height: 1)
+            let end = Self.fit(size, in: box)
+            let r = open ? end : start
+            ZStack(alignment: .topLeading) {
                 Rectangle()
                     .fill(.black.opacity(0.85))
                     .background(.ultraThinMaterial)
-                    .ignoresSafeArea()
+                    .opacity(open ? 1 : 0)
                     .onTapGesture { if moving { moving = false } else { close() } }
-                    .transition(.opacity)
                 VStack(spacing: 10) {
-                    photoView(photo)
+                    // The free area for the photo. The photo itself flies in the layer above.
+                    Color.clear
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { box = $0 }
                     Text(title(photo))
                         .font(.scaled(15, .regular, scale))
                         .foregroundStyle(.white)
@@ -56,13 +62,29 @@ struct Lightbox: View {
                     }
                 }
                 .padding(24)
-                .transition(.opacity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(open ? 1 : 0)
+                Group {
+                    if let image {
+                        Image(nsImage: image).resizable().interpolation(.high)
+                    } else {
+                        Rectangle().fill(.quaternary)
+                    }
+                }
+                .frame(width: r.width, height: r.height)
+                .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
+                .position(x: r.midX, y: r.midY)
+                .onTapGesture { if !moving { close() } }
             }
             .focusable()
             .focused($focused)
             .focusEffectDisabled()
-            .onAppear { focused = true }
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end, .escape]) { press in
+            .onAppear {
+                focused = true
+                // Let the layout measure the free area first. Then fly.
+                DispatchQueue.main.async { withAnimation(.smooth(duration: 0.32)) { open = true } }
+            }
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .escape]) { press in
                 key(press, photo) ? .handled : .ignored
             }
             .task(id: "\(images.generation)/\(photo)") {
@@ -72,29 +94,23 @@ struct Lightbox: View {
         }
     }
 
-    /// The photo, as large as the window lets it be, with its own shape.
-    func photoView(_ photo: String) -> some View {
-        GeometryReader { geo in
-            let image = big ?? images.anyCached(photo)
-            let fit = Self.fit(image?.size ?? CGSize(width: 3, height: 2), in: geo.size)
-            Group {
-                if let image {
-                    Image(nsImage: image).resizable().interpolation(.high)
-                } else {
-                    Rectangle().fill(.quaternary)
-                }
-            }
-            .frame(width: fit.width, height: fit.height)
-            .flight(photo, ns)
-            .position(x: geo.size.width / 2, y: geo.size.height / 2)
-            .onTapGesture { if !moving { close() } }
+    /// Flies the photo back to its small copy and then closes the lightbox.
+    func close() {
+        guard let photo = ui.lightbox, open else { return }
+        moving = false
+        reveal(photo)
+        // The scroll moves the small copy. Its new place is known after the next layout.
+        DispatchQueue.main.async {
+            withAnimation(.smooth(duration: 0.26)) { open = false } completion: { ui.lightbox = nil }
         }
     }
 
-    static func fit(_ s: CGSize, in box: CGSize) -> CGSize {
-        guard s.width > 0, s.height > 0, box.width > 0, box.height > 0 else { return .zero }
+    /// The largest rectangle with the shape of the photo in the middle of the box.
+    static func fit(_ s: CGSize, in box: CGRect) -> CGRect {
+        guard s.width > 0, s.height > 0, box.width > 0, box.height > 0 else { return CGRect(x: box.midX, y: box.midY, width: 0, height: 0) }
         let k = min(box.width / s.width, box.height / s.height)
-        return CGSize(width: s.width * k, height: s.height * k)
+        let w = s.width * k, h = s.height * k
+        return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
     }
 
     // MARK: Texts
@@ -138,13 +154,21 @@ struct Lightbox: View {
     // MARK: Keys
 
     /// Arrow: one photo. Shift and arrow: ten photos. Home and End: the first and the last photo.
-    /// Option and arrow: move the photo one place in its album. Escape: close.
+    /// Up and down: the album above or below. Option and arrow: move the photo one place in its album. Escape: close.
     func key(_ press: KeyPress, _ photo: String) -> Bool {
         if press.key == .escape {
             if moving { moving = false } else { close() }
             return true
         }
         guard !moving else { return false }
+        if press.key == .upArrow || press.key == .downArrow {
+            // Up and down: the first photo of the album or loose photo block above or below, in the order of the page.
+            let blocks = ui.blocks(store)
+            guard let b = blocks.firstIndex(where: { $0.contains(photo) }) else { return true }
+            let t = b + (press.key == .downArrow ? 1 : -1)
+            if t >= 0, t < blocks.count, let first = blocks[t].first { ui.lightbox = first }
+            return true
+        }
         let seq = ui.sequence(of: photo, store)
         guard let i = seq.firstIndex(of: photo) else { return false }
         let place = store.sorting.place(of: photo)

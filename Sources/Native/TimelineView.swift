@@ -28,10 +28,17 @@ final class TimelineState {
     var renaming: String?
     /// The photo in the lightbox.
     var lightbox: String?
+    /// The places of the small photos. The lightbox flies from them.
+    @ObservationIgnored let frames = PhotoFrames()
 
     /// Opens the lightbox. The photo flies from its small copy.
     func show(_ photo: String) {
-        withAnimation(.smooth(duration: 0.32)) { lightbox = photo }
+        lightbox = photo
+    }
+
+    /// The albums and the loose photo blocks in the order of the page, with their photos.
+    func blocks(_ store: Store) -> [[String]] {
+        store.timeline.flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } + (d.loose.isEmpty ? [] : [d.loose]) }
     }
 
     /// The photos that the arrow keys go through: the album of the photo, or the loose photos of its decade.
@@ -66,7 +73,6 @@ struct TimelineView: View {
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
     @State private var headers = DecadePositions()
-    @Namespace private var flights
 
     var body: some View {
         let timeline = store.timeline
@@ -102,15 +108,11 @@ struct TimelineView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay {
-            Lightbox(store: store, ui: ui, images: images) {
-                // Show the small copy first. The photo then flies back to a place in view.
-                if let p = ui.lightbox { scroll.scrollTo(Thumbnail.id(p)) }
-                withAnimation(.smooth(duration: 0.26)) { ui.lightbox = nil }
-            }
+            Lightbox(store: store, ui: ui, images: images) { photo in scroll.scrollTo(Thumbnail.id(photo)) }
         }
         }
         .environment(\.textScale, textScale)
-        .environment(\.photoNamespace, flights)
+        .coordinateSpace(.named(timelineSpace))
     }
 }
 
@@ -561,7 +563,6 @@ struct Thumbnail: View {
     /// The state of the time line. A drag preview has none.
     let ui: TimelineState?
     let onDrop: ([String], Bool) -> Void
-    @Environment(\.photoNamespace) private var ns
     @State private var image: NSImage?
     @State private var targeted = false
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
@@ -585,17 +586,13 @@ struct Thumbnail: View {
     var body: some View {
         let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
         Group {
-            // The photo in the lightbox leaves an empty place of the same size. It flies back there.
-            if ui?.lightbox == photo {
-                Color.clear
-            } else if let image {
+            if let image {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
                     .scaleEffect(whole ? 1 : 1.25)
                     .frame(width: fit.width, height: fit.height)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .flight(photo, ui == nil ? nil : ns)
             } else {
                 Rectangle().fill(.quaternary).clipShape(RoundedRectangle(cornerRadius: 6))
             }
@@ -603,6 +600,8 @@ struct Thumbnail: View {
         .frame(width: fit.width, height: fit.height)
         .contentShape(Rectangle())
         .onTapGesture { ui?.show(photo) }
+        // Keep the place of the photo for the flight of the lightbox.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui?.frames.frames[photo] = $0 }
         // The whole photo shows after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
         .onHover { inside in
             hover?.cancel()
