@@ -33,9 +33,6 @@ final class TimelineState {
     @ObservationIgnored var dragging: String?
     /// The dragged photo. Its old place looks empty for the whole drag, so the photo never shows in two places.
     var lifted: String?
-    /// The number of drop targets under the pointer. The targets of a strip and of its album row are nested,
-    /// and the order of their enter and exit calls is not fixed. A count gives the same result in each order.
-    @ObservationIgnored private var targets = 0
     /// True while a photo is dragged. The small photos do not zoom under the pointer then.
     var isDragging = false
     /// The drop targets under the pointer that show a highlight, with their counts. A strip and its album row give the same key.
@@ -49,7 +46,6 @@ final class TimelineState {
     /// Starts the drag of a photo.
     func startDrag(_ photo: String) {
         dragging = photo
-        targets = 0
         lifted = photo
         highlights = [:]
         isDragging = true
@@ -57,23 +53,20 @@ final class TimelineState {
         watchRelease()
     }
 
-    /// Counts a drop target under the pointer and shows its highlight.
-    func lift(_ key: String? = nil) {
+    /// Shows the highlight of a drop target that the pointer enters.
+    func enter(_ key: String? = nil) {
         if let key { withAnimation(ReorderDrop.curve) { highlights[key, default: 0] += 1 } }
-        targets += 1
         watchRelease()
     }
 
-    /// Counts a drop target that the pointer leaves and removes its highlight.
-    func unlift(_ key: String? = nil) {
+    /// Removes the highlight of a drop target that the pointer leaves.
+    func leave(_ key: String? = nil) {
         if let key, let n = highlights[key] { withAnimation(ReorderDrop.curve) { highlights[key] = n > 1 ? n - 1 : nil } }
-        targets = max(0, targets - 1)
     }
 
     /// Ends the drag after a drop.
     func endDrag() {
         dragging = nil
-        targets = 0
         lifted = nil
         highlights = [:]
         isDragging = false
@@ -91,7 +84,6 @@ final class TimelineState {
                 guard let self else { return }
                 self.watch?.invalidate()
                 self.watch = nil
-                self.targets = 0
                 self.lifted = nil
                 self.highlights = [:]
                 self.isDragging = false
@@ -775,18 +767,18 @@ struct PhotoDrop: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { ui.dragging.map(accepts) ?? false }
 
-    /// A target that refuses the photo does not lift it and shows no empty place.
+    /// A target that refuses the photo shows no highlight.
     /// The dragged photo does not change during a drag, so the exit call makes the same choice.
     func dropEntered(info: DropInfo) {
         guard validateDrop(info: info) else { return }
-        ui.lift(key)
+        ui.enter(key)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func dropExited(info: DropInfo) {
         guard validateDrop(info: info) else { return }
-        ui.unlift(key)
+        ui.leave(key)
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -820,7 +812,7 @@ struct ReorderDrop: DropDelegate {
     func validateDrop(info: DropInfo) -> Bool { strip.place != loosePlace && strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
 
     func dropEntered(info: DropInfo) {
-        strip.ui.lift()
+        strip.ui.enter()
         update(info)
     }
 
@@ -830,7 +822,7 @@ struct ReorderDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
-        strip.ui.unlift()
+        strip.ui.leave()
         withAnimation(Self.curve) { preview = nil }
     }
 
