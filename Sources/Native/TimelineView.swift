@@ -816,7 +816,10 @@ struct PhotoStrip: View {
         let layout = isOpen ? AnyLayout(FlowLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
         ScrollView(.horizontal) {
             layout { thumbnails }
+                // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
+                // also an album with only wide photos.
                 .frame(width: isOpen ? width : nil, alignment: .leading)
+                .frame(minHeight: size)
         }
         .scrollPosition($position)
         .scrollIndicators(.never)
