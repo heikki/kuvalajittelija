@@ -812,11 +812,12 @@ struct AlbumRow: View {
                 }
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
+            .padding(.vertical, 12)
             PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
         }
         // The padding is the same in both states, so that the text and the photos stay in place.
-        .padding(.vertical, 12)
+        // The strip has the vertical padding inside its drop target, so the bands above and below the photos act as the strip.
         .padding(.horizontal, 12)
         // The background changes quickly, also when the album opens with a slower animation.
         .background {
@@ -1041,11 +1042,11 @@ struct LooseView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
+            .padding(.vertical, 12)
             PhotoStrip(photos: decade.loose, place: loosePlace, decade: decade.decade, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
         }
         // The padding is the same as the padding of an album, so that the texts are in one line.
-        .padding(.vertical, 12)
         .padding(.horizontal, 12)
         // The background changes quickly, also when the album opens with a slower animation.
         .background {
@@ -1097,6 +1098,8 @@ struct PhotoStrip: View {
     let images: PhotoImages
     let size: Double
     let isOpen: Bool
+    /// The free band above and below the photos. It is a part of the drop target of the strip.
+    var inset: CGFloat = 12
 
     @State private var width: CGFloat = 600
     @State private var position = ScrollPosition(edge: .leading)
@@ -1136,6 +1139,8 @@ struct PhotoStrip: View {
             frame.maxOffset = max(0, v.y)
         }
         .background { Color.clear.id(pageID) }
+        .padding(.vertical, inset)
+        .contentShape(Rectangle())
         // A photo that is dragged over a strip moves the other photos aside. This is also true for the loose photos.
         .modifier(ReorderTarget(delegate: ReorderDrop(strip: self, preview: $preview)))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
@@ -1239,7 +1244,7 @@ struct PhotoStrip: View {
         bottoms.append(top + rowHeight)
         // The strip is at least as high as a small photo and centers lower rows vertically.
         // Remove the free space above the rows from the point.
-        let y = point.y - max(0, (size - (top + rowHeight)) / 2)
+        let y = point.y - inset - max(0, (size - (top + rowHeight)) / 2)
         // Find the row under the pointer. A point in a gap goes to the row above it.
         let r = bottoms.firstIndex { y < $0 + gap / 2 } ?? bottoms.count - 1
         // Put the photo before the first other photo of the row whose middle is right of the pointer.
