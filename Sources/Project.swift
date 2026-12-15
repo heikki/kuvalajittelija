@@ -1,0 +1,83 @@
+import Foundation
+
+/// The files of one sorting project.
+/// The project folder holds:
+///   data.json   the photos and the groups that the grouping found. The review page reads it.
+///   state.json  the changes of the user: the albums, the moves and the years.
+///   ids.json    the Photos id of each photo, by the name of the photo.
+///   thumbs/, big/  copies of the photos from an older version. The page uses them only when the library does not give a photo.
+final class Project {
+    let folder: URL
+    private(set) var state: [String: [String: Any]] = ["groups": [:], "moves": [:], "years": [:]]
+    private(set) var ids: [String: String] = [:]
+    private let lock = NSLock()
+
+    static var root: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Kuvalajittelija", isDirectory: true)
+    }
+
+    /// The one project of this version. A later version can keep many projects.
+    static func current() -> Project { Project(folder: root.appendingPathComponent("projekti", isDirectory: true)) }
+
+    init(folder: URL) {
+        self.folder = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let d = try? Data(contentsOf: stateURL), let s = try? JSONSerialization.jsonObject(with: d) as? [String: [String: Any]] {
+            for (k, v) in s { state[k] = v }
+        }
+        if let d = try? Data(contentsOf: idsURL), let m = try? JSONSerialization.jsonObject(with: d) as? [String: String] { ids = m }
+    }
+
+    var dataURL: URL { folder.appendingPathComponent("data.json") }
+    var stateURL: URL { folder.appendingPathComponent("state.json") }
+    var idsURL: URL { folder.appendingPathComponent("ids.json") }
+    var thumbs: URL { folder.appendingPathComponent("thumbs", isDirectory: true) }
+    var bigs: URL { folder.appendingPathComponent("big", isDirectory: true) }
+    var exists: Bool { FileManager.default.fileExists(atPath: dataURL.path) }
+
+    func thumb(_ name: String) -> URL { thumbs.appendingPathComponent(name + ".jpg") }
+    func big(_ name: String) -> URL { bigs.appendingPathComponent(name + ".jpg") }
+
+    /// Keeps one document of the review page. The path is "collection/id".
+    func put(path: String, value: Any) {
+        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        lock.lock()
+        state[parts[0], default: [:]][parts[1]] = value
+        let snapshot = state
+        lock.unlock()
+        write(snapshot, to: stateURL)
+    }
+
+    func snapshot() -> [String: [String: Any]] { lock.lock(); defer { lock.unlock() }; return state }
+
+    /// Starts a new project from the result of an import. The changes of the old project go away.
+    func reset(data: [String: Any], ids: [String: String]) {
+        lock.lock()
+        state = ["groups": [:], "moves": [:], "years": [:]]
+        self.ids = ids
+        let s = state
+        lock.unlock()
+        write(data, to: dataURL)
+        write(ids, to: idsURL)
+        write(s, to: stateURL)
+    }
+
+    /// Keeps new photo data and keeps the changes of the user.
+    func save(data: [String: Any], ids: [String: String]) {
+        lock.lock(); self.ids = ids; lock.unlock()
+        write(data, to: dataURL)
+        write(ids, to: idsURL)
+    }
+
+    func data() -> [String: Any]? {
+        guard let d = try? Data(contentsOf: dataURL) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+
+    func write(_ value: Any, to url: URL) {
+        guard let d = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { return }
+        try? d.write(to: url, options: .atomic)
+    }
+}

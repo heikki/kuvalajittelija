@@ -1,0 +1,441 @@
+import AppKit
+import Photos
+import UniformTypeIdentifiers
+import Vision
+import WebKit
+
+@main
+final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = App()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.run()
+    }
+
+    var window: NSWindow!
+    var web: WKWebView!
+    let project = Project.current()
+    var busy = false
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        buildMenu()
+        let conf = WKWebViewConfiguration()
+        conf.setURLSchemeHandler(self, forURLScheme: "kl")
+        conf.userContentController.add(self, name: "kl")
+        // Write the errors of the page to the standard error, for a check from the command line.
+        conf.userContentController.add(self, name: "log")
+        conf.userContentController.addUserScript(WKUserScript(source: """
+            addEventListener('error', e => webkit.messageHandlers.log.postMessage(e.message + ' ' + e.filename + ':' + e.lineno));
+            addEventListener('unhandledrejection', e => webkit.messageHandlers.log.postMessage('rejection ' + e.reason));
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web = WKWebView(frame: .zero, configuration: conf)
+        web.setValue(false, forKey: "drawsBackground")
+        web.isInspectable = true
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "Kuvalajittelija"
+        window.contentView = web
+        window.setFrameAutosaveName("main")
+        if !window.setFrameUsingName("main") { window.center() }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
+            web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
+            snap(to: path)
+            return
+        }
+        // Load the page only after the answer about the Photos library, because the page gets the photos from it.
+        Task { @MainActor in
+            if project.exists { _ = await Library.requestAccess() }
+            web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
+            if project.exists { await self.startSync() }
+        }
+    }
+
+    @MainActor func startSync() async {
+        guard !busy, await Library.requestAccess() else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let changed = self.runSync()
+            DispatchQueue.main.async {
+                self.busy = false; self.window.subtitle = ""
+                if changed { self.web.reload() }
+            }
+        }
+    }
+
+    /// Writes a picture of the page after some seconds. KL_SNAP=<file> starts it, and KL_JS=<code> runs code first.
+    func snap(to path: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            let js = ProcessInfo.processInfo.environment["KL_JS"] ?? "document.title"
+            self.web.evaluateJavaScript(js) { r, e in
+                FileHandle.standardError.write("js: \(String(describing: r)) \(String(describing: e))\n".data(using: .utf8)!)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    self.web.takeSnapshot(with: nil) { img, _ in
+                        if let img, let t = img.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
+                            try? b.write(to: URL(fileURLWithPath: path))
+                        }
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+
+    // MARK: Menus
+
+    func buildMenu() {
+        let main = NSMenu()
+        func menu(_ title: String, _ items: [NSMenuItem]) {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            top.submenu = m
+            main.addItem(top)
+        }
+        func item(_ t: String, _ a: Selector?, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+            i.keyEquivalentModifierMask = mods
+            return i
+        }
+        menu("Kuvalajittelija", [item("Kätke Kuvalajittelija", #selector(NSApplication.hide(_:)), "h"), .separator(),
+                                 item("Lopeta Kuvalajittelija", #selector(NSApplication.terminate(_:)), "q")])
+        menu("Arkisto", [item("Tuo albumit Kuvista…", #selector(importAlbums), "i"),
+                         item("Luo albumit Kuviin…", #selector(exportAlbums), "e"), .separator(),
+                         item("Näytä projektikansio", #selector(showFolder)),
+                         item("Lataa sivu uudelleen", #selector(reload), "r")])
+        menu("Muokkaa", [item("Kumoa", Selector(("undo:")), "z"), item("Tee uudelleen", Selector(("redo:")), "z", [.command, .shift]), .separator(),
+                         item("Leikkaa", #selector(NSText.cut(_:)), "x"), item("Kopioi", #selector(NSText.copy(_:)), "c"),
+                         item("Sijoita", #selector(NSText.paste(_:)), "v"), item("Valitse kaikki", #selector(NSText.selectAll(_:)), "a")])
+        menu("Ikkuna", [item("Pienennä", #selector(NSWindow.miniaturize(_:)), "m"), item("Sulje", #selector(NSWindow.performClose(_:)), "w")])
+        NSApp.mainMenu = main
+    }
+
+    @objc func showFolder() { NSWorkspace.shared.open(project.folder) }
+    @objc func reload() { web.reload() }
+
+    func status(_ text: String) {
+        DispatchQueue.main.async { self.window.subtitle = text }
+    }
+
+    func alert(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.runModal()
+    }
+
+    // MARK: Import
+
+    @objc func importAlbums() {
+        guard !busy else { return }
+        Task { @MainActor in
+            guard await Library.requestAccess() else {
+                alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
+                return
+            }
+            let albums = Library.albums().filter { $0.count > 0 }
+            guard !albums.isEmpty else { alert("Ei albumeja", "Kuvakirjastossa ei ole albumeja."); return }
+            let a = NSAlert()
+            a.messageText = "Tuo albumit Kuvista"
+            a.informativeText = "Valitse albumit, joiden kuvat ryhmitellään. Uusi tuonti korvaa nykyisen lajittelun."
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            let boxes = albums.map { NSButton(checkboxWithTitle: "\($0.path) (\($0.count))", target: nil, action: nil) }
+            boxes.forEach(stack.addArrangedSubview)
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: min(360, CGFloat(albums.count) * 22 + 8)))
+            scroll.hasVerticalScroller = true
+            stack.frame = NSRect(x: 0, y: 0, width: 400, height: CGFloat(albums.count) * 22)
+            let doc = FlippedView(frame: stack.frame)
+            doc.addSubview(stack)
+            scroll.documentView = doc
+            a.accessoryView = scroll
+            a.addButton(withTitle: "Tuo")
+            a.addButton(withTitle: "Kumoa")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            let chosen = zip(albums, boxes).filter { $0.1.state == .on }.map { $0.0 }
+            guard !chosen.isEmpty else { return }
+            busy = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.runImport(chosen)
+                DispatchQueue.main.async { self.busy = false; self.window.subtitle = ""; self.web.reload() }
+            }
+        }
+    }
+
+    func runImport(_ albums: [Library.Album]) {
+        var assets: [PHAsset] = []
+        var names: [String] = []
+        var source: [String: [String]] = [:]
+        var captions: [String: String] = [:]
+        var seen = Set<String>()
+        for album in albums {
+            status("Luetaan albumia \(album.title)…")
+            let (title, list) = Library.assets(inAlbum: album.id)
+            for a in list {
+                let n = Library.name(of: a)
+                source[n, default: []].append(title)
+                if seen.insert(n).inserted { assets.append(a); names.append(n) }
+            }
+        }
+        // The page gets the photos from the library, so the copies of an earlier import are not necessary.
+        try? FileManager.default.removeItem(at: project.thumbs)
+        try? FileManager.default.removeItem(at: project.bigs)
+        let (features, tags, caps) = read(assets, names: names, all: true)
+        for (i, c) in caps.enumerated() { if let c { captions[names[i]] = c } }
+        status("Ryhmitellään…")
+        let ok = features.indices.filter { features[$0] != nil }
+        let (groups, single) = Grouping.groups(ok.map { features[$0]! })
+        let byName = { (list: [Int]) in list.map { names[ok[$0]] }.sorted() }
+        var type: [String: Any] = [:], tagMap: [String: Any] = [:]
+        for i in ok {
+            type[names[i]] = App.type(features[i]!)
+            if !tags[i].isEmpty { tagMap[names[i]] = tags[i] }
+        }
+        let gs = groups.map(byName)
+        let data: [String: Any] = [
+            "title": albums.map(\.title).joined(separator: ", "),
+            "groups": gs,
+            "single": byName(single),
+            "names": gs.indices.map { "Ryhmä \($0 + 1)" },
+            "albums": source, "type": type, "tags": tagMap, "cap": captions,
+            "sources": albums.map(\.id), "synced": Date().timeIntervalSince1970,
+        ]
+        var ids: [String: String] = [:]
+        for (i, a) in assets.enumerated() { ids[names[i]] = a.localIdentifier }
+        project.reset(data: data, ids: ids)
+    }
+
+    static func type(_ f: Features) -> [Any] {
+        let corner = f.cornerType.map { $0 == 1 ? "pyöreät kulmat" : "suorat kulmat" } ?? ""
+        return [Int(f.widthMM.rounded()), Int(f.heightMM.rounded()), f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corner]
+    }
+
+    /// Reads the features, the tags and the caption of each photo. With images, it also writes the thumbnails.
+    func read(_ assets: [PHAsset], names: [String], images: [Bool]? = nil, all: Bool = false) -> ([Features?], [[String]], [String?]) {
+        var features = [Features?](repeating: nil, count: assets.count)
+        var tags = [[String]](repeating: [], count: assets.count)
+        var caps = [String?](repeating: nil, count: assets.count)
+        let lock = NSLock()
+        var done = 0
+        DispatchQueue.concurrentPerform(iterations: assets.count) { i in
+            let a = assets[i]
+            var f: Features?
+            var t: [String] = []
+            if all || images?[i] == true, let img = Library.image(a, size: 512) {
+                f = Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight)
+                t = Tags.of(img)
+            }
+            let c = Library.caption(a)
+            lock.lock()
+            features[i] = f; tags[i] = t; caps[i] = c; done += 1
+            let d = done
+            lock.unlock()
+            if d % 10 == 0 { status("Luetaan kuvia: \(d) / \(assets.count)") }
+        }
+        return (features, tags, caps)
+    }
+
+    // MARK: Sync
+
+    /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
+    /// and reads the captions of the changed photos. The changes of the user stay.
+    /// Gives true when the page must load again.
+    func runSync() -> Bool {
+        guard var data = project.data() else { return false }
+        var sources = data["sources"] as? [String] ?? []
+        if sources.isEmpty {
+            // A project from before this version names its albums only in the title.
+            let titles = Set((data["albums"] as? [String: [String]] ?? [:]).values.flatMap { $0 })
+            sources = Library.albums().filter { titles.contains($0.title) }.map(\.id)
+        }
+        guard !sources.isEmpty else { return false }
+        status("Tarkistetaan albumeja…")
+        var assets: [PHAsset] = [], names: [String] = [], source: [String: [String]] = [:], seen = Set<String>()
+        for id in sources {
+            let (title, list) = Library.assets(inAlbum: id)
+            for a in list {
+                let n = Library.name(of: a)
+                source[n, default: []].append(title)
+                if seen.insert(n).inserted { assets.append(a); names.append(n) }
+            }
+        }
+        guard !assets.isEmpty else { return false }
+        let groups = data["groups"] as? [[String]] ?? []
+        var single = data["single"] as? [String] ?? []
+        let known = Set(groups.flatMap { $0 } + single)
+        let last = data["synced"] as? Double ?? 0
+        let pick = assets.indices.filter { !known.contains(names[$0]) || ((assets[$0].modificationDate?.timeIntervalSince1970 ?? 0) > last) }
+        let fresh = pick.map { !known.contains(names[$0]) }
+        let (features, tags, caps) = read(pick.map { assets[$0] }, names: pick.map { names[$0] }, images: fresh)
+        var type = data["type"] as? [String: Any] ?? [:]
+        var tagMap = data["tags"] as? [String: Any] ?? [:]
+        var cap = data["cap"] as? [String: String] ?? [:]
+        var changed = false
+        for (k, i) in pick.enumerated() {
+            let n = names[i]
+            if fresh[k] {
+                single.append(n); changed = true
+                if let f = features[k] { type[n] = App.type(f) }
+                if !tags[k].isEmpty { tagMap[n] = tags[k] }
+            }
+            // A caption in the file replaces the old caption. A file without a caption keeps the old caption.
+            if let c = caps[k], cap[n] != c { cap[n] = c; changed = true }
+        }
+        let gone = known.subtracting(seen).sorted()
+        if gone != (data["gone"] as? [String] ?? []) { changed = true }
+        var ids = project.ids
+        for (i, a) in assets.enumerated() { ids[names[i]] = a.localIdentifier }
+        data["single"] = single.sorted(); data["gone"] = gone
+        data["type"] = type; data["tags"] = tagMap; data["cap"] = cap; data["albums"] = source
+        data["sources"] = sources; data["synced"] = Date().timeIntervalSince1970
+        project.save(data: data, ids: ids)
+        return changed
+    }
+
+    // MARK: Export
+
+    @objc func exportAlbums() {
+        guard !busy, project.exists else { return }
+        web.evaluateJavaScript("exportPlan()") { result, _ in
+            guard let s = result as? String, let d = s.data(using: .utf8),
+                  let list = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return }
+            self.confirmExport(list)
+        }
+    }
+
+    func confirmExport(_ list: [[String: Any]]) {
+        let folder = "Kuvalajittelija"
+        let plans = list.map { e in
+            Library.Plan(name: e["name"] as? String ?? "Albumi",
+                         ids: (e["files"] as? [String] ?? []).compactMap { project.ids[$0] })
+        }.filter { !$0.ids.isEmpty }
+        guard !plans.isEmpty else { alert("Ei albumeja", "Sivulla ei ole albumeja, joissa on kuvia."); return }
+        let a = NSAlert()
+        a.messageText = "Luodaanko \(plans.count) albumia Kuviin?"
+        a.informativeText = "Albumit tulevat kansioon ”\(folder)”. Kuvat ovat albumissa sivun järjestyksessä. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
+        a.addButton(withTitle: "Luo albumit")
+        a.addButton(withTitle: "Kumoa")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        busy = true
+        status("Luodaan albumeja…")
+        Task {
+            do {
+                let r = try await Library.make(plans, folder: folder)
+                await MainActor.run {
+                    var text = "Kansioon ”\(folder)” tuli \(r.made) albumia."
+                    if !r.updated.isEmpty { text += " \(r.updated.count) albumia oli jo olemassa, ja niiden kuvat ja järjestys päivitettiin." }
+                    self.alert("Albumit luotu", text)
+                }
+            } catch {
+                await MainActor.run { self.alert("Albumien luonti epäonnistui", error.localizedDescription) }
+            }
+            await MainActor.run { self.busy = false; self.window.subtitle = "" }
+        }
+    }
+
+    // MARK: Bridge
+
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "log" { FileHandle.standardError.write("page: \(message.body)\n".data(using: .utf8)!); return }
+        guard let m = message.body as? [String: Any], let path = m["put"] as? String, let val = m["val"] else { return }
+        project.put(path: path, value: val)
+    }
+
+    private var stopped = Set<ObjectIdentifier>()
+    /// Gets at most 6 photos at a time. Many requests at once block many threads and some requests fail.
+    private let loader = DispatchQueue(label: "loader", qos: .userInitiated, attributes: .concurrent)
+    private let slots = DispatchSemaphore(value: 6)
+    private let cache: NSCache<NSString, NSData> = { let c = NSCache<NSString, NSData>(); c.totalCostLimit = 300_000_000; return c }()
+    private let stopLock = NSLock()
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { return }
+        let path = url.path.removingPercentEncoding ?? url.path
+        let id = ObjectIdentifier(task)
+        loader.async {
+            let data = self.file(path)
+            DispatchQueue.main.async {
+                self.stopLock.lock()
+                let gone = self.stopped.remove(id) != nil
+                self.stopLock.unlock()
+                if gone { return }
+                guard let data else {
+                    task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+                    task.didFinish()
+                    return
+                }
+                let type = UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                headerFields: ["Content-Type": type, "Cache-Control": "no-store"])!)
+                task.didReceive(data)
+                task.didFinish()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        stopLock.lock(); stopped.insert(ObjectIdentifier(task)); stopLock.unlock()
+    }
+
+    /// Gives the file of a page path. Makes the large image of a photo at the first request.
+    func file(_ path: String) -> Data? {
+        let p = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        switch p {
+        case "data.json": return try? Data(contentsOf: project.dataURL)
+        case "state.json":
+            return try? JSONSerialization.data(withJSONObject: project.snapshot())
+        default: break
+        }
+        // The page gets the photos from the Photos library. Photos keeps its own small copies, so this is fast.
+        // A file in the project folder is used only when the library does not give the photo.
+        if p.hasPrefix("thumb/") || p.hasPrefix("big/") {
+            let small = p.hasPrefix("thumb/")
+            let n = String(p.dropFirst(small ? 6 : 4).dropLast(4))
+            let key = p as NSString
+            if let d = cache.object(forKey: key) { return d as Data }
+            slots.wait()
+            defer { slots.signal() }
+            if [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)), let id = project.ids[n], let a = Library.asset(id),
+               let img = Library.image(a, size: small ? 480 : 2000), let d = Library.jpegData(img, quality: small ? 0.8 : 0.88) {
+                cache.setObject(d as NSData, forKey: key, cost: d.count)
+                return d
+            }
+            return try? Data(contentsOf: small ? project.thumb(n) : project.big(n))
+        }
+        guard let web = Bundle.main.resourceURL?.appendingPathComponent("Web") else { return nil }
+        let u = web.appendingPathComponent(p)
+        guard u.standardizedFileURL.path.hasPrefix(web.standardizedFileURL.path) else { return nil }
+        return try? Data(contentsOf: u)
+    }
+}
+
+final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// Finds simple subject tags of a photo from the Vision scene labels. The page filters the loose photos by them.
+enum Tags {
+    static let table: [(String, [String], Float)] = [
+        ("lapset", ["child", "baby"], 0.5),
+        ("talvi", ["snow", "frozen", "winter_sport"], 0.3),
+        ("juhla", ["wedding", "bouquet", "celebration", "ceremony", "flower_arrangement", "birthday_cake", "christmas_tree", "groom", "bride"], 0.3),
+        ("kesa", ["grass", "blue_sky", "forest", "lake", "water_body", "foliage"], 0.4),
+        ("vesi", ["water", "lake", "water_body"], 0.4),
+        ("sisalla", ["interior_room", "furniture", "table", "fireplace", "curtain", "bookshelf"], 0.4),
+        ("elaimet", ["animal", "dog", "horse", "mammal"], 0.3),
+        ("autot", ["car", "automobile", "vehicle", "conveyance"], 0.4),
+        ("joukko", ["crowd"], 0.4),
+    ]
+
+    static func of(_ img: CGImage) -> [String] {
+        let req = VNClassifyImageRequest()
+        try? VNImageRequestHandler(cgImage: img).perform([req])
+        var c: [String: Float] = [:]
+        for o in req.results ?? [] { c[o.identifier] = o.confidence }
+        return table.filter { t in t.1.contains { (c[$0] ?? 0) >= t.2 } }.map(\.0)
+    }
+}
