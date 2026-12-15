@@ -28,16 +28,16 @@ final class TimelineState {
     var renaming: String?
 
     func toggle(album key: String) {
-        withAnimation(.snappy) { openAlbum = openAlbum == key ? nil : key }
+        withAnimation(.snappy(duration: 0.3)) { openAlbum = openAlbum == key ? nil : key }
     }
 
     func toggle(loose decade: Int) {
-        withAnimation(.snappy) { openLoose = openLoose == decade ? nil : decade }
+        withAnimation(.snappy(duration: 0.3)) { openLoose = openLoose == decade ? nil : decade }
     }
 
     /// Opens an album and puts its name in edit.
     func rename(_ key: String) {
-        withAnimation(.snappy) { openAlbum = key }
+        withAnimation(.snappy(duration: 0.3)) { openAlbum = key }
         renaming = key
     }
 }
@@ -49,6 +49,7 @@ struct TimelineView: View {
     @AppStorage("thumbSize") private var thumbSize: Double = 64
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
+    @State private var headers = DecadePositions()
 
     var body: some View {
         let timeline = store.timeline
@@ -56,32 +57,56 @@ struct TimelineView: View {
             TopBar(store: store, ui: ui, thumbSize: $thumbSize)
             Divider()
             ScrollViewReader { scroll in
+                // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(timeline) { decade in
-                            Section {
-                                ForEach(decade.years) { row in
-                                    YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize)
+                            DecadeHeader(title: decade.title)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { y in
+                                    headers.top[decade.decade] = y
                                 }
-                                if !decade.loose.isEmpty {
-                                    LooseView(decade: decade, store: store, ui: ui, images: images, size: thumbSize)
-                                }
-                            } header: {
-                                DecadeHeader(title: decade.title)
+                            ForEach(decade.years) { row in
+                                YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize)
+                            }
+                            if !decade.loose.isEmpty {
+                                LooseView(decade: decade, store: store, ui: ui, images: images, size: thumbSize)
                             }
                         }
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 60)
                 }
+                // The title of the decade at the top of the page stays in view.
+                .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
                 // Show an album that opens from a menu, for example a new album.
                 .onChange(of: ui.renaming) { _, key in
-                    if let key { withAnimation(.snappy) { scroll.scrollTo(key, anchor: .center) } }
+                    if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.textScale, textScale)
+    }
+}
+
+/// The places of the decade titles in the page. Only the sticky title reads them,
+/// so the page itself does not draw again while it scrolls.
+@Observable
+final class DecadePositions {
+    var top: [Int: CGFloat] = [:]
+
+    /// The last decade whose title is above the top of the page.
+    var current: Int? { top.filter { $0.value < 0 }.max { $0.key < $1.key }?.key }
+}
+
+/// A copy of the title of the decade at the top of the page. It shows when the title itself is above the top.
+struct StickyDecade: View {
+    let headers: DecadePositions
+
+    var body: some View {
+        if let d = headers.current {
+            DecadeHeader(title: "\(d)-luku")
+        }
     }
 }
 
@@ -227,7 +252,11 @@ struct AlbumRow: View {
         // The padding is the same in both states, so that the text and the photos stay in place.
         .padding(.vertical, 12)
         .padding(.horizontal, 12)
-        .background(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
+        // The background changes quickly, also when the album opens with a slower animation.
+        .background {
+            Rectangle().fill(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
+                .animation(.easeOut(duration: 0.12), value: isOpen)
+        }
         .overlay(alignment: .leading) {
             if isOpen { Rectangle().fill(.primary).frame(width: 3) }
         }
@@ -412,7 +441,11 @@ struct LooseView: View {
         // The padding is the same as the padding of an album, so that the texts are in one line.
         .padding(.vertical, 12)
         .padding(.horizontal, 12)
-        .background(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
+        // The background changes quickly, also when the album opens with a slower animation.
+        .background {
+            Rectangle().fill(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
+                .animation(.easeOut(duration: 0.12), value: isOpen)
+        }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(loose: decade.decade) }
         .dropDestination(for: String.self) { photos, _ in
@@ -438,19 +471,25 @@ struct PhotoStrip: View {
     let size: Double
     let isOpen: Bool
 
+    @State private var width: CGFloat = 600
+    @State private var position = ScrollPosition(edge: .leading)
+
     var body: some View {
-        // The strip keeps the same views in both states and changes only their layout.
+        // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // Thus the photos move to their new places, and no photo loads again.
+        // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         let layout = isOpen ? AnyLayout(FlowLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
-        // An open strip has a vertical axis with no scroll. A strip with no axis gets almost no height.
-        ScrollView(isOpen ? .vertical : .horizontal) {
+        ScrollView(.horizontal) {
             layout { thumbnails }
-                .frame(maxWidth: isOpen ? .infinity : nil, alignment: .leading)
+                .frame(width: isOpen ? width : nil, alignment: .leading)
         }
+        .scrollPosition($position)
         .scrollIndicators(.never)
         .scrollDisabled(isOpen)
         // The strip is as high as its photos.
         .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
     }
 
     var thumbnails: some View {
