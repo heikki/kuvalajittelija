@@ -739,6 +739,8 @@ function lbClose(){const lb=$('#lb');if(!lb.classList.contains('on')||lb.dataset
     if(r.bottom<top||r.top>bot){scrollBy(0,r.top+r.height/2-(top+bot)/2);({r,top,bot}=free())}
     for(let i=0;i<2;i++){if(r.top<top+8)scrollBy(0,r.top-top-24);else if(r.bottom>bot-8)scrollBy(0,r.bottom-bot+24);else break;({r,top,bot}=free())}}}
   if(window.zoomSync)zoomSync();
+  // End the zoom transitions behind the lightbox now. The flight then lands on the final size of the thumbnail, and the thumbnail does not zoom after the landing.
+  document.querySelectorAll('#groups .ph img').forEach(i=>i.getAnimations().forEach(x=>{if(x instanceof CSSTransition)x.finish()}));
   // A timer ends the close too, in case the animation does not finish.
   let ok=false;const fin=()=>{if(ok)return;ok=true;lb.classList.remove('on');delete lb.dataset.closing;if(LBA){LBA.forEach(x=>x.cancel());LBA=null}};lbAnim(false,fin);setTimeout(fin,400)}
 const open=(img,keep)=>{
