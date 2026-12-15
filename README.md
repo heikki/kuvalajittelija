@@ -10,7 +10,7 @@ A Mac app that groups scanned photos from the Photos library into albums by shoo
 2. Check the groups on the page. Drag photos between albums, give the albums names and dates, and put the photos in order.
    The page shows the photos straight from the Photos library. The app keeps no copies of them.
    The app keeps each change at once in `~/Library/Application Support/Kuvalajittelija/projekti/state.json`.
-3. Choose Arkisto › Luo albumit Kuviin. The app makes the albums in the folder "Kuvalajittelija" of the Photos library.
+3. Choose Arkisto › Luo albumit Kuviin. The app makes the albums in the folder "Kuvalajittelija" of the Photos library, in one subfolder for each decade of the time line.
    The app puts the photos in the page order as the custom order of the album. A second export updates the albums that it made before.
 
 ## Install
