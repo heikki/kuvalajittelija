@@ -594,7 +594,8 @@ struct TopBar: View {
                 } accepts: { !ui.basket.contains($0) })
             HStack(spacing: 6) {
                 Image(systemName: "photo").imageScale(.small)
-                Slider(value: $thumbSize, in: 48...180, step: 4).frame(width: 140)
+                // A step would draw tick marks under the slider. The size is rounded in the binding instead.
+                Slider(value: Binding(get: { thumbSize }, set: { thumbSize = ($0 / 4).rounded() * 4 }), in: 48...180).frame(width: 140)
                 Image(systemName: "photo").imageScale(.large)
             }
             .foregroundStyle(.secondary)
