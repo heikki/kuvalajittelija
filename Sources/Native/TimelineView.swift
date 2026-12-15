@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The accent colour of the app. The review page uses the same colour.
 extension Color {
@@ -28,6 +29,8 @@ final class TimelineState {
     var renaming: String?
     /// The photo in the lightbox.
     var lightbox: String?
+    /// The photo that the user drags now. A strip reads it to move its photos aside.
+    @ObservationIgnored var dragging: String?
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
     /// The zoom of the small photo when the lightbox opens. The open flight starts from it.
@@ -556,6 +559,8 @@ struct PhotoStrip: View {
     @State private var width: CGFloat = 600
     @State private var position = ScrollPosition(edge: .leading)
     @State private var frame = StripFrame()
+    /// The order of the photos while a photo is dragged over the strip, with the dragged photo at the place of the drop.
+    @State private var preview: [String]?
 
     /// The scroll id of the strip on the page.
     /// The page cannot scroll to the id of a small photo, because the photo is inside the scroll view of the strip.
@@ -585,6 +590,8 @@ struct PhotoStrip: View {
             frame.maxOffset = max(0, v.y)
         }
         .background { Color.clear.id(pageID) }
+        // A photo that is dragged over an album strip moves the other photos aside. The loose photos keep their time order.
+        .onDrop(of: [.plainText], delegate: ReorderDrop(strip: self, preview: $preview))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
     }
 
@@ -611,29 +618,101 @@ struct PhotoStrip: View {
     }
 
     var thumbnails: some View {
-        ForEach(photos, id: \.self) { photo in
-            Thumbnail(photo: photo, images: images, size: size, ui: ui) { dropped, after in
-                drop(dropped, on: photo, after: after)
+        ForEach(preview ?? photos, id: \.self) { photo in
+            if photos.contains(photo) {
+                Thumbnail(photo: photo, images: images, size: size, ui: ui)
+                    // The dragged photo leaves an empty place where the drop puts it.
+                    .opacity(preview != nil && ui.dragging == photo ? 0 : 1)
+                    .id(Thumbnail.id(photo))
+                    .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
+            } else {
+                // A photo from another place keeps a free place of its size.
+                Thumbnail(photo: photo, images: images, size: size).opacity(0)
             }
-            .id(Thumbnail.id(photo))
-            .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
         }
     }
 
-    /// Puts the photos that come on a photo before or after it.
-    func drop(_ dropped: [String], on target: String, after: Bool) {
-        if place == loosePlace {
-            store.perform("Poisto albumista") { for p in dropped { store.move(p, to: loosePlace) } }
-            return
+    /// The width of a small photo. The photos that are not measured get a square.
+    func photoWidth(_ photo: String) -> CGFloat { ui.frames.frames[photo]?.width ?? size }
+
+    /// The index in the other photos where a drop at the point puts the dragged photo.
+    /// The test uses the rest places of the other photos, so the place does not change while the photos move aside.
+    func slot(at point: CGPoint, others: [String]) -> Int {
+        guard !others.isEmpty else { return 0 }
+        let gap: CGFloat = 4
+        let rowHeight = others.map { ui.frames.frames[$0]?.height ?? size }.max() ?? size
+        let x = point.x + (isOpen ? 0 : frame.offset)
+        // The rest layout: the place of each photo and its row.
+        var places: [(x: CGFloat, w: CGFloat, row: Int)] = []
+        var px: CGFloat = 0, row = 0
+        for p in others {
+            let w = photoWidth(p)
+            if isOpen, px > 0, px + w > width + 0.5 { px = 0; row += 1 }
+            places.append((px, w, row))
+            px += w + gap
         }
-        let moving = dropped.filter { $0 != target }
-        var order = photos.filter { !moving.contains($0) }
-        let i = (order.firstIndex(of: target) ?? order.count) + (after ? 1 : 0)
-        order.insert(contentsOf: moving, at: min(i, order.count))
+        // Find the row under the pointer, then the first photo whose middle is right of the pointer.
+        let r = min(max(0, Int((point.y / (rowHeight + gap)).rounded(.down))), row)
+        let inRow = places.indices.filter { places[$0].row == r }
+        for i in inRow where x < places[i].x + places[i].w / 2 { return i }
+        return (inRow.last ?? others.count - 1) + 1
+    }
+
+    /// The order that a drop at the point gives.
+    func order(at point: CGPoint, with photo: String) -> [String] {
+        var others = photos.filter { $0 != photo }
+        others.insert(photo, at: slot(at: point, others: others))
+        return others
+    }
+
+    /// Puts the dropped photo into the album, at the place of the preview.
+    func drop(_ photo: String, order: [String]) {
+        guard order != photos else { return }
         store.perform("Siirto") {
-            for p in moving where store.sorting.place(of: p) != place { store.move(p, to: place) }
+            if store.sorting.place(of: photo) != place { store.move(photo, to: place) }
             store.reorder(album: place, order)
         }
+    }
+}
+
+/// Moves the photos of an album strip aside while a photo is dragged over it.
+struct ReorderDrop: DropDelegate {
+    let strip: PhotoStrip
+    @Binding var preview: [String]?
+
+    static let curve = Animation.timingCurve(0.3, 0, 0.2, 1, duration: 0.22)
+
+    func validateDrop(info: DropInfo) -> Bool { strip.place != loosePlace && strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
+
+    func dropEntered(info: DropInfo) { update(info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        update(info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        withAnimation(Self.curve) { preview = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let photo = strip.ui.dragging else { return false }
+        let order = preview ?? strip.order(at: info.location, with: photo)
+        strip.ui.dragging = nil
+        // The new order of the album is the order of the preview, so the photos do not move again.
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            strip.drop(photo, order: order)
+            preview = nil
+        }
+        return true
+    }
+
+    func update(_ info: DropInfo) {
+        guard let photo = strip.ui.dragging else { return }
+        let order = strip.order(at: info.location, with: photo)
+        if order != preview { withAnimation(Self.curve) { preview = order } }
     }
 }
 
@@ -645,9 +724,7 @@ struct Thumbnail: View {
     let size: Double
     /// The state of the time line. A drag preview has none.
     let ui: TimelineState?
-    let onDrop: ([String], Bool) -> Void
     @State private var image: NSImage?
-    @State private var targeted = false
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
     @State private var hover: Task<Void, Never>?
@@ -655,13 +732,11 @@ struct Thumbnail: View {
     /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
     static func id(_ photo: String) -> String { "photo:" + photo }
 
-    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState? = nil,
-         onDrop: @escaping ([String], Bool) -> Void = { _, _ in }) {
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState? = nil) {
         self.photo = photo
         self.images = images
         self.size = size
         self.ui = ui
-        self.onDrop = onDrop
         // A photo in the cache shows at once, without an empty frame.
         _image = State(initialValue: images.cached(photo, points: size))
     }
@@ -712,18 +787,15 @@ struct Thumbnail: View {
                 withAnimation(curve) { whole = false }
             }
         }
-        .overlay(alignment: .leading) {
-            if targeted { Capsule().fill(.primary).frame(width: 4).offset(x: -4) }
-        }
         // The photo loads again when the access to the Photos library changes, for example at the first start.
         .task(id: "\(images.generation)/\(photo)") { if image == nil { image = await images.image(photo, points: size) } }
-        .draggable(photo) {
-            Thumbnail(photo: photo, images: images, size: 64)
+        // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.
+        .onDrag {
+            ui?.dragging = photo
+            return NSItemProvider(object: photo as NSString)
+        } preview: {
+            Thumbnail(photo: photo, images: images, size: size)
         }
-        .dropDestination(for: String.self) { photos, location in
-            onDrop(photos, location.x > fit.width / 2)
-            return true
-        } isTargeted: { targeted = $0 }
     }
 
     /// The size of a photo that fits in a square and keeps its shape.
