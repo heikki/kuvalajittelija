@@ -211,8 +211,12 @@ struct Sorting {
         return decades.map { d in
             let years = rows.keys.filter { Self.decade($0) == d }.sorted().map { YearRow(year: $0, albums: rows[$0]!) }
             // The order of the user comes first. The other loose photos follow by the estimated year.
-            let l = (loosePhotos[d] ?? []).map { ($0, looseIndex[$0] ?? Int.max, estimate($0)) }
-                .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.2 != $1.2 ? $0.2 < $1.2 : jsLess($0.0, $1.0) }.map(\.0)
+            let keys: [(photo: String, index: Int, year: Int)] = (loosePhotos[d] ?? []).map { ($0, looseIndex[$0] ?? Int.max, estimate($0)) }
+            let l = keys.sorted { a, b -> Bool in
+                if a.index != b.index { return a.index < b.index }
+                if a.year != b.year { return a.year < b.year }
+                return jsLess(a.photo, b.photo)
+            }.map(\.photo)
             return Decade(decade: d, years: years, loose: l)
         }
     }

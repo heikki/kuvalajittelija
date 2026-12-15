@@ -152,6 +152,24 @@ func sampleData() -> PhotoData {
         #expect(again.sorting.yearText(of: "a1", photos: []) == "n. 1968")
         #expect(again.state == store.state)
     }
+
+    @Test func looseOrder() throws {
+        let store = try store()
+        let albums = store.sorting.albums, plan = store.sorting.exportPlan()
+        #expect(store.sorting.timeline().last?.loose == ["s1", "s2"])
+        store.reorderLoose(["s2", "s1"])
+        #expect(store.sorting.timeline().last?.loose == ["s2", "s1"])
+        // The order of the loose photos is no album and no place.
+        #expect(store.sorting.albums == albums)
+        #expect(store.sorting.exportPlan() == plan)
+        #expect(store.sorting.place(of: "s1") == loosePlace)
+        // A new loose photo comes after the photos in the order of the user.
+        store.move("b2", to: loosePlace)
+        let again = Store(project: Project(folder: store.project.folder))
+        #expect(again.sorting.loose.contains("b2"))
+        #expect(Array(again.sorting.timeline().flatMap(\.loose).filter { $0 != "b2" }) == ["s2", "s1"])
+        #expect(again.state == store.state)
+    }
 }
 
 @Suite struct Undo {

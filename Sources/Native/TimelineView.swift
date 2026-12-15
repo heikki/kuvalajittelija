@@ -671,8 +671,7 @@ struct PhotoStrip: View {
             frame.maxOffset = max(0, v.y)
         }
         .background { Color.clear.id(pageID) }
-        // A photo that is dragged over an album strip moves the other photos aside. The loose photos keep their time order.
-        // A loose strip has no drop target of its own, so that the loose photo block gets the drop.
+        // A photo that is dragged over a strip moves the other photos aside. This is also true for the loose photos.
         .modifier(ReorderTarget(delegate: ReorderDrop(strip: self, preview: $preview)))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
     }
@@ -897,7 +896,7 @@ struct ReorderDrop: DropDelegate {
 
     static let curve = Animation.timingCurve(0.3, 0, 0.2, 1, duration: 0.22)
 
-    func validateDrop(info: DropInfo) -> Bool { strip.place != loosePlace && strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
+    func validateDrop(info: DropInfo) -> Bool { strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
 
     func dropEntered(info: DropInfo) {
         strip.ui.enter()
