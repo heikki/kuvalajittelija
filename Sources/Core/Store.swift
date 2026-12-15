@@ -125,6 +125,12 @@ final class Store {
         change(album: key) { $0.order = photos }
     }
 
+    /// Puts the loose photos of one decade in a new order. The order of the other decades stays.
+    func reorderLoose(_ photos: [String]) {
+        let these = Set(photos)
+        change(album: looseOrderKey) { $0.order = $0.order.filter { !these.contains($0) } + photos }
+    }
+
     /// Moves a photo to the end of an album.
     func add(_ photo: String, to key: String) {
         guard sorting.place(of: photo) != key else { return }

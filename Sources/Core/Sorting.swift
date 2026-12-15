@@ -203,14 +203,16 @@ struct Sorting {
 
     /// The time line: the decades with the albums of each year and the loose photos of the decade.
     func timeline() -> [Decade] {
-        var rows: [Int: [Album]] = [:], loosePhotos: [Int: [String]] = [:]
+        var rows: [Int: [Album]] = [:], loosePhotos: [Int: [String]] = [:], looseIndex: [String: Int] = [:]
+        for (i, p) in (state.albums[looseOrderKey]?.order ?? []).enumerated() where looseIndex[p] == nil { looseIndex[p] = i }
         for a in sortedAlbums() { rows[year(of: a.key, photos: a.photos), default: []].append(a) }
         for p in loose { loosePhotos[Self.decade(estimate(p)), default: []].append(p) }
         let decades = Set(rows.keys.map(Self.decade)).union(loosePhotos.keys).sorted()
         return decades.map { d in
             let years = rows.keys.filter { Self.decade($0) == d }.sorted().map { YearRow(year: $0, albums: rows[$0]!) }
-            let l = (loosePhotos[d] ?? []).map { ($0, estimate($0)) }
-                .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : jsLess($0.0, $1.0) }.map(\.0)
+            // The order of the user comes first. The other loose photos follow by the estimated year.
+            let l = (loosePhotos[d] ?? []).map { ($0, looseIndex[$0] ?? Int.max, estimate($0)) }
+                .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.2 != $1.2 ? $0.2 < $1.2 : jsLess($0.0, $1.0) }.map(\.0)
             return Decade(decade: d, years: years, loose: l)
         }
     }

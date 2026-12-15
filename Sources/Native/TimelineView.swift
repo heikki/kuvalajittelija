@@ -588,7 +588,7 @@ struct LooseView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
-            PhotoStrip(photos: decade.loose, place: loosePlace, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
+            PhotoStrip(photos: decade.loose, place: loosePlace, decade: decade.decade, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
         }
         // The padding is the same as the padding of an album, so that the texts are in one line.
         .padding(.vertical, 12)
@@ -629,6 +629,8 @@ struct PhotoStrip: View {
     let photos: [String]
     /// The album key of the photos, or "none" for loose photos.
     let place: String
+    /// The decade of a loose photo strip.
+    var decade: Int? = nil
     let store: Store
     let ui: TimelineState
     let images: PhotoImages
@@ -671,7 +673,7 @@ struct PhotoStrip: View {
         .background { Color.clear.id(pageID) }
         // A photo that is dragged over an album strip moves the other photos aside. The loose photos keep their time order.
         // A loose strip has no drop target of its own, so that the loose photo block gets the drop.
-        .modifier(ReorderTarget(delegate: place == loosePlace ? nil : ReorderDrop(strip: self, preview: $preview)))
+        .modifier(ReorderTarget(delegate: ReorderDrop(strip: self, preview: $preview)))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
     }
 
@@ -772,6 +774,15 @@ struct PhotoStrip: View {
     /// Puts the dropped photo into the album, at the place of the preview.
     func drop(_ photo: String, order: [String]) {
         guard order != photos else { return }
+        // The loose photos of a decade keep the order of the user. A photo from another decade gets the middle year of this decade.
+        if place == loosePlace {
+            store.perform("Irtokuvien järjestys") {
+                if let decade, Sorting.decade(store.sorting.estimate(photo)) != decade { store.setYear(photo: photo, decade + 5) }
+                if store.sorting.place(of: photo) != loosePlace { store.move(photo, to: loosePlace) }
+                store.reorderLoose(order)
+            }
+            return
+        }
         store.perform("Siirto") {
             if store.sorting.place(of: photo) != place { store.move(photo, to: place) }
             store.reorder(album: place, order)

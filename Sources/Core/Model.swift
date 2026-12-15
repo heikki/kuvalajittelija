@@ -2,6 +2,8 @@ import Foundation
 
 /// The place of a photo that is in no album.
 let loosePlace = "none"
+/// The key of the user order of the loose photos. It is saved as an album document, but it is no album.
+let looseOrderKey = "loose:order"
 
 /// The prefix of the key of an album that the user made.
 let newAlbumPrefix = "new:"
