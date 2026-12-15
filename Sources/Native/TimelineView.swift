@@ -779,13 +779,17 @@ struct PhotoDrop: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { ui.dragging.map(accepts) ?? false }
 
+    /// A target that refuses the photo does not lift it and shows no empty place.
+    /// The dragged photo does not change during a drag, so the exit call makes the same choice.
     func dropEntered(info: DropInfo) {
+        guard validateDrop(info: info) else { return }
         ui.lift(key)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func dropExited(info: DropInfo) {
+        guard validateDrop(info: info) else { return }
         ui.unlift(key)
     }
 
