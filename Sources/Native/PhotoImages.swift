@@ -1,17 +1,22 @@
 import AppKit
+import Observation
 import Photos
 
 /// Gets the images of the photos from the Photos library for the native view.
 /// Photos keeps its own small copies, so the small images come fast. A cache keeps the images that the view used.
 @MainActor
+@Observable
 final class PhotoImages {
-    let project: Project
-    private let manager = PHCachingImageManager()
-    private let cache = NSCache<NSString, NSImage>()
+    @ObservationIgnored let project: Project
+    @ObservationIgnored private let manager = PHCachingImageManager()
+    @ObservationIgnored private let cache = NSCache<NSString, NSImage>()
+    /// A number that changes when the access to the Photos library changes.
+    /// The small photos load again when it changes, so that photos that were empty at the start show.
+    private(set) var generation = 0
     /// True when the app can read the Photos library, and the time of the last check.
     /// The check asks the system and is slow, so the answer is kept.
-    private var allowed = false
-    private var checked = Date.distantPast
+    @ObservationIgnored private var allowed = false
+    @ObservationIgnored private var checked = Date.distantPast
 
     /// Tells if the app can read the Photos library. Without access, the app asks again at most once a second,
     /// because the user can give access later.
@@ -21,6 +26,14 @@ final class PhotoImages {
             checked = Date()
         }
         return allowed
+    }
+
+    /// Checks the access again. The app calls this after the answer about the Photos library.
+    func accessChanged() {
+        checked = .distantPast
+        let before = allowed
+        allowed = false
+        if canReadLibrary != before { generation += 1 }
     }
 
     init(project: Project) {
@@ -45,7 +58,17 @@ final class PhotoImages {
 
     /// Gives the image of a photo for the given size in points.
     /// A file in the project folder is used only when the library does not give the photo.
+    /// The library can be slow just after the start, so a photo that does not come gets two more tries.
     func image(_ photo: String, points: CGFloat) async -> NSImage? {
+        for attempt in 0..<3 {
+            if let image = await load(photo, points: points) { return image }
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(for: .milliseconds(800 * (attempt + 1)))
+        }
+        return nil
+    }
+
+    private func load(_ photo: String, points: CGFloat) async -> NSImage? {
         let px = Self.pixels(for: points)
         let key = "\(Int(px))/\(photo)" as NSString
         if let image = cache.object(forKey: key) { return image }

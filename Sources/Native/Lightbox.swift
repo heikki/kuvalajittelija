@@ -65,7 +65,7 @@ struct Lightbox: View {
             .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end, .escape]) { press in
                 key(press, photo) ? .handled : .ignored
             }
-            .task(id: photo) {
+            .task(id: "\(images.generation)/\(photo)") {
                 big = nil
                 big = await images.image(photo, points: 1000)
             }

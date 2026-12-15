@@ -619,7 +619,8 @@ struct Thumbnail: View {
         .overlay(alignment: .leading) {
             if targeted { Capsule().fill(.primary).frame(width: 4).offset(x: -4) }
         }
-        .task(id: photo) { if image == nil { image = await images.image(photo, points: size) } }
+        // The photo loads again when the access to the Photos library changes, for example at the first start.
+        .task(id: "\(images.generation)/\(photo)") { if image == nil { image = await images.image(photo, points: size) } }
         .draggable(photo) {
             Thumbnail(photo: photo, images: images, size: 64)
         }

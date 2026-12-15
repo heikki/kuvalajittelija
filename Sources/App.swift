@@ -56,7 +56,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         }
         // Load the page only after the answer about the Photos library, because the page gets the photos from it.
         Task { @MainActor in
-            if project.exists { _ = await Library.requestAccess() }
+            if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
             web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
             if project.exists { await self.startSync() }
         }
