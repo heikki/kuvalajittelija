@@ -223,6 +223,8 @@ const est=n=>{if(PY[n]&&PY[n].year)return +PY[n].year;if(capDate(n))return capDa
   return L<84?1968:L<95?1975:L<110?1978:L<126?1982:L<140?1985:1988};
 const gest=g=>{const v=g.map(est).sort((a,b)=>a-b);return v[Math.floor(v.length/2)]};
 const gtype=g=>{const c={};g.forEach(n=>c[tkey(n)]=(c[tkey(n)]||0)+1);return Object.entries(c).sort((a,b)=>b[1]-a[1])[0][0]};
+// Writes a count of photos: 1 kuva, 2 kuvaa.
+const kpl=n=>n+(n===1?' kuva':' kuvaa');
 const label=k=>(G[k]&&G[k].name)||(k.startsWith('new:')?k.slice(4):D.names[D.groups.findIndex(g=>g[0]===k)])||'Albumi';
 const fig=n=>`<figure class="${KORI.includes(n)?'pk':''}"><img tabindex="0" data-n="${esc(n)}" src="${T[n]||''}" alt="${esc(n)}"><figcaption>${esc(short(n))}</figcaption></figure>`;
 let VIEW='time';
@@ -237,7 +239,7 @@ const yearOf=(k,g)=>userYear(k)||(capOf(g)||{}).y||aest(k,g);
 const yText=(k,g)=>{const uy=userYear(k);if(uy)return (G[k].approx?'n. ':'')+(G[k].date||uy);const c=capOf(g);return c?c.date:''};
 function card(k,g){
   const uy=userYear(k);
-  return `<section class="g${g.length>=5?' big':''}${OPEN.has(k)?' open':''}" data-k="${esc(k)}"><div class="tools"><input class="nm" readonly tabindex="-1" aria-label="Albumin nimi" value="${esc(label(k))}"><button class="yrl${yText(k,g)?' set':''}" title="Muuta vuotta">${yText(k,g)?esc(yText(k,g)):'arvio n. '+aest(k,g)}</button><span class="ty">${g.length} kuvaa</span></div><div class="ph">${g.map(fig).join('')}</div></section>`;
+  return `<section class="g${g.length>=5?' big':''}${OPEN.has(k)?' open':''}" data-k="${esc(k)}"><div class="tools"><input class="nm" readonly tabindex="-1" aria-label="Albumin nimi" value="${esc(label(k))}"><button class="yrl${yText(k,g)?' set':''}" title="Muuta vuotta">${yText(k,g)?esc(yText(k,g)):'arvio n. '+aest(k,g)}</button><span class="ty">${kpl(g.length)}</span></div><div class="ph">${g.map(fig).join('')}</div></section>`;
 }
 function sortedList(m){
   m=m||groupsNow().m;const list=[...m.entries()].filter(([k,g])=>g.length);
@@ -269,7 +271,7 @@ function render(){setTimeout(()=>actShow(),0);
     // Show the loose photos of each decade as one block after the albums of that decade.
     $('#groups').innerHTML=decs.map(d=>{const L=(lz[d]||[]).sort((x,y)=>est(x)-est(y)||(x<y?-1:1));const o=OPEN.has('lz'+d);
       return `<div class="dec">${d}-luku</div>`+ys.filter(y=>Math.floor(y/10)*10===d).map(y=>`<div class="yrow" data-y="${y}"><div class="yl">${y}</div><div class="yc">${rows[y].map(([k,g])=>card(k,g)).join('')}</div></div>`).join('')+
-      (L.length?`<div class="lzrow"><div class="lz${o?' open':''}${ys.some(y=>Math.floor(y/10)*10===d)?'':' solo'}" data-d="${d}"><div class="lzh"><span class="lzt">${ys.some(y=>Math.floor(y/10)*10===d)?"Muut ":""}${d}-luvun kuvat</span><span class="ty">${L.length} ${L.length===1?"kuva":"kuvaa"}</span></div><div class="ph">${L.map(fig).join('')}</div></div></div>`:'')}).join('');
+      (L.length?`<div class="lzrow"><div class="lz${o?' open':''}${ys.some(y=>Math.floor(y/10)*10===d)?'':' solo'}" data-d="${d}"><div class="lzh"><span class="lzt">${ys.some(y=>Math.floor(y/10)*10===d)?"Muut ":""}${d}-luvun kuvat</span><span class="ty">${kpl(L.length)}</span></div><div class="ph">${L.map(fig).join('')}</div></div></div>`:'')}).join('');
   }else{
     $('#groups').innerHTML=list.map(([k,g])=>card(k,g)).join('');
   }
@@ -286,7 +288,7 @@ function render(){setTimeout(()=>actShow(),0);
   const shown=none.filter(F[CAT]);const by={};shown.forEach(n=>(by[dec(n)]=by[dec(n)]||[]).push(n));
   $('#singles').innerHTML=Object.keys(by).sort().map(d=>`<h3>${d}-luku (${by[d].length})</h3><div class="ph">${by[d].sort((x,y)=>est(x)-est(y)||(x<y?-1:1)).map(fig).join('')}</div>`).join('');
   $('#sgh').textContent=`Irtokuvat (${none.length})`;
-  $('#sum').textContent=`${list.length} albumia · ${Object.keys(base).length-none.length} kuvaa albumeissa · ${none.length} irtokuvaa`;
+  $('#sum').textContent=`${list.length} ${list.length===1?'albumi':'albumia'} · ${kpl(Object.keys(base).length-none.length)} albumeissa · ${none.length} ${none.length===1?'irtokuva':'irtokuvaa'}`;
 }
 async function put(path,val){
   if(!db){$('#save').textContent='Tallennus ei ole käytössä tässä näkymässä.';$('#save').classList.add('err');return}
@@ -319,7 +321,7 @@ function actShow(){const a=$('#act'),k=openKey();const s=k&&document.querySelect
   let up=false,show=false;if(s){const r=s.getBoundingClientRect(),top=$('#bar').getBoundingClientRect().bottom;up=r.bottom<top+40;show=up||r.top>innerHeight-110}
   a.hidden=!show;const has=show||KORI.length>0;$('#dock').classList.toggle('has',has);document.body.classList.toggle('haskori',has);if(!show)return;
   const g=groupsNow().m.get(k)||[];const v=g.slice(-5),st=v.length>1?Math.min(26,52/(v.length-1)):0;a.dataset.k=k;
-  a.innerHTML=`<div class="kst" style="width:${48+Math.round((v.length-1)*st)}px">${v.map((n,j)=>`<img src="${T[n]||''}" alt="" style="left:${Math.round(j*st)}px">`).join('')}</div><div class="kx"><b>${esc(label(k))}</b><span>${yText(k,g)||'arvio n. '+aest(k,g)} · ${g.length} kuvaa</span></div><b class="kxx" title="Poista valinta">×</b>`}
+  a.innerHTML=`<div class="kst" style="width:${48+Math.round((v.length-1)*st)}px">${v.map((n,j)=>`<img src="${T[n]||''}" alt="" style="left:${Math.round(j*st)}px">`).join('')}</div><div class="kx"><b>${esc(label(k))}</b><span>${yText(k,g)||'arvio n. '+aest(k,g)} · ${kpl(g.length)}</span></div><b class="kxx" title="Poista valinta">×</b>`}
 addEventListener('scroll',actShow,{passive:true});addEventListener('resize',actShow);
 $('#act').addEventListener('click',e=>{const k=$('#act').dataset.k;if(!k)return;
   // The × closes the album where it is. The page does not scroll.
@@ -329,7 +331,7 @@ $('#act').addEventListener('click',e=>{const k=$('#act').dataset.k;if(!k)return;
 function koriSave(){try{localStorage.setItem('kori',JSON.stringify(KORI))}catch(_){}}
 function koriShow(){const k=$('#kori');k.hidden=!KORI.length;$('#dock').classList.toggle('kori',KORI.length>0);
   if(KORI.length){const v=KORI.slice(-5),st=v.length>1?Math.min(26,52/(v.length-1)):0;
-    k.innerHTML=`<div class="kst" style="width:${48+Math.round((v.length-1)*st)}px">${v.map((n,j)=>`<img src="${T[n]||''}" alt="" style="left:${Math.round(j*st)}px">`).join('')}</div><div class="kx"><b>Uusi albumi</b><span>${KORI.length} ${KORI.length===1?'kuva':'kuvaa'} · luo napsauttamalla</span></div><b class="kxx" title="Tyhjennä kori">×</b>`}
+    k.innerHTML=`<div class="kst" style="width:${48+Math.round((v.length-1)*st)}px">${v.map((n,j)=>`<img src="${T[n]||''}" alt="" style="left:${Math.round(j*st)}px">`).join('')}</div><div class="kx"><b>Uusi albumi</b><span>${kpl(KORI.length)} · luo napsauttamalla</span></div><b class="kxx" title="Tyhjennä kori">×</b>`}
   actShow()}
 function koriAdd(n){if(!KORI.includes(n))KORI.push(n);koriSave();render();koriShow()}
 function koriClear(){KORI=[];koriSave();render();koriShow()}
@@ -535,7 +537,7 @@ function startDrag(e){
     const now=(M[dragN]&&M[dragN].to)||base[dragN];$('#dock').classList.add('on');$('#rm').classList.toggle('on',now!=='none')}
   else{dragK=PD.card.dataset.k;const g=groupsNow().m.get(dragK)||[];const ag=$('#aghost');
     // Show the album as a small card with a stack of its first photos, its name and its photo count.
-    ag.innerHTML=`<div class="st">${g.slice(0,3).map((n,j)=>`<img src="${T[n]||''}" alt="" style="--j:${j}">`).join('')}</div><div><b>${esc(label(dragK))}</b><span>${g.length} kuvaa</span></div>`;
+    ag.innerHTML=`<div class="st">${g.slice(0,3).map((n,j)=>`<img src="${T[n]||''}" alt="" style="--j:${j}">`).join('')}</div><div><b>${esc(label(dragK))}</b><span>${kpl(g.length)}</span></div>`;
     GH={ox:20,oy:20,a:1};ag.classList.add('on')}
   document.body.classList.add('dragging');
 }
