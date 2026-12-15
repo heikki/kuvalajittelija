@@ -33,28 +33,59 @@ final class TimelineState {
     @ObservationIgnored var dragging: String?
     /// The dragged photo while the pointer is on a place that would move it. Its old place then looks empty.
     var lifted: String?
-    @ObservationIgnored private var liftSerial = 0
+    /// The number of drop targets under the pointer. The targets of a strip and of its album row are nested,
+    /// and the order of their enter and exit calls is not fixed. A count gives the same result in each order.
+    @ObservationIgnored private var targets = 0
+    /// Looks for the release of the mouse button. A cancelled drag can end without an exit call.
+    @ObservationIgnored private var watch: Timer?
+
+    /// Starts the drag of a photo.
+    func startDrag(_ photo: String) {
+        dragging = photo
+        targets = 0
+        lifted = nil
+    }
 
     /// Shows the old place of the dragged photo as empty.
     func lift() {
-        liftSerial += 1
+        targets += 1
         if lifted != dragging { lifted = dragging }
+        watchRelease()
     }
 
     /// Shows the dragged photo in its old place again. A short wait lets the pointer go from one target to the next without a flash.
     func unlift() {
-        liftSerial += 1
-        let n = liftSerial
+        targets = max(0, targets - 1)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            if let self, self.liftSerial == n { self.lifted = nil }
+            if let self, self.targets == 0 { self.lifted = nil }
         }
     }
 
     /// Ends the drag after a drop.
     func endDrag() {
         dragging = nil
-        liftSerial += 1
+        targets = 0
         lifted = nil
+        watch?.invalidate()
+        watch = nil
+    }
+
+    /// Shows the dragged photo again when the mouse button is up and no drop came.
+    /// The timer runs in the common modes, because the drag runs the event loop in the tracking mode.
+    private func watchRelease() {
+        guard watch == nil else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.watch?.invalidate()
+                self.watch = nil
+                self.targets = 0
+                self.lifted = nil
+            }
+        }
+        watch = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
@@ -878,7 +909,7 @@ struct Thumbnail: View {
         .task(id: "\(images.generation)/\(photo)") { if image == nil { image = await images.image(photo, points: size) } }
         // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.
         .onDrag {
-            ui?.dragging = photo
+            ui?.startDrag(photo)
             return NSItemProvider(object: photo as NSString)
         } preview: {
             Thumbnail(photo: photo, images: images, size: size)
