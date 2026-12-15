@@ -31,13 +31,29 @@ final class TimelineState {
     /// The places of the small photos. The lightbox flies from them.
     @ObservationIgnored let frames = PhotoFrames()
 
-    /// The photo that the page shows behind the lightbox. The page scrolls to it when it is not in view.
-    var follow: String?
+    /// The photo that the page shows behind the lightbox. The strip of the photo scrolls the page to it when it is not in view.
+    var follow: Follow?
+    @ObservationIgnored private var serial = 0
+    /// Scrolls the page to a view id with an anchor. The time line sets it.
+    @ObservationIgnored var scrollPage: (String, UnitPoint) -> Void = { _, _ in }
+
+    /// A request to bring a photo into view. The serial number makes each request a change, also for the same photo.
+    struct Follow: Equatable {
+        let photo: String
+        let animated: Bool
+        let serial: Int
+    }
+
+    /// Brings the small copy of a photo into view on the page.
+    func follow(_ photo: String, animated: Bool) {
+        serial += 1
+        follow = Follow(photo: photo, animated: animated, serial: serial)
+    }
 
     /// Shows another photo in the lightbox. The page behind follows it, so that the close flight lands in view.
     func go(to photo: String) {
         lightbox = photo
-        follow = photo
+        follow(photo, animated: true)
     }
 
     /// Opens the lightbox. The photo flies from its small copy.
@@ -109,14 +125,7 @@ struct TimelineView: View {
                     .padding(.bottom, 60)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
-                // The page follows the photo of the lightbox. The sticky decade title covers the top of the page.
-                .onChange(of: ui.follow) { _, photo in
-                    guard let photo, let f = ui.frames.frames[photo] else { return }
-                    let page = ui.frames.page
-                    if f.minY < page.minY + 70 || f.maxY > page.maxY - 20 {
-                        withAnimation(.smooth(duration: 0.3)) { scroll.scrollTo(Thumbnail.id(photo), anchor: .center) }
-                    }
-                }
+                .onAppear { ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) } }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
                 // Show an album that opens from a menu, for example a new album.
@@ -126,7 +135,7 @@ struct TimelineView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay {
-            Lightbox(store: store, ui: ui, images: images) { photo in scroll.scrollTo(Thumbnail.id(photo)) }
+            Lightbox(store: store, ui: ui, images: images) { ui.follow($0, animated: false) }
         }
         }
         .environment(\.textScale, textScale)
@@ -513,8 +522,11 @@ struct LooseView: View {
     }
 }
 
+/// The place and the scroll of a strip. A plain class, so that a scroll does not draw the strip again.
 final class StripFrame {
     var rect: CGRect = .zero
+    var offset: CGFloat = 0
+    var maxOffset: CGFloat = 0
 }
 
 /// The photos of an album or of a loose photo block.
@@ -530,8 +542,11 @@ struct PhotoStrip: View {
 
     @State private var width: CGFloat = 600
     @State private var position = ScrollPosition(edge: .leading)
-    /// The place of the strip. A plain class, so that a scroll of the page does not draw the strip again.
     @State private var frame = StripFrame()
+
+    /// The scroll id of the strip on the page.
+    /// The page cannot scroll to the id of a small photo, because the photo is inside the scroll view of the strip.
+    var pageID: String { "strip:\(place):\(photos.first ?? "")" }
 
     var body: some View {
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
@@ -541,7 +556,6 @@ struct PhotoStrip: View {
         ScrollView(.horizontal) {
             layout { thumbnails }
                 .frame(width: isOpen ? width : nil, alignment: .leading)
-                .scrollTargetLayout()
         }
         .scrollPosition($position)
         .scrollIndicators(.never)
@@ -551,13 +565,36 @@ struct PhotoStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { frame.rect = $0 }
-        // A closed strip scrolls to the photo of the lightbox when the photo is not in view.
-        .onChange(of: ui.follow) { _, photo in
-            guard !isOpen, let photo, photos.contains(photo), let f = ui.frames.frames[photo] else { return }
-            if f.minX < frame.rect.minX || f.maxX > frame.rect.maxX {
-                withAnimation(.smooth(duration: 0.3)) { position.scrollTo(id: Thumbnail.id(photo), anchor: .center) }
-            }
+        .onScrollGeometryChange(for: CGPoint.self) {
+            CGPoint(x: $0.contentOffset.x, y: $0.contentSize.width - $0.containerSize.width)
+        } action: { _, v in
+            frame.offset = v.x
+            frame.maxOffset = max(0, v.y)
         }
+        .background { Color.clear.id(pageID) }
+        .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
+    }
+
+    /// Scrolls the strip and the page so that the small photo is in view.
+    func bringIntoView(_ f: TimelineState.Follow) {
+        guard photos.contains(f.photo), let p = ui.frames.frames[f.photo] else { return }
+        let animation: Animation? = f.animated ? .smooth(duration: 0.3) : nil
+        // A closed strip scrolls sideways and puts the photo in its middle.
+        if !isOpen, p.minX < frame.rect.minX || p.maxX > frame.rect.maxX {
+            let x = min(max(0, frame.offset + p.midX - frame.rect.midX), frame.maxOffset)
+            withAnimation(animation) { position.scrollTo(x: x) }
+        }
+        // The page scrolls and puts the photo in the middle of the free page area.
+        // The sticky decade title covers the top 70 points of the page.
+        let page = ui.frames.page, top = page.minY + 70
+        guard p.minY < top || p.maxY > page.maxY - 20 else { return }
+        let strip = frame.rect
+        guard abs(page.height - strip.height) > 1 else { return }
+        // The anchor puts the point y of the strip at the point y of the page.
+        // Find the anchor that puts the middle of the photo at the middle of the free area.
+        let y = (top + page.maxY) / 2 - (p.midY - strip.minY) - page.minY
+        let anchor = UnitPoint(x: 0, y: y / (page.height - strip.height))
+        withAnimation(animation) { ui.scrollPage(pageID, anchor) }
     }
 
     var thumbnails: some View {
