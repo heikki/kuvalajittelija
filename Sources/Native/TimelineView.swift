@@ -520,7 +520,7 @@ struct TopBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(sorting.data.title.isEmpty ? "Kuvalajittelija" : sorting.data.title)
                     .font(.scaled(22, .bold, scale))
-                Text("\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(inAlbums)) albumeissa · \(sorting.loose.count) \(sorting.loose.count == 1 ? "irtokuva" : "irtokuvaa")")
+                Text(verbatim: "\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(inAlbums)) albumeissa · \(sorting.loose.count) \(sorting.loose.count == 1 ? "irtokuva" : "irtokuvaa")")
                     .font(.scaled(14, .regular, scale))
                     .foregroundStyle(.secondary)
             }
