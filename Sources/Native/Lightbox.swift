@@ -286,6 +286,8 @@ struct MovePicker: View {
         }
         if !q.isEmpty {
             list = list.filter { $0.text.localizedCaseInsensitiveContains(q) }
+            // A decade, for example "1950", "50" or "50-luku", gives the loose photos of that decade first.
+            if let d = Self.decade(q) { list.insert(Option(id: Self.decadePrefix + String(d), text: "\(d)-luvun irtokuvat"), at: 0) }
             list.append(Option(id: newAlbumPrefix + q, text: "Uusi albumi: \(q)"))
         }
         list.append(Option(id: loosePlace, text: "Ei albumia (irtokuva)"))
@@ -323,9 +325,25 @@ struct MovePicker: View {
         }
     }
 
+    static let decadePrefix = "decade:"
+
+    /// Reads a decade from a search text: "1950", "195", "50", "50-luku" or "1950-luku".
+    static func decade(_ q: String) -> Int? {
+        guard let m = q.wholeMatch(of: /(\d{2,4})(?:-?luku|-?l\.?|s)?/), var n = Int(m.1) else { return nil }
+        switch m.1.count {
+        case 2: n = n < 30 ? 2000 + n : 1900 + n
+        case 3: n *= 10
+        default: break
+        }
+        guard n % 10 == 0, (1850...2090).contains(n) else { return nil }
+        return n
+    }
+
     func choose(_ key: String) {
         let now = store.sorting.place(of: photo)
-        if key.hasPrefix(newAlbumPrefix), store.sorting.albums.first(where: { $0.key == key }) == nil {
+        if key.hasPrefix(Self.decadePrefix), let d = Int(key.dropFirst(Self.decadePrefix.count)) {
+            store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) }
+        } else if key.hasPrefix(newAlbumPrefix), store.sorting.albums.first(where: { $0.key == key }) == nil {
             store.perform("Uusi albumi") { store.newAlbum([photo], name: String(key.dropFirst(newAlbumPrefix.count))) }
         } else if key == loosePlace {
             if now != loosePlace { store.perform("Poisto albumista") { store.move(photo, to: loosePlace) } }

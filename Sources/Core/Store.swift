@@ -125,6 +125,13 @@ final class Store {
         change(album: key) { $0.order = photos }
     }
 
+    /// Makes a photo a loose photo of a decade. A photo from another decade gets the middle year of the decade.
+    /// The decade can be a decade with no albums and no photos.
+    func move(_ photo: String, toDecade decade: Int) {
+        if sorting.place(of: photo) != loosePlace { move(photo, to: loosePlace) }
+        if Sorting.decade(sorting.estimate(photo)) != decade { setYear(photo: photo, decade + 5) }
+    }
+
     /// Puts the loose photos of one decade in a new order. The order of the other decades stays.
     func reorderLoose(_ photos: [String]) {
         let these = Set(photos)

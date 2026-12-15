@@ -47,8 +47,27 @@ final class TimelineState {
     /// Looks for the release of the mouse button. A cancelled drag can end without an exit call.
     @ObservationIgnored private var watch: Timer?
 
+    /// The album that the user drags now. An album that comes on another album joins it.
+    @ObservationIgnored var draggingAlbum: String?
+    /// The dragged album. It looks faint on the page during the drag.
+    var liftedAlbum: String?
+
+    /// Starts the drag of an album.
+    func startAlbumDrag(_ key: String) {
+        dragging = nil
+        lifted = nil
+        draggingAlbum = key
+        liftedAlbum = key
+        highlights = [:]
+        dropEdge = nil
+        isDragging = true
+        watchRelease()
+    }
+
     /// Starts the drag of a photo.
     func startDrag(_ photo: String) {
+        draggingAlbum = nil
+        liftedAlbum = nil
         dragging = photo
         lifted = photo
         highlights = [:]
@@ -73,6 +92,8 @@ final class TimelineState {
     func endDrag() {
         dragging = nil
         lifted = nil
+        draggingAlbum = nil
+        liftedAlbum = nil
         highlights = [:]
         dropEdge = nil
         isDragging = false
@@ -91,6 +112,7 @@ final class TimelineState {
                 self.watch?.invalidate()
                 self.watch = nil
                 self.lifted = nil
+                self.liftedAlbum = nil
                 self.highlights = [:]
                 self.dropEdge = nil
                 self.isDragging = false
@@ -192,7 +214,16 @@ final class TimelineState {
     }
 
     func toggle(album key: String) {
+        openAway = false
         withAnimation(.snappy(duration: 0.3)) { openAlbum = openAlbum == key ? nil : key }
+    }
+
+    /// True when the open album is out of view. The bottom of the page then shows it as a drop target.
+    var openAway = false
+
+    /// Scrolls the page to an album and puts it in the middle.
+    func scrollTo(album key: String) {
+        withAnimation(.snappy(duration: 0.35)) { scrollPage(key, .center) }
     }
 
     func toggle(loose decade: Int) {
@@ -242,13 +273,19 @@ struct TimelineView: View {
                     }
                     .padding(.horizontal, 24)
                     // The basket at the bottom does not cover the last photos.
-                    .padding(.bottom, ui.basket.isEmpty ? 60 : 140)
+                    .padding(.bottom, ui.basket.isEmpty && !ui.openAway ? 60 : 140)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear { ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) } }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
-                .overlay(alignment: .bottom) { BasketDock(store: store, ui: ui, images: images).padding(.bottom, 20) }
+                .overlay(alignment: .bottom) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        OpenAlbumDock(store: store, ui: ui, images: images)
+                        BasketDock(store: store, ui: ui, images: images)
+                    }
+                    .padding(.bottom, 20)
+                }
                 // Show an album that opens from a menu, for example a new album.
                 .onChange(of: ui.renaming) { _, key in
                     if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
@@ -353,6 +390,93 @@ struct BasketDock: View {
             } accepts: { !ui.basket.contains($0) })
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+/// The open album at the bottom of the page, when the album itself is out of view.
+/// A photo that comes on it goes to the end of the album. A click shows the album. The × closes it.
+struct OpenAlbumDock: View {
+    @Environment(\.textScale) private var scale
+    let store: Store
+    let ui: TimelineState
+    let images: PhotoImages
+
+    var body: some View {
+        if ui.openAway, let key = ui.openAlbum, let album = store.sorting.albums.first(where: { $0.key == key }) {
+            HStack(spacing: 12) {
+                PhotoStack(photos: Array(album.photos.suffix(5)), images: images)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.sorting.name(of: key)).font(.scaled(15, .bold, scale))
+                    Text("\(YearField.label(album, store.sorting)) · \(photoCount(album.photos.count))")
+                        .font(.scaled(12, .regular, scale))
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                Button { ui.toggle(album: key) } label: {
+                    Image(systemName: "xmark.circle.fill").imageScale(.large).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Sulje albumi")
+            }
+            .dockBox(border: Color.primary.opacity(0.5))
+            .onTapGesture { ui.scrollTo(album: key) }
+            .help("Näytä albumi")
+            .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "open") { photo in
+                store.perform("Siirto albumiin") { store.add(photo, to: key) }
+            } accepts: { store.sorting.place(of: $0) != key })
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/// The last photos of a list as a stack of squares.
+struct PhotoStack: View {
+    let photos: [String]
+    let images: PhotoImages
+
+    var body: some View {
+        let step: CGFloat = photos.count > 1 ? min(26, 52 / CGFloat(photos.count - 1)) : 0
+        ZStack(alignment: .leading) {
+            ForEach(Array(photos.enumerated()), id: \.element) { j, photo in
+                BasketPhoto(photo: photo, images: images).offset(x: CGFloat(j) * step)
+            }
+        }
+        .frame(width: 48 + CGFloat(max(0, photos.count - 1)) * step, height: 48, alignment: .leading)
+    }
+}
+
+extension View {
+    /// The look of a box at the bottom of the page.
+    func dockBox(border: Color) -> some View {
+        self
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(width: 360)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// The picture of an album during its drag: a stack of its first photos, its name and its photo count.
+struct AlbumDragPreview: View {
+    let name: String
+    let photos: [String]
+    let images: PhotoImages
+
+    var body: some View {
+        HStack(spacing: 10) {
+            PhotoStack(photos: Array(photos.prefix(3)), images: images)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 14, weight: .bold))
+                Text(photoCount(photos.count)).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+        }
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -531,14 +655,23 @@ struct AlbumRow: View {
                     }
                     .font(.scaled(14, .regular, scale))
                 } else {
-                    Text(sorting.name(of: album.key)).font(.scaled(16, .semibold, scale))
-                    HStack(spacing: 8) {
-                        Text(YearField.label(album, sorting))
-                            .opacity(sorting.yearText(of: album.key, photos: album.photos).isEmpty ? 0.6 : 1)
-                        Text(photoCount(album.photos.count))
+                    // The name and the year of a closed album can be dragged. An album that comes on another album joins it.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sorting.name(of: album.key)).font(.scaled(16, .semibold, scale))
+                        HStack(spacing: 8) {
+                            Text(YearField.label(album, sorting))
+                                .opacity(sorting.yearText(of: album.key, photos: album.photos).isEmpty ? 0.6 : 1)
+                            Text(photoCount(album.photos.count))
+                        }
+                        .font(.scaled(14, .regular, scale))
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.scaled(14, .regular, scale))
-                    .foregroundStyle(.secondary)
+                    .onDrag {
+                        ui.startAlbumDrag(album.key)
+                        return NSItemProvider(object: (albumDragPrefix + album.key) as NSString)
+                    } preview: {
+                        AlbumDragPreview(name: sorting.name(of: album.key), photos: album.photos, images: images)
+                    }
                 }
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
@@ -556,11 +689,26 @@ struct AlbumRow: View {
         .overlay(alignment: .leading) {
             if isOpen { Rectangle().fill(.primary).frame(width: 3) }
         }
+        // An album that would join this album shows a faint frame around it.
+        .overlay {
+            if ui.isHighlighted("merge:" + album.key) {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+            }
+        }
+        .opacity(ui.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
+        // The bottom of the page shows the open album when it is out of view.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { r in
+            guard ui.openAlbum == album.key else { return }
+            let page = ui.frames.page
+            let away = r.maxY < page.minY + 40 || r.minY > page.maxY - 110
+            if ui.openAway != away { withAnimation(.snappy(duration: 0.25)) { ui.openAway = away } }
+        }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
-        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX) { photo, atStart in
+        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { photo, atStart in
             var order = album.photos.filter { $0 != photo }
             order.insert(photo, at: atStart ? 0 : order.count)
             guard order != album.photos else { return }
@@ -568,10 +716,22 @@ struct AlbumRow: View {
                 if store.sorting.place(of: photo) != album.key { store.move(photo, to: album.key) }
                 store.reorder(album: album.key, order)
             }
-        })
+        }, merge: { source in merge(source) }))
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
 }
+
+extension AlbumRow {
+    /// Joins a dragged album to this album and opens this album.
+    func merge(_ source: String) {
+        guard source != album.key else { return }
+        store.perform("Albumien yhdistäminen") { store.merge(source, into: album.key) }
+        if ui.openAlbum != album.key { ui.toggle(album: album.key) }
+    }
+}
+
+/// The prefix of the drag text of an album.
+let albumDragPrefix = "album:"
 
 /// The name of an open album in a field. Return or a click outside keeps the name. Escape cancels the edit.
 struct NameField: View {
@@ -697,6 +857,12 @@ struct PhotoMenu: View {
         Menu("Siirrä albumiin") {
             ForEach(targets(), id: \.key) { a in
                 Button(a.name) { store.perform("Siirto albumiin") { store.add(photo, to: a.key) } }
+            }
+        }
+        // A decade with no albums is not on the page. This menu reaches it too.
+        Menu("Siirrä vuosikymmenelle") {
+            ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
+                Button("\(d)-luku") { store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) } }
             }
         }
         if ui.basket.contains(photo) {
@@ -989,10 +1155,20 @@ struct EdgeDrop: DropDelegate {
     let album: String
     let stripX: CGFloat
     let action: (String, Bool) -> Void
+    /// Joins a dragged album to this album. A loose photo row has none.
+    var merge: ((String) -> Void)? = nil
 
-    func validateDrop(info: DropInfo) -> Bool { ui.dragging != nil }
+    /// The dragged album, when this row takes it.
+    var albumDrag: String? {
+        guard merge != nil, let a = ui.draggingAlbum, a != album else { return nil }
+        return a
+    }
 
-    func dropEntered(info: DropInfo) { update(info) }
+    func validateDrop(info: DropInfo) -> Bool { ui.dragging != nil || albumDrag != nil }
+
+    func dropEntered(info: DropInfo) {
+        if albumDrag != nil { ui.enter("merge:" + album) } else { update(info) }
+    }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         update(info)
@@ -1000,10 +1176,16 @@ struct EdgeDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
+        if albumDrag != nil { ui.leave("merge:" + album) }
         if ui.dropEdge?.album == album { withAnimation(ReorderDrop.curve) { ui.dropEdge = nil } }
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        if let source = albumDrag, let merge {
+            ui.endDrag()
+            merge(source)
+            return true
+        }
         guard let photo = ui.dragging else { return false }
         let atStart = info.location.x < stripX
         ui.endDrag()
@@ -1014,6 +1196,7 @@ struct EdgeDrop: DropDelegate {
     }
 
     func update(_ info: DropInfo) {
+        guard ui.dragging != nil else { return }
         let e = DropEdge(album: album, atStart: info.location.x < stripX)
         if ui.dropEdge != e { withAnimation(ReorderDrop.curve) { ui.dropEdge = e } }
     }
@@ -1081,9 +1264,18 @@ struct ReorderDrop: DropDelegate {
 
     static let curve = Animation.timingCurve(0.3, 0, 0.2, 1, duration: 0.22)
 
-    func validateDrop(info: DropInfo) -> Bool { strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
+    /// The dragged album, when this strip takes it. The strip of another album takes it and joins the two albums.
+    var albumDrag: String? {
+        guard strip.place != loosePlace, let a = strip.ui.draggingAlbum, a != strip.place else { return nil }
+        return a
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        (strip.ui.dragging != nil || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
+    }
 
     func dropEntered(info: DropInfo) {
+        if albumDrag != nil { strip.ui.enter("merge:" + strip.place); return }
         strip.ui.enter()
         update(info)
     }
@@ -1094,11 +1286,18 @@ struct ReorderDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
+        if albumDrag != nil { strip.ui.leave("merge:" + strip.place); return }
         strip.ui.leave()
         withAnimation(Self.curve) { preview = nil }
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        if let source = albumDrag {
+            strip.ui.endDrag()
+            strip.store.perform("Albumien yhdistäminen") { strip.store.merge(source, into: strip.place) }
+            if strip.ui.openAlbum != strip.place { strip.ui.toggle(album: strip.place) }
+            return true
+        }
         guard let photo = strip.ui.dragging else { return false }
         let order = preview ?? strip.order(at: info.location, with: photo)
         strip.ui.endDrag()
