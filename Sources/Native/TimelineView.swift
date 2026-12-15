@@ -883,8 +883,14 @@ struct PhotoStrip: View {
     /// True when the strip shows the drop place of the dragged photo.
     var showsSlot: Bool { preview != nil || edgeOrder != nil }
 
-    /// The width of a small photo. The photos that are not measured get a square.
-    func photoSize(_ photo: String) -> CGSize { ui.frames.frames[photo]?.size ?? CGSize(width: size, height: size) }
+    /// The size of a small photo in this strip.
+    /// A photo of this strip has its measured size. A photo from another strip gets the size of its free place here.
+    /// The free place has the shape of the cached image. A photo without a cached image gets a square.
+    func photoSize(_ photo: String) -> CGSize {
+        if photos.contains(photo), let f = ui.frames.frames[photo] { return f.size }
+        if let image = images.cached(photo, points: size) { return Thumbnail.fit(image.size, in: size) }
+        return ui.frames.frames[photo]?.size ?? CGSize(width: size, height: size)
+    }
 
     /// The order that a drop at the point gives.
     /// The test uses the places of the photos as the strip shows them now, with the empty place of the dragged photo.
@@ -918,6 +924,8 @@ struct PhotoStrip: View {
         let r = bottoms.firstIndex { point.y < $0 + gap / 2 } ?? bottoms.count - 1
         // Put the photo before the first other photo of the row whose middle is right of the pointer.
         let inRow = places.filter { $0.row == r && $0.photo != photo }
+        // A row with only the empty place keeps the order. Without this test, the photo goes to the end of the strip.
+        if inRow.isEmpty, shownNow.contains(photo) { return shownNow }
         var i = others.count
         if let next = inRow.first(where: { x < $0.x + $0.w / 2 }) {
             i = others.firstIndex(of: next.photo) ?? i
