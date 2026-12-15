@@ -43,6 +43,8 @@ final class TimelineState {
     var lifted: String?
     /// True while a photo is dragged. The small photos do not zoom under the pointer then.
     var isDragging = false
+    /// True during a pinch that changes the size of the small photos. The photos do not load new images then.
+    var isPinching = false
     /// The drop targets under the pointer that show a highlight, with their counts. A strip and its album row give the same key.
     var highlights: [String: Int] = [:]
     /// The edge of an album row under the pointer during a drag. The strip of the album shows the drop place at its start or end.
@@ -277,9 +279,13 @@ struct TimelineView: View {
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
     @State private var headers = DecadePositions()
+    /// The size of the small photos during a pinch on the trackpad, and the size at the start of the pinch.
+    @State private var liveSize: Double?
+    @State private var pinchStart: Double?
 
     var body: some View {
         let timeline = store.timeline
+        let thumbSize = liveSize ?? self.thumbSize
         ScrollViewReader { scroll in
         VStack(spacing: 0) {
             TopBar(store: store, ui: ui, thumbSize: $thumbSize)
@@ -354,6 +360,21 @@ struct TimelineView: View {
         }
         }
         .environment(\.textScale, textScale)
+        // A pinch on the trackpad changes the size of the small photos, as in Photos.
+        // The photos load their sharper images only at the end of the pinch.
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { v in
+                    if pinchStart == nil { pinchStart = self.thumbSize; ui.isPinching = true }
+                    liveSize = min(180, max(48, (pinchStart ?? self.thumbSize) * v.magnification))
+                }
+                .onEnded { _ in
+                    if let s = liveSize { self.thumbSize = (s / 4).rounded() * 4 }
+                    liveSize = nil
+                    pinchStart = nil
+                    ui.isPinching = false
+                }
+        )
         // Keep the place of the pointer. The close of the lightbox uses it.
         .onContinuousHover(coordinateSpace: .named(timelineSpace)) { phase in
             switch phase {
@@ -1432,8 +1453,13 @@ struct Thumbnail: View {
         self.size = size
         self.ui = ui
         // A photo in the cache shows at once, without an empty frame.
-        _image = State(initialValue: images.cached(photo, points: size))
+        let cached = images.cached(photo, points: size)
+        _image = State(initialValue: cached)
+        _loaded = State(initialValue: cached == nil ? 0 : PhotoImages.pixels(for: size))
     }
+
+    /// The pixel size of the image that the photo shows now.
+    @State private var loaded: CGFloat = 0
 
     var body: some View {
         let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
@@ -1485,7 +1511,13 @@ struct Thumbnail: View {
         }
         .perfHover(photo) { zoom($0) }
         // The photo loads again when the access to the Photos library changes, for example at the first start.
-        .task(id: "\(images.generation)/\(photo)") { if image == nil { image = await images.image(photo, points: size) } }
+        // A larger size loads a sharper image. The old image shows until the new one comes. During a pinch, nothing loads.
+        .task(id: "\(images.generation)/\(photo)/\(ui?.isPinching == true ? 0 : Int(PhotoImages.pixels(for: size)))") {
+            guard ui?.isPinching != true else { return }
+            let need = PhotoImages.pixels(for: size)
+            guard image == nil || loaded < need else { return }
+            if let i = await images.image(photo, points: size) { image = i; loaded = need }
+        }
         // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.
         .onDrag {
             ui?.startDrag(photo)
