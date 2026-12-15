@@ -862,7 +862,7 @@ struct PhotoMenu: View {
         // A decade with no albums is not on the page. This menu reaches it too.
         Menu("Siirrä vuosikymmenelle") {
             ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
-                Button("\(d)-luku") { store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) } }
+                Button(String(d) + "-luku") { store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) } }
             }
         }
         if ui.basket.contains(photo) {
