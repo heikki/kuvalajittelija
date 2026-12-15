@@ -598,10 +598,16 @@ struct Thumbnail: View {
             }
         }
         .frame(width: fit.width, height: fit.height)
+        // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
+        .opacity(ui?.lightbox == photo ? 0 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui?.show(photo) }
-        // Keep the place of the photo for the flight of the lightbox.
+        // Keep the place and the zoom of the photo for the flight of the lightbox.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui?.frames.frames[photo] = $0 }
+        .onChange(of: whole, initial: true) { _, w in
+            if w { ui?.frames.whole.insert(photo) } else { ui?.frames.whole.remove(photo) }
+        }
+        .onDisappear { ui?.frames.frames[photo] = nil; ui?.frames.whole.remove(photo) }
         // The whole photo shows after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
         .onHover { inside in
             hover?.cancel()

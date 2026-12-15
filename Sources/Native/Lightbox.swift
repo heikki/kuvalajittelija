@@ -8,6 +8,11 @@ let timelineSpace = "timeline"
 /// The class is not observable: a change of a place does not draw the view again.
 final class PhotoFrames {
     var frames: [String: CGRect] = [:]
+    /// The small photos that show whole. The other small photos show their middle part a little larger.
+    var whole: Set<String> = []
+
+    /// The zoom of the small photo: 1 when it shows whole, else 1.25.
+    func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : 1.25 }
 }
 
 /// A large view of one photo over the page. The photo flies from its small copy and back.
@@ -24,16 +29,21 @@ struct Lightbox: View {
     @State private var moving = false
     /// False at the small copy, true at the full size. The flight animates this value.
     @State private var open = false
-    /// The free area for the photo, above the texts.
+    /// The free area for the photo, above the texts. It is zero until the layout measures it.
     @State private var box: CGRect = .zero
+    /// True from the start of the lightbox until the open flight starts. The flight waits for the measure of the free area.
+    @State private var waiting = false
+    /// The zoom of the small copy at the start or the end of the flight.
+    @State private var restZoom: CGFloat = 1
     @FocusState private var focused: Bool
 
     var body: some View {
         if let photo = ui.lightbox {
             let image = big ?? images.anyCached(photo)
             let size = image?.size ?? CGSize(width: 3, height: 2)
-            let start = ui.frames.frames[photo] ?? CGRect(x: box.midX, y: box.midY, width: 1, height: 1)
             let end = Self.fit(size, in: box)
+            // A photo without a small copy on the page grows a little from the middle of the free area.
+            let start = ui.frames.frames[photo] ?? end.insetBy(dx: end.width * 0.1, dy: end.height * 0.1)
             let r = open ? end : start
             ZStack(alignment: .topLeading) {
                 Rectangle()
@@ -66,12 +76,15 @@ struct Lightbox: View {
                 .opacity(open ? 1 : 0)
                 Group {
                     if let image {
+                        // The zoom is the same as the zoom of the small copy, so the start and the end do not jump.
                         Image(nsImage: image).resizable().interpolation(.high)
+                            .scaleEffect(open ? 1 : restZoom)
                     } else {
                         Rectangle().fill(.quaternary)
                     }
                 }
                 .frame(width: r.width, height: r.height)
+                .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
                 .position(x: r.midX, y: r.midY)
                 .onTapGesture { if !moving { close() } }
@@ -81,9 +94,13 @@ struct Lightbox: View {
             .focusEffectDisabled()
             .onAppear {
                 focused = true
+                // Read the zoom now. The small copy can lose the pointer and change its zoom before the flight starts.
+                restZoom = ui.frames.zoom(photo)
+                waiting = true
                 // Let the layout measure the free area first. Then fly.
-                DispatchQueue.main.async { withAnimation(.smooth(duration: 0.32)) { open = true } }
+                DispatchQueue.main.async { flyIn() }
             }
+            .onChange(of: box) { flyIn() }
             .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .escape]) { press in
                 key(press, photo) ? .handled : .ignored
             }
@@ -94,15 +111,37 @@ struct Lightbox: View {
         }
     }
 
+    /// Starts the open flight when the free area has its size. The flight starts only once for each opening.
+    func flyIn() {
+        guard waiting, box.width > 0, box.height > 0 else { return }
+        waiting = false
+        withAnimation(.smooth(duration: 0.32)) { open = true }
+    }
+
     /// Flies the photo back to its small copy and then closes the lightbox.
     func close() {
-        guard let photo = ui.lightbox, open else { return }
+        guard let photo = ui.lightbox else { return }
         moving = false
+        guard open else {
+            // The open flight did not start. Close at once.
+            finish()
+            return
+        }
         reveal(photo)
         // The scroll moves the small copy. Its new place is known after the next layout.
         DispatchQueue.main.async {
-            withAnimation(.smooth(duration: 0.26)) { open = false } completion: { ui.lightbox = nil }
+            restZoom = ui.frames.zoom(photo)
+            withAnimation(.smooth(duration: 0.26)) { open = false } completion: { finish() }
         }
+    }
+
+    /// Removes the lightbox. The state of this view stays, so reset it for the next opening.
+    func finish() {
+        waiting = false
+        open = false
+        box = .zero
+        big = nil
+        ui.lightbox = nil
     }
 
     /// The largest rectangle with the shape of the photo in the middle of the box.
