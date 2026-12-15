@@ -6,6 +6,18 @@ extension Color {
     static let accentOrange = Color(red: 1, green: 0.42, blue: 0.29)
 }
 
+/// The size of the text, as a multiple of the normal size. Näytä › Suurenna tekstiä changes it.
+extension EnvironmentValues {
+    @Entry var textScale: Double = 1
+}
+
+extension Font {
+    /// A system font at a size of the review page, multiplied by the text scale.
+    static func scaled(_ size: Double, _ weight: Font.Weight = .regular, _ scale: Double) -> Font {
+        .system(size: size * scale, weight: weight)
+    }
+}
+
 /// The state of the time line that is not in the project files: what is open and what is in edit.
 @Observable
 final class TimelineState {
@@ -35,6 +47,7 @@ struct TimelineView: View {
     let store: Store
     let images: PhotoImages
     @AppStorage("thumbSize") private var thumbSize: Double = 64
+    @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
 
     var body: some View {
@@ -69,11 +82,13 @@ struct TimelineView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.textScale, textScale)
     }
 }
 
 /// The title and the counts of the project, a drop target for a new album, and the size of the small photos.
 struct TopBar: View {
+    @Environment(\.textScale) private var scale
     let store: Store
     let ui: TimelineState
     @Binding var thumbSize: Double
@@ -86,8 +101,9 @@ struct TopBar: View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(sorting.data.title.isEmpty ? "Kuvalajittelija" : sorting.data.title)
-                    .font(.title2.bold())
+                    .font(.scaled(22, .bold, scale))
                 Text("\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(inAlbums)) albumeissa · \(sorting.loose.count) \(sorting.loose.count == 1 ? "irtokuva" : "irtokuvaa")")
+                    .font(.scaled(14, .regular, scale))
                     .foregroundStyle(.secondary)
             }
             .lineLimit(1)
@@ -119,11 +135,12 @@ struct TopBar: View {
 
 /// The title of a decade. It stays at the top while the decade scrolls.
 struct DecadeHeader: View {
+    @Environment(\.textScale) private var scale
     let title: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 26, weight: .heavy))
+            Text(title).font(.scaled(28, .heavy, scale))
             Rectangle().fill(Color.accentOrange).frame(height: 2)
         }
         .padding(.top, 14)
@@ -135,6 +152,7 @@ struct DecadeHeader: View {
 
 /// One year of the time line: the year, a dot on the line, and the albums of the year.
 struct YearRowView: View {
+    @Environment(\.textScale) private var scale
     let row: YearRow
     let store: Store
     let ui: TimelineState
@@ -144,9 +162,9 @@ struct YearRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(String(row.year))
-                .font(.system(size: 20, weight: .heavy))
+                .font(.scaled(20, .heavy, scale))
                 .monospacedDigit()
-                .frame(width: 64, alignment: .leading)
+                .frame(width: 64 * scale, alignment: .leading)
                 .padding(.top, 12)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(row.albums) { album in
@@ -158,7 +176,8 @@ struct YearRowView: View {
         }
         .padding(.leading, 12)
         .overlay(alignment: .topLeading) {
-            Circle().fill(Color.accentOrange).frame(width: 15, height: 15).offset(x: -7.5, y: 18)
+            // The dot is on the middle of the first line of the year: the top padding + half the line height.
+            Circle().fill(Color.accentOrange).frame(width: 15, height: 15).offset(x: -7.5, y: 12 + 12 * scale - 7.5)
         }
         .background(alignment: .leading) {
             Rectangle().fill(.separator).frame(width: 3).offset(x: -1.5)
@@ -171,6 +190,7 @@ struct YearRowView: View {
 /// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows,
 /// and its name and year can be changed.
 struct AlbumRow: View {
+    @Environment(\.textScale) private var scale
     let album: Album
     let store: Store
     let ui: TimelineState
@@ -190,15 +210,15 @@ struct AlbumRow: View {
                         YearField(album: album, store: store)
                         Text(photoCount(album.photos.count)).foregroundStyle(.secondary)
                     }
-                    .font(.subheadline)
+                    .font(.scaled(14, .regular, scale))
                 } else {
-                    Text(sorting.name(of: album.key)).font(.headline)
+                    Text(sorting.name(of: album.key)).font(.scaled(16, .semibold, scale))
                     HStack(spacing: 8) {
                         Text(YearField.label(album, sorting))
                             .opacity(sorting.yearText(of: album.key, photos: album.photos).isEmpty ? 0.6 : 1)
                         Text(photoCount(album.photos.count))
                     }
-                    .font(.subheadline)
+                    .font(.scaled(14, .regular, scale))
                     .foregroundStyle(.secondary)
                 }
             }
@@ -224,6 +244,7 @@ struct AlbumRow: View {
 
 /// The name of an open album in a field. Return or a click outside keeps the name. Escape cancels the edit.
 struct NameField: View {
+    @Environment(\.textScale) private var scale
     let key: String
     let store: Store
     let ui: TimelineState
@@ -233,7 +254,7 @@ struct NameField: View {
     var body: some View {
         TextField("Albumin nimi", text: $text)
             .textFieldStyle(.plain)
-            .font(.headline)
+            .font(.scaled(16, .semibold, scale))
             .focused($focused)
             .onAppear {
                 text = store.sorting.name(of: key)
@@ -256,6 +277,7 @@ struct NameField: View {
 
 /// The year of an open album as a button. A click puts the year in edit, for example "24.6.1976" or "n. 1977".
 struct YearField: View {
+    @Environment(\.textScale) private var scale
     let album: Album
     let store: Store
     @State private var editing = false
@@ -364,6 +386,7 @@ struct PhotoMenu: View {
 
 /// The loose photos of a decade, after the albums of the decade. A photo that comes here leaves its album.
 struct LooseView: View {
+    @Environment(\.textScale) private var scale
     let decade: Decade
     let store: Store
     let ui: TimelineState
@@ -377,10 +400,10 @@ struct LooseView: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text((decade.years.isEmpty ? "" : "Muut ") + "\(decade.decade)-luvun kuvat")
-                    .font(.headline)
+                    .font(.scaled(16, .semibold, scale))
                     .foregroundStyle(.secondary)
                 Text(photoCount(decade.loose.count))
-                    .font(.subheadline)
+                    .font(.scaled(14, .regular, scale))
                     .foregroundStyle(.secondary)
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
@@ -395,8 +418,8 @@ struct LooseView: View {
             store.perform("Poisto albumista") { for p in photos { store.move(p, to: loosePlace) } }
             return true
         } isTargeted: { targeted = $0 }
-        // Put the block under the albums: the line (20) + the gap (12) + the year (64) + the gap (12).
-        .padding(.leading, 20 + 12 + 64 + 12)
+        // Put the block under the albums: the line (20) + the gap (12) + the year (64 × text scale) + the gap (12).
+        .padding(.leading, 20 + 12 + 64 * scale + 12)
         .background(alignment: .leading) {
             Rectangle().fill(.separator).frame(width: 3).offset(x: 20 - 1.5)
         }

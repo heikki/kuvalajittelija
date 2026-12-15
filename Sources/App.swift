@@ -162,13 +162,27 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
                          item("Leikkaa", #selector(NSText.cut(_:)), "x"), item("Kopioi", #selector(NSText.copy(_:)), "c"),
                          item("Sijoita", #selector(NSText.paste(_:)), "v"), item("Valitse kaikki", #selector(NSText.selectAll(_:)), "a")])
         nativeItem.target = self
-        menu("Näytä", [nativeItem])
+        let bigger = NSMenuItem(title: "Suurenna tekstiä", action: #selector(textBigger), keyEquivalent: "+")
+        let smaller = NSMenuItem(title: "Pienennä tekstiä", action: #selector(textSmaller), keyEquivalent: "-")
+        let normal = NSMenuItem(title: "Todellinen koko", action: #selector(textNormal), keyEquivalent: "0")
+        for i in [bigger, smaller, normal] { i.target = self }
+        menu("Näytä", [nativeItem, .separator(), bigger, smaller, normal])
         menu("Ikkuna", [item("Pienennä", #selector(NSWindow.miniaturize(_:)), "m"), item("Sulje", #selector(NSWindow.performClose(_:)), "w")])
         NSApp.mainMenu = main
     }
 
     @objc func showFolder() { NSWorkspace.shared.open(project.folder) }
     @objc func reload() { web.reload(); store.reload() }
+
+    /// Changes the text size of the native view in steps of 10 %. The view reads the size from the user defaults.
+    func scaleText(_ change: Double?) {
+        let now = UserDefaults.standard.object(forKey: "textScale") as? Double ?? 1
+        let next = change.map { min(2, max(0.8, ((now + $0) * 10).rounded() / 10)) } ?? 1
+        UserDefaults.standard.set(next, forKey: "textScale")
+    }
+    @objc func textBigger() { scaleText(0.1) }
+    @objc func textSmaller() { scaleText(-0.1) }
+    @objc func textNormal() { scaleText(nil) }
 
     /// Changes the view from the menu. The app keeps the choice for the next start.
     @objc func toggleNative() {
