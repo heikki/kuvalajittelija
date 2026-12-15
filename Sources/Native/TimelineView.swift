@@ -62,6 +62,17 @@ final class TimelineState {
     /// The preview changes at most once in each interval, so that the photos have time to move.
     @ObservationIgnored var previewTime: TimeInterval = 0
     @ObservationIgnored var previewPending: DispatchWorkItem?
+    /// The album strip of the change that waits.
+    @ObservationIgnored var previewOwner: String?
+
+    /// Cancels the change of the preview that waits.
+    /// With a place, only a change of the strip at that place is cancelled. The pointer can enter the next strip before it leaves the last one.
+    func cancelPreview(of place: String? = nil) {
+        if let place, previewOwner != place { return }
+        previewPending?.cancel()
+        previewPending = nil
+        previewOwner = nil
+    }
 
     /// Starts the drag of an album.
     func startAlbumDrag(_ key: String) {
@@ -101,6 +112,7 @@ final class TimelineState {
 
     /// Ends the drag after a drop.
     func endDrag() {
+        cancelPreview()
         dragging = nil
         lifted = nil
         draggingAlbum = nil
@@ -1337,8 +1349,7 @@ struct ReorderDrop: DropDelegate {
 
     func dropExited(info: DropInfo) {
         if albumDrag != nil { strip.ui.leave("merge:" + strip.place); return }
-        strip.ui.previewPending?.cancel()
-        strip.ui.previewPending = nil
+        strip.ui.cancelPreview(of: strip.place)
         strip.ui.leave()
         withAnimation(Self.curve) { preview = nil }
     }
@@ -1352,9 +1363,8 @@ struct ReorderDrop: DropDelegate {
         }
         guard let photo = strip.ui.dragging else { return false }
         // A change that still waits is the place of the drop.
-        let waiting = strip.ui.previewPending != nil
-        strip.ui.previewPending?.cancel()
-        strip.ui.previewPending = nil
+        let waiting = strip.ui.previewOwner == strip.place
+        strip.ui.cancelPreview()
         let order = waiting ? strip.order(at: info.location, with: photo) : preview ?? strip.order(at: info.location, with: photo)
         strip.ui.endDrag()
         // The new order of the album is the order of the preview, so the photos do not move again.
@@ -1371,16 +1381,18 @@ struct ReorderDrop: DropDelegate {
         guard let photo = strip.ui.dragging else { return }
         let order = strip.order(at: info.location, with: photo)
         let ui = strip.ui
-        ui.previewPending?.cancel()
-        ui.previewPending = nil
+        ui.cancelPreview()
         guard order != preview else { return }
         // The first change comes at once. A quick next change waits until the interval is over.
         // Only the last order of the wait is shown, so a fast pass over many photos gives one smooth move.
         let wait = ui.previewTime + Self.interval - ProcessInfo.processInfo.systemUptime
         let binding = $preview
         let apply = {
-            ui.previewTime = ProcessInfo.processInfo.systemUptime
             ui.previewPending = nil
+            ui.previewOwner = nil
+            // A drag that ended in the wait does not change the preview.
+            guard ui.dragging == photo else { return }
+            ui.previewTime = ProcessInfo.processInfo.systemUptime
             withAnimation(Self.curve) { binding.wrappedValue = order }
         }
         if wait <= 0 {
@@ -1388,6 +1400,7 @@ struct ReorderDrop: DropDelegate {
         } else {
             let item = DispatchWorkItem(block: apply)
             ui.previewPending = item
+            ui.previewOwner = strip.place
             DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
         }
     }
