@@ -36,6 +36,13 @@ final class TimelineState {
     /// The number of drop targets under the pointer. The targets of a strip and of its album row are nested,
     /// and the order of their enter and exit calls is not fixed. A count gives the same result in each order.
     @ObservationIgnored private var targets = 0
+    /// True while a photo is dragged. The small photos do not zoom under the pointer then.
+    var isDragging = false
+    /// The drop targets under the pointer that show a highlight, with their counts. A strip and its album row give the same key.
+    var highlights: [String: Int] = [:]
+
+    /// True when the target with the key shows a highlight.
+    func isHighlighted(_ key: String) -> Bool { (highlights[key] ?? 0) > 0 }
     /// Looks for the release of the mouse button. A cancelled drag can end without an exit call.
     @ObservationIgnored private var watch: Timer?
 
@@ -44,17 +51,23 @@ final class TimelineState {
         dragging = photo
         targets = 0
         lifted = nil
+        highlights = [:]
+        isDragging = true
+        // A drag that goes on no target can also end without a call. The watch then ends it.
+        watchRelease()
     }
 
     /// Shows the old place of the dragged photo as empty.
-    func lift() {
+    func lift(_ key: String? = nil) {
+        if let key { highlights[key, default: 0] += 1 }
         targets += 1
         if lifted != dragging { lifted = dragging }
         watchRelease()
     }
 
     /// Shows the dragged photo in its old place again. A short wait lets the pointer go from one target to the next without a flash.
-    func unlift() {
+    func unlift(_ key: String? = nil) {
+        if let key, let n = highlights[key] { highlights[key] = n > 1 ? n - 1 : nil }
         targets = max(0, targets - 1)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             if let self, self.targets == 0 { self.lifted = nil }
@@ -66,6 +79,8 @@ final class TimelineState {
         dragging = nil
         targets = 0
         lifted = nil
+        highlights = [:]
+        isDragging = false
         watch?.invalidate()
         watch = nil
     }
@@ -82,6 +97,8 @@ final class TimelineState {
                 self.watch = nil
                 self.targets = 0
                 self.lifted = nil
+                self.highlights = [:]
+                self.isDragging = false
             }
         }
         watch = timer
@@ -250,7 +267,7 @@ struct TopBar: View {
     let store: Store
     let ui: TimelineState
     @Binding var thumbSize: Double
-    @State private var targeted = false
+    var targeted: Bool { ui.isHighlighted("new") }
 
     var body: some View {
         let sorting = store.sorting
@@ -272,7 +289,7 @@ struct TopBar: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
                 .help("Raahaa kuva tähän, niin siitä tulee uusi albumi.")
-                .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, targeted: $targeted) { photo in
+                .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "new") { photo in
                     var key = ""
                     store.perform("Uusi albumi") { key = store.newAlbum([photo]) }
                     ui.rename(key)
@@ -353,9 +370,10 @@ struct AlbumRow: View {
     let ui: TimelineState
     let images: PhotoImages
     let size: Double
-    @State private var targeted = false
 
     var isOpen: Bool { ui.openAlbum == album.key }
+    /// True while a photo from another place is dragged on the album.
+    var targeted: Bool { ui.isHighlighted("album:" + album.key) }
 
     var body: some View {
         let sorting = store.sorting
@@ -391,13 +409,13 @@ struct AlbumRow: View {
                 .animation(.easeOut(duration: 0.12), value: isOpen)
         }
         .overlay(alignment: .leading) {
-            if isOpen { Rectangle().fill(.primary).frame(width: 3) }
+            if isOpen || targeted { Rectangle().fill(.primary.opacity(targeted ? 0.7 : 1)).frame(width: 3) }
         }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
         // A photo that comes on the album goes to its end.
         // The own album is no target here. Inside its strip, the photo changes its place.
-        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, targeted: $targeted) { photo in
+        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "album:" + album.key) { photo in
             store.perform("Siirto albumiin") { store.add(photo, to: album.key) }
         } accepts: { store.sorting.place(of: $0) != album.key })
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
@@ -554,9 +572,9 @@ struct LooseView: View {
     let ui: TimelineState
     let images: PhotoImages
     let size: Double
-    @State private var targeted = false
 
     var isOpen: Bool { ui.openLoose == decade.decade }
+    var targeted: Bool { ui.isHighlighted("loose:\(decade.decade)") }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -582,7 +600,7 @@ struct LooseView: View {
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(loose: decade.decade) }
         // A photo that comes on the loose photos of another decade gets the middle year of that decade.
-        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, targeted: $targeted) { photo in
+        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose:\(decade.decade)") { photo in
             store.perform("Poisto albumista") {
                 if Sorting.decade(store.sorting.estimate(photo)) != decade.decade { store.setYear(photo: photo, decade.decade + 5) }
                 if store.sorting.place(of: photo) != loosePlace { store.move(photo, to: loosePlace) }
@@ -749,27 +767,25 @@ struct PhotoStrip: View {
 /// While the pointer is on the target, the old place of the photo looks empty.
 struct PhotoDrop: DropDelegate {
     let ui: TimelineState
-    @Binding var targeted: Bool
+    /// The key of the highlight of the target.
+    let key: String
     let action: (String) -> Void
     var accepts: (String) -> Bool = { _ in true }
 
     func validateDrop(info: DropInfo) -> Bool { ui.dragging.map(accepts) ?? false }
 
     func dropEntered(info: DropInfo) {
-        targeted = true
-        ui.lift()
+        ui.lift(key)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func dropExited(info: DropInfo) {
-        targeted = false
-        ui.unlift()
+        ui.unlift(key)
     }
 
     func performDrop(info: DropInfo) -> Bool {
         guard let photo = ui.dragging else { return false }
-        targeted = false
         ui.endDrag()
         action(photo)
         return true
@@ -798,8 +814,14 @@ struct ReorderDrop: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { strip.place != loosePlace && strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
 
+    /// The highlight of the album. A photo of the album itself changes its place and gives no highlight.
+    var key: String? {
+        guard let photo = strip.ui.dragging, !strip.photos.contains(photo) else { return nil }
+        return "album:" + strip.place
+    }
+
     func dropEntered(info: DropInfo) {
-        strip.ui.lift()
+        strip.ui.lift(key)
         update(info)
     }
 
@@ -809,7 +831,7 @@ struct ReorderDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
-        strip.ui.unlift()
+        strip.ui.unlift(key)
         withAnimation(Self.curve) { preview = nil }
     }
 
@@ -846,12 +868,15 @@ struct Thumbnail: View {
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
     @State private var hover: Task<Void, Never>?
+    /// True while the pointer is on the photo.
+    @State private var hovering = false
 
     /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
     static func id(_ photo: String) -> String { "photo:" + photo }
 
-    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState? = nil) {
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState? = nil, whole: Bool = false) {
         self.photo = photo
+        _whole = State(initialValue: whole)
         self.images = images
         self.size = size
         self.ui = ui
@@ -892,18 +917,15 @@ struct Thumbnail: View {
             t.disablesAnimations = true
             withTransaction(t) { whole = s.whole }
         }
-        // The whole photo shows after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
+        // During a drag, the photos keep their zoom. The dragged photo keeps its zoom too.
         .onHover { inside in
-            hover?.cancel()
-            let curve = Animation.timingCurve(0.75, 0, 0.2, 1, duration: 0.45)
-            if inside {
-                hover = Task {
-                    try? await Task.sleep(for: .milliseconds(120))
-                    if !Task.isCancelled { withAnimation(curve) { whole = true } }
-                }
-            } else {
-                withAnimation(curve) { whole = false }
-            }
+            hovering = inside
+            guard ui?.isDragging != true else { return }
+            zoom(inside)
+        }
+        // After the drag, the zoom follows the pointer again.
+        .onChange(of: ui?.isDragging) { _, now in
+            if now == false, whole != hovering { zoom(hovering) }
         }
         // The photo loads again when the access to the Photos library changes, for example at the first start.
         .task(id: "\(images.generation)/\(photo)") { if image == nil { image = await images.image(photo, points: size) } }
@@ -912,7 +934,21 @@ struct Thumbnail: View {
             ui?.startDrag(photo)
             return NSItemProvider(object: photo as NSString)
         } preview: {
-            Thumbnail(photo: photo, images: images, size: size)
+            Thumbnail(photo: photo, images: images, size: size, whole: whole)
+        }
+    }
+
+    /// Shows the whole photo after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
+    func zoom(_ inside: Bool) {
+        hover?.cancel()
+        let curve = Animation.timingCurve(0.75, 0, 0.2, 1, duration: 0.45)
+        if inside {
+            hover = Task {
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled { withAnimation(curve) { whole = true } }
+            }
+        } else {
+            withAnimation(curve) { whole = false }
         }
     }
 
