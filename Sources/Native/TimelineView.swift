@@ -935,8 +935,11 @@ struct PhotoStrip: View {
             rowHeight = max(rowHeight, s.height)
         }
         bottoms.append(top + rowHeight)
+        // The strip is at least as high as a small photo and centers lower rows vertically.
+        // Remove the free space above the rows from the point.
+        let y = point.y - max(0, (size - (top + rowHeight)) / 2)
         // Find the row under the pointer. A point in a gap goes to the row above it.
-        let r = bottoms.firstIndex { point.y < $0 + gap / 2 } ?? bottoms.count - 1
+        let r = bottoms.firstIndex { y < $0 + gap / 2 } ?? bottoms.count - 1
         // Put the photo before the first other photo of the row whose middle is right of the pointer.
         let inRow = places.filter { $0.row == r && $0.photo != photo }
         // A row with only the empty place keeps the order. Without this test, the photo goes to the end of the strip.
