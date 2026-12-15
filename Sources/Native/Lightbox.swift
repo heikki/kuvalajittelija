@@ -157,6 +157,7 @@ struct Lightbox: View {
         box = .zero
         big = nil
         ui.lightbox = nil
+        ui.settle = nil
     }
 
     /// The curve of the flights. It has no spring, so the photo stops exactly at the end.
