@@ -688,11 +688,13 @@ struct PhotoStrip: View {
                 Thumbnail(photo: photo, images: images, size: size, ui: ui)
                     // The dragged photo leaves an empty place where the drop puts it.
                     .opacity(preview != nil && ui.dragging == photo ? 0 : 1)
+                    .overlay { if preview != nil && ui.dragging == photo { DropSlot() } }
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
             } else {
                 // A photo from another place keeps a free place of its size.
                 Thumbnail(photo: photo, images: images, size: size).opacity(0)
+                    .overlay { DropSlot() }
             }
         }
     }
@@ -799,6 +801,15 @@ struct ReorderTarget: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The frame of the place where a drop puts the dragged photo.
+struct DropSlot: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .strokeBorder(Color.primary.opacity(0.7), lineWidth: 2)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
     }
 }
 
