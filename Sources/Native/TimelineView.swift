@@ -37,6 +37,8 @@ final class TimelineState {
     var isDragging = false
     /// The drop targets under the pointer that show a highlight, with their counts. A strip and its album row give the same key.
     var highlights: [String: Int] = [:]
+    /// The edge of an album row under the pointer during a drag. The strip of the album shows the drop place at its start or end.
+    var dropEdge: DropEdge?
 
     /// True when the target with the key shows a highlight.
     func isHighlighted(_ key: String) -> Bool { (highlights[key] ?? 0) > 0 }
@@ -48,6 +50,7 @@ final class TimelineState {
         dragging = photo
         lifted = photo
         highlights = [:]
+        dropEdge = nil
         isDragging = true
         // A drag that goes on no target can also end without a call. The watch then ends it.
         watchRelease()
@@ -69,6 +72,7 @@ final class TimelineState {
         dragging = nil
         lifted = nil
         highlights = [:]
+        dropEdge = nil
         isDragging = false
         watch?.invalidate()
         watch = nil
@@ -86,6 +90,7 @@ final class TimelineState {
                 self.watch = nil
                 self.lifted = nil
                 self.highlights = [:]
+                self.dropEdge = nil
                 self.isDragging = false
             }
         }
@@ -359,6 +364,9 @@ struct AlbumRow: View {
     let images: PhotoImages
     let size: Double
 
+    /// The left edge of the strip in the row. A drop left of it puts the photo first.
+    @State private var stripX: CGFloat = 200
+
     var isOpen: Bool { ui.openAlbum == album.key }
 
     var body: some View {
@@ -385,6 +393,7 @@ struct AlbumRow: View {
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
             PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
         }
         // The padding is the same in both states, so that the text and the photos stay in place.
         .padding(.vertical, 12)
@@ -399,11 +408,17 @@ struct AlbumRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
-        // A photo that comes on the edge of the album goes to its end. The strip shows the empty place at the end.
-        // The own album is no target here. Inside its strip, the photo changes its place.
-        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "edge:" + album.key) { photo in
-            store.perform("Siirto albumiin") { store.add(photo, to: album.key) }
-        } accepts: { store.sorting.place(of: $0) != album.key })
+        // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
+        .coordinateSpace(.named(albumRowSpace))
+        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX) { photo, atStart in
+            var order = album.photos.filter { $0 != photo }
+            order.insert(photo, at: atStart ? 0 : order.count)
+            guard order != album.photos else { return }
+            store.perform("Siirto albumiin") {
+                if store.sorting.place(of: photo) != album.key { store.move(photo, to: album.key) }
+                store.reorder(album: album.key, order)
+            }
+        })
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
 }
@@ -687,8 +702,8 @@ struct PhotoStrip: View {
             if photos.contains(photo) {
                 Thumbnail(photo: photo, images: images, size: size, ui: ui)
                     // The dragged photo leaves an empty place where the drop puts it.
-                    .opacity(preview != nil && ui.dragging == photo ? 0 : 1)
-                    .overlay { if preview != nil && ui.dragging == photo { DropSlot() } }
+                    .opacity(showsSlot && ui.dragging == photo ? 0 : 1)
+                    .overlay { if showsSlot && ui.dragging == photo { DropSlot() } }
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
             } else {
@@ -699,12 +714,18 @@ struct PhotoStrip: View {
         }
     }
 
-    /// The photos in the order of the drag preview. A photo on the edge of the album gets an empty place at the end.
-    var shown: [String] {
-        if let preview { return preview }
-        if place != loosePlace, ui.isHighlighted("edge:" + place), let d = ui.dragging, !photos.contains(d) { return photos + [d] }
-        return photos
+    /// The order when the pointer is on the edge of the album row: the dragged photo first or last.
+    var edgeOrder: [String]? {
+        guard place != loosePlace, let e = ui.dropEdge, e.album == place, let d = ui.dragging else { return nil }
+        let others = photos.filter { $0 != d }
+        return e.atStart ? [d] + others : others + [d]
     }
+
+    /// The photos in the order of the drag preview.
+    var shown: [String] { preview ?? edgeOrder ?? photos }
+
+    /// True when the strip shows the drop place of the dragged photo.
+    var showsSlot: Bool { preview != nil || edgeOrder != nil }
 
     /// The width of a small photo. The photos that are not measured get a square.
     func photoSize(_ photo: String) -> CGSize { ui.frames.frames[photo]?.size ?? CGSize(width: size, height: size) }
@@ -758,6 +779,51 @@ struct PhotoStrip: View {
     }
 }
 
+/// The name of the coordinate space of an album row.
+let albumRowSpace = "albumRow"
+
+/// The edge of an album row under the pointer during a drag.
+struct DropEdge: Equatable {
+    let album: String
+    let atStart: Bool
+}
+
+/// The drop target of an album row outside its strip. Left of the strip, the photo goes first. Right of it, the photo goes last.
+struct EdgeDrop: DropDelegate {
+    let ui: TimelineState
+    let album: String
+    let stripX: CGFloat
+    let action: (String, Bool) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { ui.dragging != nil }
+
+    func dropEntered(info: DropInfo) { update(info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        update(info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if ui.dropEdge?.album == album { withAnimation(ReorderDrop.curve) { ui.dropEdge = nil } }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let photo = ui.dragging else { return false }
+        let atStart = info.location.x < stripX
+        ui.endDrag()
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { action(photo, atStart) }
+        return true
+    }
+
+    func update(_ info: DropInfo) {
+        let e = DropEdge(album: album, atStart: info.location.x < stripX)
+        if ui.dropEdge != e { withAnimation(ReorderDrop.curve) { ui.dropEdge = e } }
+    }
+}
+
 /// A drop target for a dragged photo. It moves the photo, so the pointer shows no plus sign.
 /// While the pointer is on the target, the old place of the photo looks empty.
 struct PhotoDrop: DropDelegate {
@@ -808,7 +874,7 @@ struct ReorderTarget: ViewModifier {
 struct DropSlot: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 6)
-            .strokeBorder(Color.primary.opacity(0.7), lineWidth: 2)
+            .strokeBorder(Color.primary.opacity(0.7), lineWidth: 1)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
     }
 }
