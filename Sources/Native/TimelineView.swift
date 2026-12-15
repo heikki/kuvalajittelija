@@ -886,43 +886,47 @@ struct PhotoStrip: View {
     /// The width of a small photo. The photos that are not measured get a square.
     func photoSize(_ photo: String) -> CGSize { ui.frames.frames[photo]?.size ?? CGSize(width: size, height: size) }
 
-    /// The index in the other photos where a drop at the point puts the dragged photo.
-    /// The test uses the rest places of the other photos, so the place does not change while the photos move aside.
-    /// The rest layout is the layout of the strip: one row in a closed strip, the rows of FlowLayout in an open strip.
-    func slot(at point: CGPoint, others: [String]) -> Int {
-        guard !others.isEmpty else { return 0 }
+    /// The order that a drop at the point gives.
+    /// The test uses the places of the photos as the strip shows them now, with the empty place of the dragged photo.
+    /// The empty place moves past a photo when the pointer goes past the middle of that photo on the screen.
+    /// After the move, the photo is on the other side of the pointer, so the place does not jump back.
+    func order(at point: CGPoint, with photo: String) -> [String] {
+        let shownNow = shown
+        let others = shownNow.filter { $0 != photo }
+        guard !others.isEmpty else { return [photo] }
         let gap: CGFloat = 4
         // The point is in the visible part of the strip. A closed strip adds its scroll.
         let x = point.x + (isOpen ? 0 : frame.offset)
-        // The place of each photo, its row, and the bottom of each row.
-        var places: [(x: CGFloat, w: CGFloat, row: Int)] = []
+        // The place of each shown photo, its row, and the bottom of each row. The layout is the layout of the strip:
+        // one row in a closed strip, the rows of FlowLayout in an open strip.
+        var places: [(photo: String, x: CGFloat, w: CGFloat, row: Int)] = []
         var bottoms: [CGFloat] = []
         var px: CGFloat = 0, top: CGFloat = 0, rowHeight: CGFloat = 0
-        for p in others {
+        for p in shownNow {
             let s = photoSize(p)
             if isOpen, px > 0, px + s.width > width {
                 bottoms.append(top + rowHeight)
                 top += rowHeight + gap
                 px = 0; rowHeight = 0
             }
-            places.append((px, s.width, bottoms.count))
+            places.append((p, px, s.width, bottoms.count))
             px += s.width + gap
             rowHeight = max(rowHeight, s.height)
         }
         bottoms.append(top + rowHeight)
         // Find the row under the pointer. A point in a gap goes to the row above it.
         let r = bottoms.firstIndex { point.y < $0 + gap / 2 } ?? bottoms.count - 1
-        // Find the first photo of the row whose middle is right of the pointer.
-        let inRow = places.indices.filter { places[$0].row == r }
-        for i in inRow where x < places[i].x + places[i].w / 2 { return i }
-        return (inRow.last ?? others.count - 1) + 1
-    }
-
-    /// The order that a drop at the point gives.
-    func order(at point: CGPoint, with photo: String) -> [String] {
-        var others = photos.filter { $0 != photo }
-        others.insert(photo, at: slot(at: point, others: others))
-        return others
+        // Put the photo before the first other photo of the row whose middle is right of the pointer.
+        let inRow = places.filter { $0.row == r && $0.photo != photo }
+        var i = others.count
+        if let next = inRow.first(where: { x < $0.x + $0.w / 2 }) {
+            i = others.firstIndex(of: next.photo) ?? i
+        } else if let last = inRow.last {
+            i = (others.firstIndex(of: last.photo) ?? i - 1) + 1
+        }
+        var order = others
+        order.insert(photo, at: min(i, order.count))
+        return order
     }
 
     /// Puts the dropped photo into the album, at the place of the preview.
