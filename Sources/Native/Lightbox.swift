@@ -180,7 +180,7 @@ struct Lightbox: View {
         let place = sorting.place(of: photo)
         var t: String
         if ui.basketView, ui.basket.contains(photo) {
-            t = "Uusi albumi (kori)"
+            t = "Uusi albumi (keskeneräinen)"
         } else if place == loosePlace {
             let d = Sorting.decade(sorting.estimate(photo))
             let hasYears = store.timeline.first { $0.decade == d }.map { !$0.years.isEmpty } ?? false

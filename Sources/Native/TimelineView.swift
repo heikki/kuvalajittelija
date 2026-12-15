@@ -361,7 +361,7 @@ struct BasketDock: View {
                 .frame(width: 48 + CGFloat(last.count - 1) * step, height: 48, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { ui.showBasket() }
-                .help("Näytä korin kuvat")
+                .help("Näytä kerätyt kuvat")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Uusi albumi").font(.scaled(15, .bold, scale))
                     Text("\(photoCount(basket.count)) · luo napsauttamalla")
@@ -374,7 +374,7 @@ struct BasketDock: View {
                     Image(systemName: "xmark.circle.fill").imageScale(.large).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Tyhjennä kori")
+                .help("Peru uusi albumi")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -384,7 +384,7 @@ struct BasketDock: View {
             .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
             .contentShape(RoundedRectangle(cornerRadius: 12))
             .onTapGesture { ui.makeAlbum(from: store) }
-            .help("Tee korin kuvista uusi albumi")
+            .help("Tee kerätyistä kuvista albumi")
             .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "basket") { photo in
                 ui.addToBasket(photo)
             } accepts: { !ui.basket.contains($0) })
@@ -531,7 +531,7 @@ struct TopBar: View {
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
-                .help("Raahaa kuvia tähän. Ne menevät koriin, ja korista tulee uusi albumi.")
+                .help("Raahaa kuvia tähän. Ne kerätään alalaitaan, ja niistä tulee uusi albumi.")
                 .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "new") { photo in
                     ui.addToBasket(photo)
                 } accepts: { !ui.basket.contains($0) })
