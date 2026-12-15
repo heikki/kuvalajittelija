@@ -158,6 +158,7 @@ struct Lightbox: View {
         restZoom = nil
         ui.lightbox = nil
         ui.settle = nil
+        ui.basketView = false
     }
 
     /// The curve of the flights. It has no spring, so the photo stops exactly at the end.
@@ -178,7 +179,9 @@ struct Lightbox: View {
         let sorting = store.sorting
         let place = sorting.place(of: photo)
         var t: String
-        if place == loosePlace {
+        if ui.basketView, ui.basket.contains(photo) {
+            t = "Uusi albumi (kori)"
+        } else if place == loosePlace {
             let d = Sorting.decade(sorting.estimate(photo))
             let hasYears = store.timeline.first { $0.decade == d }.map { !$0.years.isEmpty } ?? false
             t = (hasYears ? "Muut " : "") + "\(d)-luvun kuvat"
@@ -231,13 +234,19 @@ struct Lightbox: View {
         guard let i = seq.firstIndex(of: photo) else { return false }
         let place = store.sorting.place(of: photo)
         if press.modifiers.contains(.option), press.key == .leftArrow || press.key == .rightArrow {
-            guard place != loosePlace else { return true }
             let t = i + (press.key == .rightArrow ? 1 : -1)
             guard t >= 0, t < seq.count else { return true }
             var order = seq
             order.remove(at: i)
             order.insert(photo, at: t)
-            store.perform("Järjestyksen muutos") { store.reorder(album: place, order) }
+            // The basket, the loose photos of a decade and an album keep their own orders.
+            if ui.basketView, ui.basket.contains(photo) {
+                ui.basket = order
+            } else if place == loosePlace {
+                store.perform("Järjestyksen muutos") { store.reorderLoose(order) }
+            } else {
+                store.perform("Järjestyksen muutos") { store.reorder(album: place, order) }
+            }
             return true
         }
         var j = i

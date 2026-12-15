@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 /// The accent colour of the app. The review page uses the same colour.
 extension Color {
     static let accentOrange = Color(red: 1, green: 0.42, blue: 0.29)
+    /// The colour of the photos in the basket. The review page uses the same colour.
+    static let basketBlue = Color(red: 0.35, green: 0.66, blue: 1)
 }
 
 /// The size of the text, as a multiple of the normal size. Näytä › Suurenna tekstiä changes it.
@@ -143,11 +145,50 @@ final class TimelineState {
 
     /// The photos that the arrow keys go through: the album of the photo, or the loose photos of its decade.
     func sequence(of photo: String, _ store: Store) -> [String] {
+        if basketView, basket.contains(photo) { return basket }
         let sorting = store.sorting
         let place = sorting.place(of: photo)
         if place != loosePlace { return sorting.albums.first { $0.key == place }?.photos ?? [photo] }
         let d = Sorting.decade(sorting.estimate(photo))
         return store.timeline.first { $0.decade == d }?.loose ?? [photo]
+    }
+
+    // MARK: Basket
+
+    /// The photos for a new album, in the order of the user. The basket stays between the starts of the app.
+    var basket: [String] = UserDefaults.standard.stringArray(forKey: "basket") ?? [] {
+        didSet { UserDefaults.standard.set(basket, forKey: "basket") }
+    }
+    /// True while the lightbox goes through the photos of the basket.
+    var basketView = false
+
+    func addToBasket(_ photo: String) {
+        guard !basket.contains(photo) else { return }
+        withAnimation(.snappy(duration: 0.25)) { basket.append(photo) }
+    }
+
+    func removeFromBasket(_ photo: String) {
+        withAnimation(.snappy(duration: 0.25)) { basket.removeAll { $0 == photo } }
+    }
+
+    func clearBasket() {
+        withAnimation(.snappy(duration: 0.25)) { basket = [] }
+    }
+
+    /// Shows the photos of the basket in the lightbox, in the order of the basket.
+    func showBasket() {
+        guard let first = basket.first else { return }
+        basketView = true
+        show(first)
+    }
+
+    /// Makes a new album from the basket. The album opens, and its name is in edit.
+    func makeAlbum(from store: Store) {
+        guard !basket.isEmpty else { return }
+        var key = ""
+        store.perform("Uusi albumi") { key = store.newAlbum(basket) }
+        clearBasket()
+        rename(key)
     }
 
     func toggle(album key: String) {
@@ -200,12 +241,14 @@ struct TimelineView: View {
                         }
                     }
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 60)
+                    // The basket at the bottom does not cover the last photos.
+                    .padding(.bottom, ui.basket.isEmpty ? 60 : 140)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear { ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) } }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
+                .overlay(alignment: .bottom) { BasketDock(store: store, ui: ui, images: images).padding(.bottom, 20) }
                 // Show an album that opens from a menu, for example a new album.
                 .onChange(of: ui.renaming) { _, key in
                     if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
@@ -259,6 +302,84 @@ struct StickyDecade: View {
     }
 }
 
+/// The basket at the bottom of the page: the last photos as a stack, the name "Uusi albumi" and the count.
+/// A click on the stack shows the photos in the lightbox. A click on the text makes the album. A photo that comes on it goes into the basket.
+struct BasketDock: View {
+    @Environment(\.textScale) private var scale
+    let store: Store
+    let ui: TimelineState
+    let images: PhotoImages
+
+    var body: some View {
+        let basket = ui.basket
+        if !basket.isEmpty {
+            let last = Array(basket.suffix(5))
+            let step: CGFloat = last.count > 1 ? min(26, 52 / CGFloat(last.count - 1)) : 0
+            HStack(spacing: 12) {
+                ZStack(alignment: .leading) {
+                    ForEach(Array(last.enumerated()), id: \.element) { j, photo in
+                        BasketPhoto(photo: photo, images: images).offset(x: CGFloat(j) * step)
+                    }
+                }
+                .frame(width: 48 + CGFloat(last.count - 1) * step, height: 48, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { ui.showBasket() }
+                .help("Näytä korin kuvat")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Uusi albumi").font(.scaled(15, .bold, scale))
+                    Text("\(photoCount(basket.count)) · luo napsauttamalla")
+                        .font(.scaled(12, .regular, scale))
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                Button { ui.clearBasket() } label: {
+                    Image(systemName: "xmark.circle.fill").imageScale(.large).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Tyhjennä kori")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(width: 360)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.basketBlue.opacity(0.8), lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .onTapGesture { ui.makeAlbum(from: store) }
+            .help("Tee korin kuvista uusi albumi")
+            .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "basket") { photo in
+                ui.addToBasket(photo)
+            } accepts: { !ui.basket.contains($0) })
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/// One photo of the basket stack: a square with the middle of the photo.
+struct BasketPhoto: View {
+    let photo: String
+    let images: PhotoImages
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+            } else {
+                Rectangle().fill(.quaternary)
+            }
+        }
+        .frame(width: 48, height: 48)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+        .task(id: "\(images.generation)/\(photo)") {
+            if let c = images.cached(photo, points: 48) { image = c } else { image = await images.image(photo, points: 48) }
+        }
+    }
+}
+
 /// The title and the counts of the project, a drop target for a new album, and the size of the small photos.
 struct TopBar: View {
     @Environment(\.textScale) private var scale
@@ -286,12 +407,10 @@ struct TopBar: View {
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
-                .help("Raahaa kuva tähän, niin siitä tulee uusi albumi.")
+                .help("Raahaa kuvia tähän. Ne menevät koriin, ja korista tulee uusi albumi.")
                 .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "new") { photo in
-                    var key = ""
-                    store.perform("Uusi albumi") { key = store.newAlbum([photo]) }
-                    ui.rename(key)
-                })
+                    ui.addToBasket(photo)
+                } accepts: { !ui.basket.contains($0) })
             HStack(spacing: 6) {
                 Image(systemName: "photo").imageScale(.small)
                 Slider(value: $thumbSize, in: 48...180, step: 4).frame(width: 140)
@@ -579,6 +698,11 @@ struct PhotoMenu: View {
             ForEach(targets(), id: \.key) { a in
                 Button(a.name) { store.perform("Siirto albumiin") { store.add(photo, to: a.key) } }
             }
+        }
+        if ui.basket.contains(photo) {
+            Button("Poista korista") { ui.removeFromBasket(photo) }
+        } else {
+            Button("Lisää uuteen albumiin") { ui.addToBasket(photo) }
         }
         Button("Tee uusi albumi") {
             var key = ""
@@ -1008,6 +1132,12 @@ struct Thumbnail: View {
             }
         }
         .frame(width: fit.width, height: fit.height)
+        // A photo in the basket has a blue frame.
+        .overlay {
+            if ui?.basket.contains(photo) == true {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.basketBlue, lineWidth: 3)
+            }
+        }
         // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
         .opacity(ui?.lightbox == photo || ui?.lifted == photo ? 0 : 1)
         .contentShape(Rectangle())
