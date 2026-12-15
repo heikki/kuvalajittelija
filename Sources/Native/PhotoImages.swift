@@ -8,7 +8,9 @@ import Photos
 @Observable
 final class PhotoImages {
     @ObservationIgnored let project: Project
-    @ObservationIgnored private let manager = PHCachingImageManager()
+    /// The image manager. The app makes it only after it has access to the Photos library.
+    /// A manager that the app made before the access can stay without images until the app quits.
+    @ObservationIgnored private var manager: PHCachingImageManager?
     @ObservationIgnored private let cache = NSCache<NSString, NSImage>()
     /// A number that changes when the access to the Photos library changes.
     /// The small photos load again when it changes, so that photos that were empty at the start show.
@@ -28,12 +30,15 @@ final class PhotoImages {
         return allowed
     }
 
-    /// Checks the access again. The app calls this after the answer about the Photos library.
+    /// Checks the access again and loads the missing photos again.
+    /// The app calls this after the answer about the Photos library and after the check of the albums.
+    /// The generation changes each time, because the library can give no photos just after the start, also with access.
+    /// A small photo that already shows does not load again.
     func accessChanged() {
         checked = .distantPast
-        let before = allowed
         allowed = false
-        if canReadLibrary != before { generation += 1 }
+        manager = nil
+        generation += 1
     }
 
     init(project: Project) {
@@ -88,6 +93,8 @@ final class PhotoImages {
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = true
         let size = CGSize(width: pixels, height: pixels)
+        let manager = self.manager ?? PHCachingImageManager()
+        self.manager = manager
         return await withCheckedContinuation { done in
             manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFit, options: options) { image, _ in
                 done.resume(returning: image)

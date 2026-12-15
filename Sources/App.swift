@@ -70,6 +70,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             DispatchQueue.main.async {
                 self.busy = false; self.window.subtitle = ""
                 if changed { self.web.reload(); self.store.reload() }
+                // Load the photos that did not come at the start.
+                self.images.accessChanged()
             }
         }
     }
