@@ -420,7 +420,10 @@ document.addEventListener('pointermove',e=>{
   // Set the zoom at once from the last pointer place, with no transition. The lightbox calls this when it closes.
   window.zoomSync=()=>{const el=document.elementsFromPoint(LPX,LPY).find(x=>!x.closest('#lb'));const f=el&&el.closest('#groups .ph figure')||null;setHv(hvAt(el,f),true);if(f===ZF)return;
     const fs=[ZF,f].filter(Boolean),ims=fs.map(x=>x.querySelector('img')).filter(Boolean);ims.forEach(i=>i.style.transition='none');
-    if(ZF)ZF.classList.remove('zm');ZF=f;if(f)f.classList.add('zm');ims.forEach(i=>i.offsetWidth);ims.forEach(i=>i.style.transition='')}}
+    if(ZF)ZF.classList.remove('zm');ZF=f;if(f)f.classList.add('zm');ims.forEach(i=>i.offsetWidth);ims.forEach(i=>i.style.transition='')}
+  // A render makes new photos, and an open or a close moves them. Set the zoom of the new photo under the pointer at once,
+  // so the photo does not zoom in and out again. Do it again after the scroll of keepPlace.
+  {const r0=render;render=function(){const v=r0.apply(this,arguments);if(!zoomFrozen()&&LPX>=0){zoomSync();requestAnimationFrame(()=>{if(!zoomFrozen())zoomSync()})}return v}}}
 
 // The lightbox does not hide the page overflow, because that breaks the sticky titles and makes them flash at close. Block the page scroll from the lightbox instead.
 {const nb=e=>{if(!e.target.closest('.lbm'))e.preventDefault()};$('#lb').addEventListener('wheel',nb,{passive:false});$('#lb').addEventListener('touchmove',nb,{passive:false})}
