@@ -409,8 +409,9 @@ struct LooseView: View {
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
             PhotoStrip(photos: decade.loose, place: loosePlace, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
         }
+        // The padding is the same as the padding of an album, so that the texts are in one line.
         .padding(.vertical, 12)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 12)
         .background(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(loose: decade.decade) }
@@ -441,7 +442,8 @@ struct PhotoStrip: View {
         // The strip keeps the same views in both states and changes only their layout.
         // Thus the photos move to their new places, and no photo loads again.
         let layout = isOpen ? AnyLayout(FlowLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
-        ScrollView(isOpen ? [] : .horizontal) {
+        // An open strip has a vertical axis with no scroll. A strip with no axis gets almost no height.
+        ScrollView(isOpen ? .vertical : .horizontal) {
             layout { thumbnails }
                 .frame(maxWidth: isOpen ? .infinity : nil, alignment: .leading)
         }
