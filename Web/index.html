@@ -150,7 +150,7 @@ body.flat .yrl{border-color:transparent}
 #cm>button[hidden]{display:none}#cm .cmf{border-top:1px solid var(--line);margin-top:4px;padding-top:6px}#cm .cmf[hidden]{display:none}
 #cm input{font:inherit;font-size:15px;width:100%;min-height:32px;box-sizing:border-box;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px}
 #cm .cml{max-height:260px;overflow:auto;margin-top:4px}#cm .cml small{color:var(--soft);margin-left:6px}
-#dock #nw{display:none;align-items:center;justify-content:center;order:2;flex:0 0 auto!important;width:auto;min-height:64px;box-sizing:border-box;padding:0 22px;white-space:nowrap}#dock.on:not(.kori) #nw{display:flex}#dock.on .dzrow{display:none}/* A decade without albums shows its photos plainly, without a title. */.lz.solo .lzh{display:none}.lz.solo .ph{opacity:1}/* The photo or album that the context menu acts on glows softly. */#groups img.cmt{background:transparent!important;filter:brightness(1.3) contrast(1.05) drop-shadow(0 0 8px rgb(255 248 230/.3));transition:filter .2s}body.flat #groups section.g.cmt{background:color-mix(in srgb,var(--ink) 6%,transparent);transition:background .2s}#groups section.g .tools{transition:filter .2s}#groups section.g.cmt .tools{filter:brightness(1.35) drop-shadow(0 0 6px rgb(255 248 230/.3))}#groups section.g.cmt img{background:transparent!important;filter:brightness(1.3) contrast(1.05) drop-shadow(0 0 8px rgb(255 248 230/.3));transition:filter .2s}/* A dark fade behind the boxes at the bottom, so they stand out from the photos. */#dockfade{position:fixed;left:0;right:0;bottom:0;height:280px;z-index:7;pointer-events:none;background:linear-gradient(to top,rgb(0 0 0/.9) 0%,rgb(0 0 0/.82) 14%,rgb(0 0 0/.66) 30%,rgb(0 0 0/.46) 47%,rgb(0 0 0/.26) 64%,rgb(0 0 0/.1) 82%,rgb(0 0 0/0) 100%);opacity:0;transition:opacity .25s}body:has(#dock.on) #dockfade,body:has(#dock.has) #dockfade{opacity:1}
+#dock #nw{display:none;align-items:center;justify-content:center;order:2;flex:0 0 auto!important;width:auto;min-height:64px;box-sizing:border-box;padding:0 22px;white-space:nowrap}#dock.on:not(.kori) #nw{display:flex}#dock.on .dzrow{display:none}.lz.solo .ph{opacity:1}/* The photo or album that the context menu acts on glows softly. */#groups img.cmt{background:transparent!important;filter:brightness(1.3) contrast(1.05) drop-shadow(0 0 8px rgb(255 248 230/.3));transition:filter .2s}body.flat #groups section.g.cmt{background:color-mix(in srgb,var(--ink) 6%,transparent);transition:background .2s}#groups section.g .tools{transition:filter .2s}#groups section.g.cmt .tools{filter:brightness(1.35) drop-shadow(0 0 6px rgb(255 248 230/.3))}#groups section.g.cmt img{background:transparent!important;filter:brightness(1.3) contrast(1.05) drop-shadow(0 0 8px rgb(255 248 230/.3));transition:filter .2s}/* A dark fade behind the boxes at the bottom, so they stand out from the photos. */#dockfade{position:fixed;left:0;right:0;bottom:0;height:280px;z-index:7;pointer-events:none;background:linear-gradient(to top,rgb(0 0 0/.9) 0%,rgb(0 0 0/.82) 14%,rgb(0 0 0/.66) 30%,rgb(0 0 0/.46) 47%,rgb(0 0 0/.26) 64%,rgb(0 0 0/.1) 82%,rgb(0 0 0/0) 100%);opacity:0;transition:opacity .25s}body:has(#dock.on) #dockfade,body:has(#dock.has) #dockfade{opacity:1}
 /* The user sets the size of the small photos. An open album keeps the same size. */
 :root{--ts:64px}
 body #groups .g figure,body #groups .lz figure,body #groups .g.open figure,body #groups .g.open.big figure,body #groups .lz.open figure{width:auto}
@@ -171,8 +171,9 @@ body.flat #groups .lz{padding:12px 4px}
 #groups .lz .lzh{flex-direction:column;align-items:flex-start!important;gap:2px;margin:0!important;min-height:0}
 #groups .lz .lzt{font-size:16px;font-weight:700;color:var(--soft);min-height:36px;line-height:36px;padding:0 7px}
 #groups .lz .lzh .ty{font-size:13px;padding:0 7px}
-#groups .lz.solo .ph{grid-column:2}
-@media(max-width:600px){#groups .lz{grid-template-columns:minmax(0,1fr)}#groups .lz.solo .ph{grid-column:1}}
+@media(max-width:600px){#groups .lz{grid-template-columns:minmax(0,1fr)}}
+/* The loose photos show at full strength. Only their title stays dim. */
+#groups .lz .ph{opacity:1}
 </style>
 </head>
 <body>
@@ -268,7 +269,7 @@ function render(){setTimeout(()=>actShow(),0);
     // Show the loose photos of each decade as one block after the albums of that decade.
     $('#groups').innerHTML=decs.map(d=>{const L=(lz[d]||[]).sort((x,y)=>est(x)-est(y)||(x<y?-1:1));const o=OPEN.has('lz'+d);
       return `<div class="dec">${d}-luku</div>`+ys.filter(y=>Math.floor(y/10)*10===d).map(y=>`<div class="yrow" data-y="${y}"><div class="yl">${y}</div><div class="yc">${rows[y].map(([k,g])=>card(k,g)).join('')}</div></div>`).join('')+
-      (L.length?`<div class="lzrow"><div class="lz${o?' open':''}${ys.some(y=>Math.floor(y/10)*10===d)?'':' solo'}" data-d="${d}"><div class="lzh"><span class="lzt">Muut ${d}-luvun kuvat</span><span class="ty">${L.length} kuvaa</span></div><div class="ph">${L.map(fig).join('')}</div></div></div>`:'')}).join('');
+      (L.length?`<div class="lzrow"><div class="lz${o?' open':''}${ys.some(y=>Math.floor(y/10)*10===d)?'':' solo'}" data-d="${d}"><div class="lzh"><span class="lzt">${ys.some(y=>Math.floor(y/10)*10===d)?"Muut ":""}${d}-luvun kuvat</span><span class="ty">${L.length} ${L.length===1?"kuva":"kuvaa"}</span></div><div class="ph">${L.map(fig).join('')}</div></div></div>`:'')}).join('');
   }else{
     $('#groups').innerHTML=list.map(([k,g])=>card(k,g)).join('');
   }
