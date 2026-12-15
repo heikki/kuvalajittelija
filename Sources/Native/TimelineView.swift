@@ -227,6 +227,15 @@ final class TimelineState {
     /// True when the open album is out of view. The bottom of the page then shows it as a drop target.
     var openAway = false
 
+    /// Shows the open album at the bottom of the page when its row is out of view.
+    /// The page calls this when it scrolls, and the row calls it when its place changes.
+    func updateOpenAway() {
+        guard let key = openAlbum, let row = frames.rows[key] else { return }
+        let r = frames.toTimeline(row), page = frames.page
+        let away = r.maxY < page.minY + 40 || r.minY > page.maxY - 110
+        if openAway != away { withAnimation(.snappy(duration: 0.25)) { openAway = away } }
+    }
+
     /// Scrolls the page to an album and puts it in the middle.
     func scrollTo(album key: String) {
         withAnimation(.snappy(duration: 0.35)) { scrollPage(key, .center) }
@@ -263,7 +272,9 @@ struct TimelineView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(timeline) { decade in
                             DecadeHeader(title: decade.title)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { y in
+                                // Only a title near the top of the page is of interest. Other places are limited,
+                                // so that most titles do not change their value while the page scrolls.
+                                .onGeometryChange(for: CGFloat.self) { min(max($0.frame(in: .scrollView).minY, -1), 400) } action: { y in
                                     headers.top[decade.decade] = y
                                 }
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
@@ -280,6 +291,12 @@ struct TimelineView: View {
                     .padding(.horizontal, 24)
                     // The basket at the bottom does not cover the last photos.
                     .padding(.bottom, ui.basket.isEmpty && !ui.openAway ? 60 : 140)
+                    // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
+                    .coordinateSpace(.named(contentSpace))
+                    .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(timelineSpace)).origin } action: { o in
+                        ui.frames.origin = o
+                        ui.updateOpenAway()
+                    }
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear {
@@ -625,15 +642,19 @@ struct StickyYear: View {
     @Environment(\.textScale) private var scale
     let year: Int
     let headers: DecadePositions
-    /// The top and the height of the year row in the scroll view.
-    @State private var row: CGRect = .zero
+    /// The move of the year down from the top of the year row.
+    @State private var y: CGFloat = 0
 
     var body: some View {
         // The height of the label: the top padding + the line.
         let label = 12 + 30 * scale
-        let y = max(0, min(headers.height - row.minY, row.height - label))
+        let top = headers.height
         Color.clear
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { row = $0 }
+            // The measure gives the move itself. Thus the view changes only while the year sticks, not on each scroll of the page.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                let row = proxy.frame(in: .scrollView)
+                return max(0, min(top - row.minY, row.height - label))
+            } action: { y = $0 }
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     // The dot is on the middle of the first line of the year: the top padding + half the line height.
@@ -723,11 +744,9 @@ struct AlbumRow: View {
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
         // The bottom of the page shows the open album when it is out of view.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { r in
-            guard ui.openAlbum == album.key else { return }
-            let page = ui.frames.page
-            let away = r.maxY < page.minY + 40 || r.minY > page.maxY - 110
-            if ui.openAway != away { withAnimation(.snappy(duration: 0.25)) { ui.openAway = away } }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(contentSpace)) } action: { r in
+            ui.frames.rows[album.key] = r
+            if ui.openAlbum == album.key { ui.updateOpenAway() }
         }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
@@ -965,7 +984,10 @@ struct LooseView: View {
 
 /// The place and the scroll of a strip. A plain class, so that a scroll does not draw the strip again.
 final class StripFrame {
+    /// The place of the strip in the content of the page.
     var rect: CGRect = .zero
+    /// The places of the photos in the scroll content of the strip, from its layout.
+    var places: [String: CGRect] = [:]
     var offset: CGFloat = 0
     var maxOffset: CGFloat = 0
 }
@@ -997,7 +1019,7 @@ struct PhotoStrip: View {
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // Thus the photos move to their new places, and no photo loads again.
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
-        let layout = isOpen ? AnyLayout(FlowLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+        let layout = AnyLayout(FlowLayout(spacing: 4, oneRow: !isOpen, strip: frame, frames: ui.frames))
         ScrollView(.horizontal) {
             layout { thumbnails }
                 // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
@@ -1012,7 +1034,8 @@ struct PhotoStrip: View {
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { frame.rect = $0 }
+        .onDisappear { for (p, s) in ui.frames.strips where s === frame { ui.frames.strips[p] = nil } }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(contentSpace)) } action: { frame.rect = $0 }
         .onScrollGeometryChange(for: CGPoint.self) {
             CGPoint(x: $0.contentOffset.x, y: $0.contentSize.width - $0.containerSize.width)
         } action: { _, v in
@@ -1027,18 +1050,18 @@ struct PhotoStrip: View {
 
     /// Scrolls the strip and the page so that the small photo is in view.
     func bringIntoView(_ f: TimelineState.Follow) {
-        guard photos.contains(f.photo), let p = ui.frames.frames[f.photo] else { return }
+        guard photos.contains(f.photo), let p = ui.frames.frame(f.photo) else { return }
+        let strip = ui.frames.toTimeline(frame.rect)
         let animation: Animation? = f.animated ? .smooth(duration: 0.3) : nil
         // A closed strip scrolls sideways and puts the photo in its middle.
-        if !isOpen, p.minX < frame.rect.minX || p.maxX > frame.rect.maxX {
-            let x = min(max(0, frame.offset + p.midX - frame.rect.midX), frame.maxOffset)
+        if !isOpen, p.minX < strip.minX || p.maxX > strip.maxX {
+            let x = min(max(0, frame.offset + p.midX - strip.midX), frame.maxOffset)
             withAnimation(animation) { position.scrollTo(x: x) }
         }
         // The page scrolls and puts the photo in the middle of the free page area.
         // The sticky decade title covers the top 70 points of the page.
         let page = ui.frames.page, top = page.minY + 70
         guard p.minY < top || p.maxY > page.maxY - 20 else { return }
-        let strip = frame.rect
         guard abs(page.height - strip.height) > 1 else { return }
         // The anchor puts the point y of the strip at the point y of the page.
         // Find the anchor that puts the middle of the photo at the middle of the free area.
@@ -1056,6 +1079,8 @@ struct PhotoStrip: View {
                     .overlay { if showsSlot && ui.dragging == photo { DropSlot() } }
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
+                    // The layout of the strip keeps the place of the photo.
+                    .layoutValue(key: PhotoKey.self, value: photo)
             } else {
                 // A photo from another place keeps a free place of its size.
                 Thumbnail(photo: photo, images: images, size: size).opacity(0)
@@ -1086,9 +1111,9 @@ struct PhotoStrip: View {
     /// A photo of this strip has its measured size. A photo from another strip gets the size of its free place here.
     /// The free place has the shape of the cached image. A photo without a cached image gets a square.
     func photoSize(_ photo: String) -> CGSize {
-        if photos.contains(photo), let f = ui.frames.frames[photo] { return f.size }
+        if photos.contains(photo), let s = ui.frames.size(photo) { return s }
         if let image = images.cached(photo, points: size) { return Thumbnail.fit(image.size, in: size) }
-        return ui.frames.frames[photo]?.size ?? CGSize(width: size, height: size)
+        return ui.frames.size(photo) ?? CGSize(width: size, height: size)
     }
 
     /// The order that a drop at the point gives.
@@ -1389,12 +1414,11 @@ struct Thumbnail: View {
         .opacity(ui?.lightbox == photo || ui?.lifted == photo ? 0 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui?.show(photo) }
-        // Keep the place and the zoom of the photo for the flight of the lightbox.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui?.frames.frames[photo] = $0 }
+        // Keep the zoom of the photo for the flight of the lightbox. The layout of the strip keeps the place of the photo.
         .onChange(of: whole, initial: true) { _, w in
             if w { ui?.frames.whole.insert(photo) } else { ui?.frames.whole.remove(photo) }
         }
-        .onDisappear { ui?.frames.frames[photo] = nil; ui?.frames.whole.remove(photo) }
+        .onDisappear { ui?.frames.whole.remove(photo) }
         // The close of the lightbox sets the zoom at once, while the photo is still hidden.
         .onChange(of: ui?.settle) { _, s in
             guard let s, s.photo == photo else { return }

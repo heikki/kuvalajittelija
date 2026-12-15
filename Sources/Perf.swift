@@ -128,9 +128,10 @@ final class NativePerf: NSObject {
     func startHover() {
         let frames = PerfProbe.frames
         let page = frames?.page ?? .zero
-        hoverList = (frames?.frames ?? [:]).filter { page.contains($0.value) }
-            .sorted { ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX) }
-            .prefix(24).map(\.key)
+        let places = (frames?.strips.keys).map(Array.init)?.compactMap { p in frames?.frame(p).map { (p, $0) } } ?? []
+        hoverList = places.filter { page.contains($0.1) }
+            .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
+            .prefix(24).map(\.0)
         hoverStart = last
     }
 

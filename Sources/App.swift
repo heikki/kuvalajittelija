@@ -21,7 +21,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     var busy = false
     lazy var store = Store(project: project)
     lazy var images = PhotoImages(project: project)
-    lazy var nativeView = NSHostingView(rootView: TimelineView(store: store, images: images))
+    /// The native view. It gives no size to the window: without the size, a change in the page does not measure the whole page again.
+    lazy var nativeView: NSHostingView<TimelineView> = {
+        let v = NSHostingView(rootView: TimelineView(store: store, images: images))
+        v.sizingOptions = []
+        return v
+    }()
     let nativeItem = NSMenuItem(title: "Natiivinäkymä", action: #selector(toggleNative), keyEquivalent: "1")
     /// True when the window shows the native view. KL_NATIVE=1 starts with it.
     var showsNative = ProcessInfo.processInfo.environment["KL_NATIVE"] != nil || UserDefaults.standard.bool(forKey: "native")

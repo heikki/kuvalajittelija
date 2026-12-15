@@ -1,13 +1,34 @@
 import AppKit
 import SwiftUI
 
-/// The coordinate space of the time line. The frames of the small photos and the flight of the lightbox use it.
+/// The coordinate space of the time line. The flight of the lightbox uses it.
 let timelineSpace = "timeline"
+/// The coordinate space of the content of the page. It moves with the vertical scroll of the page.
+/// The small photos measure their places in it, so that a scroll of the page does not measure them again.
+let contentSpace = "content"
 
 /// The places of the small photos on the time line. The lightbox flies from and to them.
 /// The class is not observable: a change of a place does not draw the view again.
 final class PhotoFrames {
-    var frames: [String: CGRect] = [:]
+    /// The strip of each small photo. The layout of a strip writes it.
+    /// The small photos do not measure their own places, because such a measure runs for each photo on each scroll of the page.
+    var strips: [String: StripFrame] = [:]
+    /// The top left corner of the content of the page in the time line. It changes when the page scrolls.
+    var origin: CGPoint = .zero
+    /// The places of the album rows in the content of the page.
+    var rows: [String: CGRect] = [:]
+
+    /// Changes a place in the content of the page to a place in the time line.
+    func toTimeline(_ r: CGRect) -> CGRect { r.offsetBy(dx: origin.x, dy: origin.y) }
+
+    /// The place of a small photo in the time line.
+    func frame(_ photo: String) -> CGRect? {
+        guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
+        return toTimeline(p.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY))
+    }
+
+    /// The size of a small photo, as the layout of its strip gives it.
+    func size(_ photo: String) -> CGSize? { strips[photo]?.places[photo]?.size }
     /// The visible area of the page, under the top bar.
     var page: CGRect = .zero
     /// The place of the pointer in the time line, or nil when the pointer is outside the window.
@@ -54,7 +75,7 @@ struct Lightbox: View {
             let size = image?.size ?? CGSize(width: 3, height: 2)
             let end = Self.fit(size, in: box)
             // A photo without a small copy on the page grows a little from the middle of the free area.
-            let start = ui.frames.frames[photo] ?? end.insetBy(dx: end.width * 0.1, dy: end.height * 0.1)
+            let start = ui.frames.frame(photo) ?? end.insetBy(dx: end.width * 0.1, dy: end.height * 0.1)
             let r = open ? end : start
             ZStack(alignment: .topLeading) {
                 Rectangle()
@@ -141,7 +162,7 @@ struct Lightbox: View {
         DispatchQueue.main.async {
             // The small copy gets its final zoom now, from the place of the pointer. The flight lands on that zoom,
             // and the small copy does not zoom again after the landing.
-            let whole = ui.frames.pointer.map { ui.frames.frames[photo]?.contains($0) ?? false } ?? false
+            let whole = ui.frames.pointer.map { ui.frames.frame(photo)?.contains($0) ?? false } ?? false
             ui.settle = Settle(photo: photo, whole: whole)
             restZoom = whole ? 1 : 1.25
             // The lightbox goes away only when the animation has ended in full, so that the photo does not jump at the end.
