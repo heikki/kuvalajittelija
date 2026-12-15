@@ -730,10 +730,13 @@ function lbAnim(open,done){const lb=$('#lb'),L=$('#lb img');if(LBA){LBA.forEach(
   LBA[0].onfinish=()=>{const a=LBA;LBA=null;if(done)done();if(a)a.forEach(x=>x.cancel())}}
 function lbClose(){const lb=$('#lb');if(!lb.classList.contains('on')||lb.dataset.closing)return;lb.dataset.closing='1';
   // Scroll the page so the thumbnail is clear of the sticky titles and of the dock, before the flight back starts.
-  {const t=cur&&document.querySelector(`#groups img[data-n="${CSS.escape(cur)}"]`);if(t){const f=t.closest('figure')||t,r=f.getBoundingClientRect();
-    let top=$('#bar').getBoundingClientRect().bottom;document.querySelectorAll('#groups .dec,#groups .yl').forEach(h=>{const q=h.getBoundingClientRect();if(q.top<=top+60&&q.bottom>top&&q.bottom<r.bottom&&getComputedStyle(h).position==='sticky')top=Math.max(top,q.bottom)});
-    const dk=$('#dock'),bot=dk&&dk.offsetHeight&&getComputedStyle(dk).display!=='none'?Math.min(innerHeight,dk.getBoundingClientRect().top):innerHeight;
-    if(r.top<top+8)scrollBy(0,r.top-top-24);else if(r.bottom>bot-8)scrollBy(0,r.bottom-bot+24)}}
+  // The sticky titles change with the scroll, so measure again after the scroll. A photo far away goes to the middle of the free area.
+  {const t=cur&&document.querySelector(`#groups img[data-n="${CSS.escape(cur)}"]`);if(t){const f=t.closest('figure')||t;
+    const free=()=>{const r=f.getBoundingClientRect();let top=$('#bar').getBoundingClientRect().bottom;document.querySelectorAll('#groups .dec,#groups .yl').forEach(h=>{const q=h.getBoundingClientRect();if(q.top<=top+60&&q.bottom>top&&q.bottom<r.bottom&&getComputedStyle(h).position==='sticky')top=Math.max(top,q.bottom)});
+      const dk=$('#dock'),bot=dk&&dk.offsetHeight&&getComputedStyle(dk).display!=='none'?Math.min(innerHeight,dk.getBoundingClientRect().top):innerHeight;return {r,top,bot}};
+    let {r,top,bot}=free();
+    if(r.bottom<top||r.top>bot){scrollBy(0,r.top+r.height/2-(top+bot)/2);({r,top,bot}=free())}
+    for(let i=0;i<2;i++){if(r.top<top+8)scrollBy(0,r.top-top-24);else if(r.bottom>bot-8)scrollBy(0,r.bottom-bot+24);else break;({r,top,bot}=free())}}}
   if(window.zoomSync)zoomSync();
   // A timer ends the close too, in case the animation does not finish.
   let ok=false;const fin=()=>{if(ok)return;ok=true;lb.classList.remove('on');delete lb.dataset.closing;if(LBA){LBA.forEach(x=>x.cancel());LBA=null}};lbAnim(false,fin);setTimeout(fin,400)}
