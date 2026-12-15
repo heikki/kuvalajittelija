@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The accent colour of the app. The review page uses the same colour.
@@ -5,74 +6,104 @@ extension Color {
     static let accentOrange = Color(red: 1, green: 0.42, blue: 0.29)
 }
 
+/// The state of the time line that is not in the project files: what is open and what is in edit.
+@Observable
+final class TimelineState {
+    /// The open album and the open loose photo block. One of each can be open at a time.
+    var openAlbum: String?
+    var openLoose: Int?
+    /// The album whose name field gets the focus.
+    var renaming: String?
+
+    func toggle(album key: String) {
+        withAnimation(.snappy) { openAlbum = openAlbum == key ? nil : key }
+    }
+
+    func toggle(loose decade: Int) {
+        withAnimation(.snappy) { openLoose = openLoose == decade ? nil : decade }
+    }
+
+    /// Opens an album and puts its name in edit.
+    func rename(_ key: String) {
+        withAnimation(.snappy) { openAlbum = key }
+        renaming = key
+    }
+}
+
 /// The native view of the sorting: a time line by decades and years.
-/// This version only shows the albums. The changes come in later versions.
 struct TimelineView: View {
     let store: Store
     let images: PhotoImages
     @AppStorage("thumbSize") private var thumbSize: Double = 64
-    /// The open album and the open loose photo block. One of each can be open at a time.
-    /// The Command Line Tools have no plugin for the State macro of macOS 27.
-    /// Thus the view keeps the State values without the macro.
-    private var openAlbumState = State<String?>(initialValue: nil)
-    private var openLooseState = State<Int?>(initialValue: nil)
-    private var openAlbum: String? {
-        get { openAlbumState.wrappedValue }
-        nonmutating set { openAlbumState.wrappedValue = newValue }
-    }
-    private var openLoose: Int? {
-        get { openLooseState.wrappedValue }
-        nonmutating set { openLooseState.wrappedValue = newValue }
-    }
+    @State private var ui = TimelineState()
 
     var body: some View {
         let sorting = store.sorting
         let timeline = sorting.timeline()
         VStack(spacing: 0) {
-            TopBar(sorting: sorting, thumbSize: $thumbSize)
+            TopBar(store: store, ui: ui, thumbSize: $thumbSize)
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach(timeline) { decade in
-                        Section {
-                            ForEach(decade.years) { row in
-                                YearRowView(row: row, sorting: sorting, images: images, size: thumbSize, openAlbum: openAlbumState.projectedValue)
-                            }
-                            if !decade.loose.isEmpty {
-                                LooseView(decade: decade, images: images, size: thumbSize,
-                                          isOpen: openLoose == decade.decade) {
-                                    withAnimation(.snappy) { openLoose = openLoose == decade.decade ? nil : decade.decade }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(timeline) { decade in
+                            Section {
+                                ForEach(decade.years) { row in
+                                    YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize)
                                 }
+                                if !decade.loose.isEmpty {
+                                    LooseView(decade: decade, store: store, ui: ui, images: images, size: thumbSize)
+                                }
+                            } header: {
+                                DecadeHeader(title: decade.title)
                             }
-                        } header: {
-                            DecadeHeader(title: decade.title)
                         }
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 60)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 60)
+                // Show an album that opens from a menu, for example a new album.
+                .onChange(of: ui.renaming) { _, key in
+                    if let key { withAnimation(.snappy) { scroll.scrollTo(key, anchor: .center) } }
+                }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
-/// The title and the counts of the project, and the size of the small photos.
+/// The title and the counts of the project, a drop target for a new album, and the size of the small photos.
 struct TopBar: View {
-    let sorting: Sorting
+    let store: Store
+    let ui: TimelineState
     @Binding var thumbSize: Double
+    @State private var targeted = false
 
     var body: some View {
+        let sorting = store.sorting
         let albums = sorting.albums.filter { !$0.photos.isEmpty }
         let inAlbums = albums.reduce(0) { $0 + $1.photos.count }
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(sorting.data.title.isEmpty ? "Kuvalajittelija" : sorting.data.title)
-                .font(.title2.bold())
-                .lineLimit(1)
-            Text("\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(inAlbums)) albumeissa · \(sorting.loose.count) \(sorting.loose.count == 1 ? "irtokuva" : "irtokuvaa")")
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sorting.data.title.isEmpty ? "Kuvalajittelija" : sorting.data.title)
+                    .font(.title2.bold())
+                Text("\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(inAlbums)) albumeissa · \(sorting.loose.count) \(sorting.loose.count == 1 ? "irtokuva" : "irtokuvaa")")
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
             Spacer()
+            Label("Uusi albumi", systemImage: "plus.rectangle.on.rectangle")
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
+                .help("Raahaa kuva tähän, niin siitä tulee uusi albumi.")
+                .dropDestination(for: String.self) { photos, _ in
+                    var key = ""
+                    store.perform("Uusi albumi") { key = store.newAlbum(photos) }
+                    ui.rename(key)
+                    return true
+                } isTargeted: { targeted = $0 }
             HStack(spacing: 6) {
                 Image(systemName: "photo").imageScale(.small)
                 Slider(value: $thumbSize, in: 48...180, step: 4).frame(width: 140)
@@ -82,7 +113,7 @@ struct TopBar: View {
             .help("Pikkukuvien koko")
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 }
 
@@ -105,10 +136,10 @@ struct DecadeHeader: View {
 /// One year of the time line: the year, a dot on the line, and the albums of the year.
 struct YearRowView: View {
     let row: YearRow
-    let sorting: Sorting
+    let store: Store
+    let ui: TimelineState
     let images: PhotoImages
     let size: Double
-    @Binding var openAlbum: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -119,9 +150,8 @@ struct YearRowView: View {
                 .padding(.top, 12)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(row.albums) { album in
-                    AlbumRow(album: album, sorting: sorting, images: images, size: size, isOpen: openAlbum == album.key) {
-                        withAnimation(.snappy) { openAlbum = openAlbum == album.key ? nil : album.key }
-                    }
+                    AlbumRow(album: album, store: store, ui: ui, images: images, size: size)
+                        .id(album.key)
                     Divider()
                 }
             }
@@ -138,50 +168,210 @@ struct YearRowView: View {
 }
 
 /// One album: the name, the year and the count on the left, the photos on the right.
-/// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows.
+/// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows,
+/// and its name and year can be changed.
 struct AlbumRow: View {
     let album: Album
-    let sorting: Sorting
+    let store: Store
+    let ui: TimelineState
     let images: PhotoImages
     let size: Double
-    let isOpen: Bool
-    let toggle: () -> Void
+    @State private var targeted = false
+
+    var isOpen: Bool { ui.openAlbum == album.key }
 
     var body: some View {
-        let yearText = sorting.yearText(of: album.key, photos: album.photos)
+        let sorting = store.sorting
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(sorting.name(of: album.key))
-                    .font(.headline)
-                HStack(spacing: 8) {
-                    Text(yearText.isEmpty ? "arvio n. \(sorting.estimate(album: album.key, photos: album.photos))" : yearText)
-                        .opacity(yearText.isEmpty ? 0.6 : 1)
-                    Text(photoCount(album.photos.count))
+                if isOpen {
+                    NameField(key: album.key, store: store, ui: ui)
+                    HStack(spacing: 8) {
+                        YearField(album: album, store: store)
+                        Text(photoCount(album.photos.count)).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                } else {
+                    Text(sorting.name(of: album.key)).font(.headline)
+                    HStack(spacing: 8) {
+                        Text(YearField.label(album, sorting))
+                            .opacity(sorting.yearText(of: album.key, photos: album.photos).isEmpty ? 0.6 : 1)
+                        Text(photoCount(album.photos.count))
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
-            PhotoStrip(photos: album.photos, images: images, size: size, isOpen: isOpen)
+            PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, isOpen ? 14 : 4)
-        .background(isOpen ? Color.primary.opacity(0.05) : .clear)
+        .background(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
         .overlay(alignment: .leading) {
             if isOpen { Rectangle().fill(.primary).frame(width: 3) }
         }
         .contentShape(Rectangle())
-        .onTapGesture(perform: toggle)
+        .onTapGesture { ui.toggle(album: album.key) }
+        // A photo that comes on the album goes to its end.
+        .dropDestination(for: String.self) { photos, _ in
+            store.perform("Siirto albumiin") { for p in photos { store.add(p, to: album.key) } }
+            return true
+        } isTargeted: { targeted = $0 }
+        .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
 }
 
-/// The loose photos of a decade, after the albums of the decade.
+/// The name of an open album in a field. Return or a click outside keeps the name. Escape cancels the edit.
+struct NameField: View {
+    let key: String
+    let store: Store
+    let ui: TimelineState
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Albumin nimi", text: $text)
+            .textFieldStyle(.plain)
+            .font(.headline)
+            .focused($focused)
+            .onAppear {
+                text = store.sorting.name(of: key)
+                if ui.renaming == key { focused = true; ui.renaming = nil }
+            }
+            .onChange(of: ui.renaming) { _, k in
+                if k == key { focused = true; ui.renaming = nil }
+            }
+            .onSubmit(save)
+            .onChange(of: focused) { _, now in if !now { save() } }
+            .onExitCommand { text = store.sorting.name(of: key); focused = false }
+    }
+
+    func save() {
+        let n = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n != store.sorting.name(of: key) else { text = store.sorting.name(of: key); return }
+        store.perform("Nimen muutos") { store.rename(album: key, to: n) }
+    }
+}
+
+/// The year of an open album as a button. A click puts the year in edit, for example "24.6.1976" or "n. 1977".
+struct YearField: View {
+    let album: Album
+    let store: Store
+    @State private var editing = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    /// The year text of an album, or the estimate when the user gave no year.
+    static func label(_ album: Album, _ sorting: Sorting) -> String {
+        let t = sorting.yearText(of: album.key, photos: album.photos)
+        return t.isEmpty ? "arvio n. \(sorting.estimate(album: album.key, photos: album.photos))" : t
+    }
+
+    var body: some View {
+        if editing {
+            TextField("24.6.1976 tai n. 1977", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 150)
+                .focused($focused)
+                .onAppear { focused = true }
+                .onSubmit { save() }
+                .onChange(of: focused) { _, now in if !now { save() } }
+                .onExitCommand { editing = false }
+        } else {
+            Button(Self.label(album, store.sorting)) {
+                if let info = store.state.albums[album.key], info.userYear != nil {
+                    text = (info.approx ? "n. " : "") + (info.date.isEmpty ? info.year : info.date)
+                } else {
+                    text = ""
+                }
+                editing = true
+            }
+            .buttonStyle(.borderless)
+            .help("Muuta vuotta")
+        }
+    }
+
+    func save() {
+        guard editing else { return }
+        editing = false
+        var ok = true
+        store.perform("Vuoden muutos") { ok = store.setYear(album: album.key, from: text) }
+        if !ok { NSSound.beep() }
+    }
+}
+
+/// The actions of an album.
+struct AlbumMenu: View {
+    let key: String
+    let store: Store
+    let ui: TimelineState
+
+    var body: some View {
+        Button("Nimeä uudelleen") { ui.rename(key) }
+        Menu("Yhdistä albumiin") {
+            ForEach(otherAlbums(), id: \.key) { a in
+                Button(a.name) {
+                    store.perform("Albumien yhdistäminen") { store.merge(key, into: a.key) }
+                    ui.toggle(album: a.key)
+                }
+            }
+        }
+        Divider()
+        Button("Poista albumi", role: .destructive) {
+            store.perform("Albumin poisto") { store.delete(album: key) }
+        }
+    }
+
+    func otherAlbums() -> [(key: String, name: String)] {
+        let sorting = store.sorting
+        return sorting.albums.filter { !$0.photos.isEmpty && $0.key != key }
+            .map { (key: $0.key, name: sorting.name(of: $0.key)) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// The actions of one photo.
+struct PhotoMenu: View {
+    let photo: String
+    let store: Store
+    let ui: TimelineState
+
+    var body: some View {
+        if store.sorting.place(of: photo) != loosePlace {
+            Button("Poista albumista") { store.perform("Poisto albumista") { store.move(photo, to: loosePlace) } }
+        }
+        Menu("Siirrä albumiin") {
+            ForEach(targets(), id: \.key) { a in
+                Button(a.name) { store.perform("Siirto albumiin") { store.add(photo, to: a.key) } }
+            }
+        }
+        Button("Tee uusi albumi") {
+            var key = ""
+            store.perform("Uusi albumi") { key = store.newAlbum([photo]) }
+            ui.rename(key)
+        }
+    }
+
+    func targets() -> [(key: String, name: String)] {
+        let sorting = store.sorting
+        let now = sorting.place(of: photo)
+        return sorting.albums.filter { !$0.photos.isEmpty && $0.key != now }
+            .map { (key: $0.key, name: sorting.name(of: $0.key)) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// The loose photos of a decade, after the albums of the decade. A photo that comes here leaves its album.
 struct LooseView: View {
     let decade: Decade
+    let store: Store
+    let ui: TimelineState
     let images: PhotoImages
     let size: Double
-    let isOpen: Bool
-    let toggle: () -> Void
+    @State private var targeted = false
+
+    var isOpen: Bool { ui.openLoose == decade.decade }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -194,13 +384,17 @@ struct LooseView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
-            PhotoStrip(photos: decade.loose, images: images, size: size, isOpen: isOpen)
+            PhotoStrip(photos: decade.loose, place: loosePlace, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 4)
-        .background(isOpen ? Color.primary.opacity(0.05) : .clear)
+        .background(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
         .contentShape(Rectangle())
-        .onTapGesture(perform: toggle)
+        .onTapGesture { ui.toggle(loose: decade.decade) }
+        .dropDestination(for: String.self) { photos, _ in
+            store.perform("Poisto albumista") { for p in photos { store.move(p, to: loosePlace) } }
+            return true
+        } isTargeted: { targeted = $0 }
         // Put the block under the albums: the line (20) + the gap (12) + the year (64) + the gap (12).
         .padding(.leading, 20 + 12 + 64 + 12)
         .background(alignment: .leading) {
@@ -212,54 +406,87 @@ struct LooseView: View {
 /// The photos of an album or of a loose photo block.
 struct PhotoStrip: View {
     let photos: [String]
+    /// The album key of the photos, or "none" for loose photos.
+    let place: String
+    let store: Store
+    let ui: TimelineState
     let images: PhotoImages
     let size: Double
     let isOpen: Bool
 
     var body: some View {
         if isOpen {
-            FlowLayout(spacing: 4) {
-                ForEach(photos, id: \.self) { Thumbnail(photo: $0, images: images, size: size) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            FlowLayout(spacing: 4) { thumbnails }
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .center, spacing: 4) {
-                    ForEach(photos, id: \.self) { Thumbnail(photo: $0, images: images, size: size) }
-                }
+                LazyHStack(alignment: .center, spacing: 4) { thumbnails }
             }
             .scrollIndicators(.never)
             .frame(height: size)
         }
     }
+
+    var thumbnails: some View {
+        ForEach(photos, id: \.self) { photo in
+            Thumbnail(photo: photo, images: images, size: size) { dropped, after in
+                drop(dropped, on: photo, after: after)
+            }
+            .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
+        }
+    }
+
+    /// Puts the photos that come on a photo before or after it.
+    func drop(_ dropped: [String], on target: String, after: Bool) {
+        if place == loosePlace {
+            store.perform("Poisto albumista") { for p in dropped { store.move(p, to: loosePlace) } }
+            return
+        }
+        let moving = dropped.filter { $0 != target }
+        var order = photos.filter { !moving.contains($0) }
+        let i = (order.firstIndex(of: target) ?? order.count) + (after ? 1 : 0)
+        order.insert(contentsOf: moving, at: min(i, order.count))
+        store.perform("Siirto") {
+            for p in moving where store.sorting.place(of: p) != place { store.move(p, to: place) }
+            store.reorder(album: place, order)
+        }
+    }
 }
 
 /// One small photo. The photo keeps its own shape inside a square of the given size.
+/// The photo can be dragged. A photo that comes on it goes before or after it, by the half that it comes on.
 struct Thumbnail: View {
     let photo: String
     let images: PhotoImages
     let size: Double
-    /// The view keeps the State value without the macro. See TimelineView.
-    private var imageState = State<NSImage?>(initialValue: nil)
-    private var image: NSImage? {
-        get { imageState.wrappedValue }
-        nonmutating set { imageState.wrappedValue = newValue }
-    }
+    var onDrop: ([String], Bool) -> Void = { _, _ in }
+    @State private var image: NSImage?
+    @State private var targeted = false
 
     var body: some View {
+        let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
         Group {
             if let image {
-                let fit = Self.fit(image.size, in: size)
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: fit.width, height: fit.height)
             } else {
-                Rectangle().fill(.quaternary).frame(width: size, height: size)
+                Rectangle().fill(.quaternary)
             }
         }
+        .frame(width: fit.width, height: fit.height)
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .leading) {
+            if targeted { Capsule().fill(.primary).frame(width: 4).offset(x: -4) }
+        }
         .task(id: photo) { image = await images.image(photo, points: size) }
+        .draggable(photo) {
+            Thumbnail(photo: photo, images: images, size: 64)
+        }
+        .dropDestination(for: String.self) { photos, location in
+            onDrop(photos, location.x > fit.width / 2)
+            return true
+        } isTargeted: { targeted = $0 }
     }
 
     /// The size of a photo that fits in a square and keeps its shape.

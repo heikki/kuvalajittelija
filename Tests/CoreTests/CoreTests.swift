@@ -153,3 +153,23 @@ func sampleData() -> PhotoData {
         #expect(again.state == store.state)
     }
 }
+
+@Suite struct Undo {
+    @Test func undoAndRedo() throws {
+        let store = try Stores().store()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let before = store.state
+        undo.beginUndoGrouping()
+        store.perform("Uusi albumi", undo: undo) { _ = store.newAlbum(["a2", "s1"]) }
+        undo.endUndoGrouping()
+        let after = store.state
+        #expect(undo.undoActionName == "Uusi albumi")
+        undo.undo()
+        #expect(store.state == before)
+        #expect(Store(project: Project(folder: store.project.folder)).state == before)
+        undo.redo()
+        #expect(store.state == after)
+        #expect(Store(project: Project(folder: store.project.folder)).state == after)
+    }
+}

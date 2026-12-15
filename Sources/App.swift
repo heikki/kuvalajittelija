@@ -182,6 +182,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         showsNative = on
         nativeItem.state = on ? .on : .off
         if on {
+            store.undoManager = window.undoManager
             store.reload()
             window.contentView = nativeView
         } else {

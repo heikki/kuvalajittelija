@@ -50,6 +50,17 @@ final class Project {
         write(snapshot, to: stateURL)
     }
 
+    /// Removes one document of the review page. The path is "collection/id".
+    func remove(path: String) {
+        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        lock.lock()
+        state[parts[0]]?[parts[1]] = nil
+        let snapshot = state
+        lock.unlock()
+        write(snapshot, to: stateURL)
+    }
+
     func snapshot() -> [String: [String: Any]] { lock.lock(); defer { lock.unlock() }; return state }
 
     /// Starts a new project from the result of an import. The changes of the old project go away.

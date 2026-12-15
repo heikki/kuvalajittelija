@@ -7,6 +7,8 @@ import Observation
 @Observable
 final class Store {
     @ObservationIgnored let project: Project
+    /// The undo manager of the window. A change without its own undo manager uses this one.
+    @ObservationIgnored var undoManager: UndoManager?
     private(set) var data = PhotoData()
     private(set) var state = UserState()
     /// The albums and the loose photos now. The store makes it again after each change.
@@ -32,6 +34,45 @@ final class Store {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "EEE MMM dd yyyy HH:mm:ss 'GMT'Z"
         return f.string(from: Date())
+    }
+
+    // MARK: Undo
+
+    /// Makes a change that the user can undo. The name shows in the Edit menu, for example "Kumoa siirto".
+    /// Undo writes the earlier state back to the files. Redo writes the changed state again.
+    func perform(_ name: String, undo: UndoManager? = nil, _ change: () -> Void) {
+        let old = state
+        change()
+        register(name, undo: undo ?? undoManager, back: old, forward: state)
+    }
+
+    private func register(_ name: String, undo: UndoManager?, back: UserState, forward: UserState) {
+        guard let undo, back != forward else { return }
+        undo.registerUndo(withTarget: self) { store in
+            store.restore(back)
+            // A registration inside an undo goes to the redo list.
+            store.register(name, undo: undo, back: forward, forward: back)
+        }
+        undo.setActionName(name)
+    }
+
+    /// Writes the documents that are different in the given state, and removes the documents that it does not have.
+    func restore(_ target: UserState) {
+        for p in Set(state.moves.keys).union(target.moves.keys) where state.moves[p] != target.moves[p] {
+            if let to = target.moves[p] { project.put(path: "moves/" + p, value: ["to": to, "at": Self.now()]) }
+            else { project.remove(path: "moves/" + p) }
+        }
+        for k in Set(state.albums.keys).union(target.albums.keys) where state.albums[k] != target.albums[k] {
+            let path = "groups/" + UserState.documentID(k)
+            if let info = target.albums[k] { project.put(path: path, value: info.json(key: k, at: Self.now())) }
+            else { project.remove(path: path) }
+        }
+        for p in Set(state.years.keys).union(target.years.keys) where state.years[p] != target.years[p] {
+            if let y = target.years[p] { project.put(path: "years/" + p, value: ["year": y]) }
+            else { project.remove(path: "years/" + p) }
+        }
+        state = target
+        update()
     }
 
     // MARK: Changes
