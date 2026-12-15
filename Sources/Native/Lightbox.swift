@@ -43,8 +43,9 @@ struct Lightbox: View {
     @State private var box: CGRect = .zero
     /// True from the start of the lightbox until the open flight starts. The flight waits for the measure of the free area.
     @State private var waiting = false
-    /// The zoom of the small copy at the start or the end of the flight.
-    @State private var restZoom: CGFloat = 1
+    /// The zoom of the small copy at the end of the close flight, or nil before the close.
+    /// The open flight starts from the zoom that the time line read at the click.
+    @State private var restZoom: CGFloat?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -88,7 +89,7 @@ struct Lightbox: View {
                     if let image {
                         // The zoom is the same as the zoom of the small copy, so the start and the end do not jump.
                         Image(nsImage: image).resizable().interpolation(.high)
-                            .scaleEffect(open ? 1 : restZoom)
+                            .scaleEffect(open ? 1 : restZoom ?? ui.openZoom)
                     } else {
                         Rectangle().fill(.quaternary)
                     }
@@ -104,8 +105,6 @@ struct Lightbox: View {
             .focusEffectDisabled()
             .onAppear {
                 focused = true
-                // Read the zoom now. The small copy can lose the pointer and change its zoom before the flight starts.
-                restZoom = ui.frames.zoom(photo)
                 waiting = true
                 // Let the layout measure the free area first. Then fly.
                 DispatchQueue.main.async { flyIn() }
@@ -156,6 +155,7 @@ struct Lightbox: View {
         open = false
         box = .zero
         big = nil
+        restZoom = nil
         ui.lightbox = nil
         ui.settle = nil
     }

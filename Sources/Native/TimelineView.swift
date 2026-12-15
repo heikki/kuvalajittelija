@@ -30,6 +30,8 @@ final class TimelineState {
     var lightbox: String?
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
+    /// The zoom of the small photo when the lightbox opens. The open flight starts from it.
+    @ObservationIgnored var openZoom: CGFloat = 1.25
     /// The places of the small photos. The lightbox flies from them.
     @ObservationIgnored let frames = PhotoFrames()
 
@@ -60,6 +62,8 @@ final class TimelineState {
 
     /// Opens the lightbox. The photo flies from its small copy.
     func show(_ photo: String) {
+        // Read the zoom now. The small photo can lose the pointer and change its zoom before the flight starts.
+        openZoom = frames.zoom(photo)
         lightbox = photo
     }
 
