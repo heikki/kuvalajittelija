@@ -1,34 +1,24 @@
 # <img src="Resources/icon.png" alt="" width="40" align="top">&ensp;Kuvalajittelija
 
-A Mac app that groups scanned photos from the Photos library into albums by shooting session. It shows the groups on a time line, lets you fix them by drag and drop, and makes the albums in Photos in your order. The UI is in Finnish.
+A Mac app that sorts scanned paper photos into albums by shooting session. It reads the scans from Photos, groups them on a time line, lets you fix the groups, and makes the albums in Photos. The app changes no photos and keeps no copies of them. The UI is in Finnish.
+
+## Setup
+
+Requires macOS 27 or later and Xcode.
+
+```sh
+./build.sh             # build build/Kuvalajittelija.app
+./build.sh --install   # build the last commit and copy it to ~/Applications
+```
+
+At the first start, macOS asks for permission to use the Photos library.
 
 ## Use
 
-1. Choose Arkisto › Tuo albumit Kuvista and select the albums with the scans.
-   The app reads the photos, finds the print size, the corner type and the colour, and groups the photos with Vision feature prints.
-   At each start, the app reads the albums again. New photos come to the loose photos, removed photos go away, and changed captions come from the files.
-2. Check the groups on the page. Näytä › Natiivinäkymä shows the new native view of the time line. In it, drag photos between albums, to the loose photos or to Uusi albumi, and change the names and the years of the open album. Muokkaa › Kumoa undoes a change. A click on a photo opens it large. The arrow keys show the other photos of the album, and Option and an arrow move the photo in the album. M moves the photo to another album. Näytä › Suurenna tekstiä (⌘+) and Pienennä tekstiä (⌘-) change the text size.
-   Check the groups on the page. Drag photos between albums, give the albums names and dates, and put the photos in order.
-   The page shows the photos straight from the Photos library. The app keeps no copies of them.
-   The app keeps each change at once in `~/Library/Application Support/Kuvalajittelija/projekti/state.json`.
-3. Choose Arkisto › Luo albumit Kuviin. The app makes the albums in the folder "Kuvalajittelija" of the Photos library, in one subfolder for each decade of the time line.
-   The app puts the photos in the page order as the custom order of the album. A second export updates the albums that it made before.
+1. Choose **Arkisto → Tuo albumit Kuvista…** (⌘I) and select the albums with the scans. The app groups the photos by print size, corner shape, colour and content.
+2. Check the groups. Drag photos between albums, to the loose photos or to **Uusi albumi**, and drag a photo to change its place in the album. Type the name and the year of an open album. Click a photo to see it large. **Muokkaa → Kumoa** (⌘Z) undoes a change.
+3. Choose **Arkisto → Luo albumit Kuviin…** (⌘E). The app makes the albums in the folder "Kuvalajittelija" in Photos, with one subfolder for each decade. A second export updates the same albums.
 
-## Install
+The app saves each change at once. At each start, it reads the albums from Photos again and adds the new photos to the loose photos.
 
-```
-git clone https://github.com/heikki/kuvalajittelija
-cd kuvalajittelija
-./build.sh --install
-```
-
-The app goes to `~/Applications/Kuvalajittelija.app`. Open it from there or with Spotlight.
-At the first album export, macOS asks for the permission to use the Photos library.
-
-## Build
-
-Build with `./build.sh`. `./build.sh --install` builds the last commit and copies the app to `~/Applications`.
-The app needs macOS 27 and the permission to read and change the Photos library.
-`swift test` tests the model in `Sources/Core`: the albums, the years and the export plan.
-`swift tools/make-icon.swift` draws the icon and writes `Resources/AppIcon.icns` and `Resources/icon.png`.
-The grouping method comes from `tools/photo-groups.swift` in the [Skanneri](https://github.com/heikki/skanneri) repository. Skanneri makes the scans.
+To scan the photos, use [Skanneri](https://github.com/heikki/skanneri).
