@@ -715,7 +715,8 @@ let LBA=null;
 function lbAnim(open,done){const lb=$('#lb'),L=$('#lb img');if(LBA){LBA.forEach(a=>a.cancel());LBA=null}
   if(matchMedia('(prefers-reduced-motion: reduce)').matches){if(done)done();return}
   const D={duration:open?320:260,easing:'cubic-bezier(.45,0,.2,1)'};const t=cur&&document.querySelector(`#groups img[data-n="${CSS.escape(cur)}"]`);
-  const nw=L.naturalWidth,nh=L.naturalHeight,big=fitRect(L.getBoundingClientRect(),nw,nh);let from=null,zf=0;
+  // Use the shape of the thumbnail when the lightbox photo has no size yet.
+  const nw=L.naturalWidth||(t&&t.naturalWidth),nh=L.naturalHeight||(t&&t.naturalHeight),big=fitRect(L.getBoundingClientRect(),nw,nh);let from=null,zf=0;
   // A zoomed thumbnail shows only its middle part. Keep its scale and clip, so the flight starts and ends at what the eye sees.
   if(t){const tr=t.getBoundingClientRect();if(tr.bottom>0&&tr.top<innerHeight&&tr.width){from=fitRect(tr,t.naturalWidth||nw,t.naturalHeight||nh);const sc=t.offsetWidth?tr.width/t.offsetWidth:1;zf=sc>1.001?(1-1/sc)/2:0}}
   const tf=from&&big.width?`translate(${from.left-big.left}px,${from.top-big.top}px) scale(${from.width/big.width})`:'scale(.94)';
@@ -745,7 +746,8 @@ const open=(img,keep)=>{
   {const ti=document.querySelector(`#groups img[data-n="${CSS.escape(img.dataset.n)}"]`),ph=ti&&ti.closest('.ph');if(ph&&ph.scrollWidth>ph.clientWidth+1){const f=ti.closest('figure'),pr=ph.getBoundingClientRect(),fr=f.getBoundingClientRect();
     if(fr.left<pr.left||fr.right>pr.right){const x=ph.scrollLeft+fr.left-pr.left-(pr.width-fr.width)/2;ph.scrollTo({left:Math.max(0,x),behavior:'auto'})}}}
   if(!keep){SEQ=seqFor(img.dataset.n);LBK=null}
-  cur=img.dataset.n;{const L=$('#lb img');L.src=img.src;const n=cur;bigSrc(n).then(u=>{if(u&&cur===n)L.src=u})}
+  cur=img.dataset.n;{const L=$('#lb img');L.src=img.src;const n=cur;// Load the large photo first. Then swap it in, so the lightbox never has a photo without a size.
+    bigSrc(n).then(u=>{if(!u||cur!==n)return;const im=new Image();im.onload=()=>{if(cur===n)L.src=u};im.src=u})}
   {const now=(M[cur]&&M[cur].to)||base[cur];$('#lb p').textContent=(LBK&&LBK.includes(cur)?'Uusi albumi (kori)':now==='none'?`${document.querySelector(`.lz.solo[data-d="${Math.floor(est(cur)/10)*10}"]`)?'':'Muut '}${Math.floor(est(cur)/10)*10}-luvun kuvat`:label(now))+(SEQ.length>1?` · ${SEQ.indexOf(cur)+1}/${SEQ.length}`:'');// The year comes before the caption. An album gives its year. A loose photo gives the year that the user or its caption gives, or an estimate.
     const g=now!=='none'&&groupsNow().m.get(now),cd=capDate(cur),py=PY[cur]&&PY[cur].year;
     const yr=g?(yText(now,g)||'n. '+aest(now,g)):py?String(py):cd?cd.date:'n. '+est(cur);
