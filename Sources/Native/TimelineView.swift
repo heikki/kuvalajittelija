@@ -97,15 +97,23 @@ final class DecadePositions {
 
     /// The last decade whose title is above the top of the page.
     var current: Int? { top.filter { $0.value < 0 }.max { $0.key < $1.key }?.key }
+
+    /// The place of the first title below the top of the page.
+    var nextTop: CGFloat? { top.values.filter { $0 >= 0 }.min() }
 }
 
 /// A copy of the title of the decade at the top of the page. It shows when the title itself is above the top.
+/// The title of the next decade pushes it up, so that the two titles do not cover each other.
 struct StickyDecade: View {
     let headers: DecadePositions
+    @State private var height: CGFloat = 0
 
     var body: some View {
         if let d = headers.current {
             DecadeHeader(title: "\(d)-luku")
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
+                .clipped()
         }
     }
 }

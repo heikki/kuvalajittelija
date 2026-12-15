@@ -8,6 +8,20 @@ final class PhotoImages {
     let project: Project
     private let manager = PHCachingImageManager()
     private let cache = NSCache<NSString, NSImage>()
+    /// True when the app can read the Photos library, and the time of the last check.
+    /// The check asks the system and is slow, so the answer is kept.
+    private var allowed = false
+    private var checked = Date.distantPast
+
+    /// Tells if the app can read the Photos library. Without access, the app asks again at most once a second,
+    /// because the user can give access later.
+    private var canReadLibrary: Bool {
+        if !allowed, Date().timeIntervalSince(checked) > 1 {
+            allowed = [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+            checked = Date()
+        }
+        return allowed
+    }
 
     init(project: Project) {
         self.project = project
@@ -30,8 +44,7 @@ final class PhotoImages {
         let key = "\(Int(px))/\(photo)" as NSString
         if let image = cache.object(forKey: key) { return image }
         var image: NSImage?
-        if [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
-           let id = project.ids[photo], let asset = Library.asset(id) {
+        if canReadLibrary, let id = project.ids[photo], let asset = Library.asset(id) {
             image = await request(asset, pixels: px)
         }
         if image == nil { image = NSImage(contentsOf: px <= 400 ? project.thumb(photo) : project.big(photo)) }
