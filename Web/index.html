@@ -808,9 +808,9 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const d=e.key==='ArrowRight'?1:-1;j=e.shiftKey?Math.max(0,Math.min(L-1,i+10*d)):Math.max(0,Math.min(L-1,i+d))}
   else if(e.key==='Home')j=0;else if(e.key==='End')j=L-1;
   if(j!==null&&i>=0){e.preventDefault();if(j!==i)show(SEQ[j]);return}}if(e.key==='Enter'&&e.target.id==='q'){const f=$('#opts .opt');if(f)f.click();return}if(e.key==='Escape')lbClose();if(e.key==='Enter'&&e.target.matches('figure img'))open(e.target)});
-// Give the albums to the app in the page order. The date is the date that the user gave, or the date of the captions.
+// Give the albums to the app in the page order, with the decade of the time line. The date is the date that the user gave, or the date of the captions.
 window.exportPlan=()=>{const {m}=groupsNow();return JSON.stringify([...m.entries()].filter(([k,g])=>g.length).sort((a,b)=>yearOf(...a)-yearOf(...b)).map(([k,g])=>{
-  const uy=userYear(k),c=capOf(g);return {name:label(k),date:uy?String(G[k].date||uy):(c?c.date:''),files:g}}))};
+  const uy=userYear(k),c=capOf(g);return {name:label(k),decade:Math.floor(yearOf(k,g)/10)*10+'-luku',date:uy?String(G[k].date||uy):(c?c.date:''),files:g}}))};
 // A photo that does not load at once gets two more tries. The library can be slow just after the start.
 document.addEventListener('error',e=>{const i=e.target;if(!(i instanceof HTMLImageElement)||!i.src||i.src.startsWith('data:'))return;
   const k=+(i.dataset.retry||0);if(k>=2)return;i.dataset.retry=k+1;const u=i.src.split('?')[0];setTimeout(()=>{i.src=u+'?r='+(k+1)},800*(k+1))},true);

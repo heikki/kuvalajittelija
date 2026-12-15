@@ -312,13 +312,13 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     func confirmExport(_ list: [[String: Any]]) {
         let folder = "Kuvalajittelija"
         let plans = list.map { e in
-            Library.Plan(name: e["name"] as? String ?? "Albumi",
+            Library.Plan(name: e["name"] as? String ?? "Albumi", folder: e["decade"] as? String ?? "Muut",
                          ids: (e["files"] as? [String] ?? []).compactMap { project.ids[$0] })
         }.filter { !$0.ids.isEmpty }
         guard !plans.isEmpty else { alert("Ei albumeja", "Sivulla ei ole albumeja, joissa on kuvia."); return }
         let a = NSAlert()
         a.messageText = "Luodaanko \(plans.count) albumia Kuviin?"
-        a.informativeText = "Albumit tulevat kansioon ”\(folder)”. Kuvat ovat albumissa sivun järjestyksessä. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
+        a.informativeText = "Albumit tulevat kansioon ”\(folder)” vuosikymmenten alikansioihin. Kuvat ovat albumissa sivun järjestyksessä. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
         a.addButton(withTitle: "Luo albumit")
         a.addButton(withTitle: "Kumoa")
         guard a.runModal() == .alertFirstButtonReturn else { return }

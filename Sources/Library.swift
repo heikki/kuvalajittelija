@@ -90,55 +90,73 @@ enum Library {
         return c.isEmpty ? nil : c
     }
 
-    /// One album to make: its name and its photos in order.
-    struct Plan { let name: String; let ids: [String] }
+    /// One album to make: its name, its subfolder (for example "1960-luku") and its photos in order.
+    struct Plan { let name: String; let folder: String; let ids: [String] }
 
-    /// Makes the albums in a folder of the library. Puts the photos in the given order as the custom order of the album.
-    /// An album with the same name in the folder gets the new photos and the new order. The app made it at an earlier export.
+    /// Makes the albums in subfolders of a folder of the library. Puts the photos in the given order as the custom order of the album.
+    /// An album with the same name in the folder or in one of its subfolders gets the new photos and the new order.
+    /// The app made it at an earlier export. If its subfolder is not correct now, the album moves to the correct subfolder.
     static func make(_ plans: [Plan], folder title: String) async throws -> (made: Int, updated: [String]) {
-        var folder = findFolder(title)
-        if folder == nil {
-            var placeholder: PHObjectPlaceholder?
-            try await PHPhotoLibrary.shared().performChanges {
-                placeholder = PHCollectionListChangeRequest.creationRequestForCollectionList(withTitle: title).placeholderForCreatedCollectionList
+        let root = try await folder(title, in: nil)
+        // Find the albums of earlier exports and the folder that holds each one.
+        var existing: [String: (album: PHAssetCollection, parent: PHCollectionList)] = [:]
+        func walk(_ list: PHCollectionList) {
+            PHCollection.fetchCollections(in: list, options: nil).enumerateObjects { c, _, _ in
+                if let a = c as? PHAssetCollection, let t = a.localizedTitle, existing[t] == nil { existing[t] = (a, list) }
+                if let f = c as? PHCollectionList { walk(f) }
             }
-            if let p = placeholder { folder = PHCollectionList.fetchCollectionLists(withLocalIdentifiers: [p.localIdentifier], options: nil).firstObject }
         }
-        guard let folder else { throw NSError(domain: "Kuvalajittelija", code: 1, userInfo: [NSLocalizedDescriptionKey: "Kansiota ”\(title)” ei voitu luoda."]) }
-        var existing: [String: PHAssetCollection] = [:]
-        PHCollection.fetchCollections(in: folder, options: nil).enumerateObjects { c, _, _ in
-            if let a = c as? PHAssetCollection, let t = a.localizedTitle, existing[t] == nil { existing[t] = a }
-        }
+        walk(root)
+        var subfolders: [String: PHCollectionList] = [:]
         var made = 0, updated: [String] = [], done = Set<String>()
         for plan in plans {
             // Two albums with one name go into one album.
             if !done.insert(plan.name).inserted { continue }
+            let target: PHCollectionList
+            if let f = subfolders[plan.folder] { target = f } else { target = try await folder(plan.folder, in: root); subfolders[plan.folder] = target }
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: plan.ids, options: nil)
             var byId: [String: PHAsset] = [:]
             assets.enumerateObjects { a, _, _ in byId[a.localIdentifier] = a }
             let ordered = plan.ids.compactMap { byId[$0] }
+            let old = existing[plan.name]
             try await PHPhotoLibrary.shared().performChanges {
-                if let album = existing[plan.name] {
+                if let (album, parent) = old {
                     let now = PHAsset.fetchAssets(in: album, options: nil)
                     let req = PHAssetCollectionChangeRequest(for: album, assets: now)
                     req?.removeAssets(now)
                     req?.insertAssets(ordered as NSArray, at: IndexSet(integersIn: 0..<ordered.count))
+                    if parent.localIdentifier != target.localIdentifier {
+                        PHCollectionListChangeRequest(for: parent)?.removeChildCollections([album] as NSArray)
+                        PHCollectionListChangeRequest(for: target)?.addChildCollections([album] as NSArray)
+                    }
                 } else {
                     let req = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: plan.name)
                     req.insertAssets(ordered as NSArray, at: IndexSet(integersIn: 0..<ordered.count))
-                    PHCollectionListChangeRequest(for: folder)?.addChildCollections([req.placeholderForCreatedAssetCollection] as NSArray)
+                    PHCollectionListChangeRequest(for: target)?.addChildCollections([req.placeholderForCreatedAssetCollection] as NSArray)
                 }
             }
-            if existing[plan.name] != nil { updated.append(plan.name) } else { made += 1 }
+            if old != nil { updated.append(plan.name) } else { made += 1 }
         }
         return (made, updated)
     }
 
-    static func findFolder(_ title: String) -> PHCollectionList? {
+    /// Finds a folder by its name at the top level or in a parent folder. Makes the folder when it is not there.
+    static func folder(_ title: String, in parent: PHCollectionList?) async throws -> PHCollectionList {
+        let list: PHFetchResult<PHCollection> = parent.map { PHCollection.fetchCollections(in: $0, options: nil) }
+            ?? PHCollectionList.fetchTopLevelUserCollections(with: nil)
         var found: PHCollectionList?
-        PHCollectionList.fetchTopLevelUserCollections(with: nil).enumerateObjects { c, _, stop in
+        list.enumerateObjects { c, _, stop in
             if let f = c as? PHCollectionList, f.localizedTitle == title { found = f; stop.pointee = true }
         }
-        return found
+        if let found { return found }
+        var placeholder: PHObjectPlaceholder?
+        try await PHPhotoLibrary.shared().performChanges {
+            let req = PHCollectionListChangeRequest.creationRequestForCollectionList(withTitle: title)
+            placeholder = req.placeholderForCreatedCollectionList
+            if let parent { PHCollectionListChangeRequest(for: parent)?.addChildCollections([req.placeholderForCreatedCollectionList] as NSArray) }
+        }
+        if let p = placeholder, let f = PHCollectionList.fetchCollectionLists(withLocalIdentifiers: [p.localIdentifier], options: nil).firstObject { return f }
+        throw NSError(domain: "Kuvalajittelija", code: 1, userInfo: [NSLocalizedDescriptionKey: "Kansiota ”\(title)” ei voitu luoda."])
     }
+
 }
