@@ -31,6 +31,15 @@ final class TimelineState {
     /// The places of the small photos. The lightbox flies from them.
     @ObservationIgnored let frames = PhotoFrames()
 
+    /// The photo that the page shows behind the lightbox. The page scrolls to it when it is not in view.
+    var follow: String?
+
+    /// Shows another photo in the lightbox. The page behind follows it, so that the close flight lands in view.
+    func go(to photo: String) {
+        lightbox = photo
+        follow = photo
+    }
+
     /// Opens the lightbox. The photo flies from its small copy.
     func show(_ photo: String) {
         lightbox = photo
@@ -98,6 +107,15 @@ struct TimelineView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 60)
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
+                // The page follows the photo of the lightbox. The sticky decade title covers the top of the page.
+                .onChange(of: ui.follow) { _, photo in
+                    guard let photo, let f = ui.frames.frames[photo] else { return }
+                    let page = ui.frames.page
+                    if f.minY < page.minY + 70 || f.maxY > page.maxY - 20 {
+                        withAnimation(.smooth(duration: 0.3)) { scroll.scrollTo(Thumbnail.id(photo), anchor: .center) }
+                    }
                 }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
@@ -495,6 +513,10 @@ struct LooseView: View {
     }
 }
 
+final class StripFrame {
+    var rect: CGRect = .zero
+}
+
 /// The photos of an album or of a loose photo block.
 struct PhotoStrip: View {
     let photos: [String]
@@ -508,6 +530,8 @@ struct PhotoStrip: View {
 
     @State private var width: CGFloat = 600
     @State private var position = ScrollPosition(edge: .leading)
+    /// The place of the strip. A plain class, so that a scroll of the page does not draw the strip again.
+    @State private var frame = StripFrame()
 
     var body: some View {
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
@@ -517,6 +541,7 @@ struct PhotoStrip: View {
         ScrollView(.horizontal) {
             layout { thumbnails }
                 .frame(width: isOpen ? width : nil, alignment: .leading)
+                .scrollTargetLayout()
         }
         .scrollPosition($position)
         .scrollIndicators(.never)
@@ -525,6 +550,14 @@ struct PhotoStrip: View {
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { frame.rect = $0 }
+        // A closed strip scrolls to the photo of the lightbox when the photo is not in view.
+        .onChange(of: ui.follow) { _, photo in
+            guard !isOpen, let photo, photos.contains(photo), let f = ui.frames.frames[photo] else { return }
+            if f.minX < frame.rect.minX || f.maxX > frame.rect.maxX {
+                withAnimation(.smooth(duration: 0.3)) { position.scrollTo(id: Thumbnail.id(photo), anchor: .center) }
+            }
+        }
     }
 
     var thumbnails: some View {

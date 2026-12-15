@@ -8,6 +8,8 @@ let timelineSpace = "timeline"
 /// The class is not observable: a change of a place does not draw the view again.
 final class PhotoFrames {
     var frames: [String: CGRect] = [:]
+    /// The visible area of the page, under the top bar.
+    var page: CGRect = .zero
     /// The small photos that show whole. The other small photos show their middle part a little larger.
     var whole: Set<String> = []
 
@@ -205,7 +207,7 @@ struct Lightbox: View {
             let blocks = ui.blocks(store)
             guard let b = blocks.firstIndex(where: { $0.contains(photo) }) else { return true }
             let t = b + (press.key == .downArrow ? 1 : -1)
-            if t >= 0, t < blocks.count, let first = blocks[t].first { ui.lightbox = first }
+            if t >= 0, t < blocks.count, let first = blocks[t].first { ui.go(to: first) }
             return true
         }
         let seq = ui.sequence(of: photo, store)
@@ -229,7 +231,7 @@ struct Lightbox: View {
         case .end: j = seq.count - 1
         default: return false
         }
-        if j != i { ui.lightbox = seq[j] }
+        if j != i { ui.go(to: seq[j]) }
         return true
     }
 }
