@@ -188,8 +188,11 @@ struct TimelineView: View {
                                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { y in
                                     headers.top[decade.decade] = y
                                 }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                                    if headers.height != h { headers.height = h }
+                                }
                             ForEach(decade.years) { row in
-                                YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize)
+                                YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize, headers: headers)
                             }
                             if !decade.loose.isEmpty {
                                 LooseView(decade: decade, store: store, ui: ui, images: images, size: thumbSize)
@@ -230,6 +233,8 @@ struct TimelineView: View {
 @Observable
 final class DecadePositions {
     var top: [Int: CGFloat] = [:]
+    /// The height of a decade title. The years stick below the sticky title.
+    var height: CGFloat = 60
 
     /// The last decade whose title is above the top of the page.
     var current: Int? { top.filter { $0.value < 0 }.max { $0.key < $1.key }?.key }
@@ -325,14 +330,12 @@ struct YearRowView: View {
     let ui: TimelineState
     let images: PhotoImages
     let size: Double
+    let headers: DecadePositions
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(String(row.year))
-                .font(.scaled(20, .heavy, scale))
-                .monospacedDigit()
-                .frame(width: 64 * scale, alignment: .leading)
-                .padding(.top, 12)
+            // The year and its dot are in the overlay, so that they can stick at the top while the year scrolls.
+            Color.clear.frame(width: 64 * scale, height: 1)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(row.albums) { album in
                     AlbumRow(album: album, store: store, ui: ui, images: images, size: size)
@@ -342,14 +345,42 @@ struct YearRowView: View {
             }
         }
         .padding(.leading, 12)
-        .overlay(alignment: .topLeading) {
-            // The dot is on the middle of the first line of the year: the top padding + half the line height.
-            Circle().fill(Color.accentOrange).frame(width: 15, height: 15).offset(x: -7.5, y: 12 + 12 * scale - 7.5)
-        }
+        .overlay(alignment: .topLeading) { StickyYear(year: row.year, headers: headers) }
         .background(alignment: .leading) {
             Rectangle().fill(.separator).frame(width: 3).offset(x: -1.5)
         }
         .padding(.leading, 20)
+    }
+}
+
+/// The year of a year row and its dot on the line. They stay below the sticky decade title until the end of the year row.
+/// Only this view follows the scroll, so the albums of the year do not draw again.
+struct StickyYear: View {
+    @Environment(\.textScale) private var scale
+    let year: Int
+    let headers: DecadePositions
+    /// The top and the height of the year row in the scroll view.
+    @State private var row: CGRect = .zero
+
+    var body: some View {
+        // The height of the label: the top padding + the line.
+        let label = 12 + 30 * scale
+        let y = max(0, min(headers.height - row.minY, row.height - label))
+        Color.clear
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { row = $0 }
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    // The dot is on the middle of the first line of the year: the top padding + half the line height.
+                    Circle().fill(Color.accentOrange).frame(width: 15, height: 15).offset(x: -7.5, y: 12 + 12 * scale - 7.5)
+                    Text(String(year))
+                        .font(.scaled(20, .heavy, scale))
+                        .monospacedDigit()
+                        .padding(.top, 12)
+                        .offset(x: 12)
+                }
+                .offset(y: y)
+            }
+            .allowsHitTesting(false)
     }
 }
 
