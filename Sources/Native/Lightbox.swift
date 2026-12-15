@@ -329,8 +329,11 @@ struct MovePicker: View {
 
     /// Reads a decade from a search text: "1950", "195", "50", "50-luku" or "1950-luku".
     static func decade(_ q: String) -> Int? {
-        guard let m = q.wholeMatch(of: /(\d{2,4})(?:-?luku|-?l\.?|s)?/), var n = Int(m.1) else { return nil }
-        switch m.1.count {
+        let digits = q.prefix { $0.isASCII && $0.isNumber }
+        var rest = q.dropFirst(digits.count).lowercased()
+        if rest.hasPrefix("-") { rest.removeFirst() }
+        guard (2...4).contains(digits.count), ["", "luku", "l", "l.", "s"].contains(rest), var n = Int(digits) else { return nil }
+        switch digits.count {
         case 2: n = n < 30 ? 2000 + n : 1900 + n
         case 3: n *= 10
         default: break

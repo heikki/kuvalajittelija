@@ -170,6 +170,20 @@ func sampleData() -> PhotoData {
         #expect(Array(again.sorting.timeline().flatMap(\.loose).filter { $0 != "b2" }) == ["s2", "s1"])
         #expect(again.state == store.state)
     }
+
+    @Test func moveToDecade() throws {
+        let store = try store()
+        // A photo in an album leaves the album and gets the middle year of an empty decade.
+        store.move("a2", toDecade: 1920)
+        #expect(store.sorting.place(of: "a2") == loosePlace)
+        #expect(store.sorting.estimate("a2") == 1925)
+        #expect(store.sorting.timeline().first { $0.decade == 1920 }?.loose == ["a2"])
+        // A photo from the same decade keeps its year.
+        store.setYear(photo: "b1", 1953)
+        store.move("b1", toDecade: 1950)
+        #expect(store.sorting.place(of: "b1") == loosePlace)
+        #expect(store.sorting.estimate("b1") == 1953)
+    }
 }
 
 @Suite struct Undo {
