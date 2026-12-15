@@ -7,6 +7,7 @@ import WebKit
 /// The measure of the smoothness of the page. KL_PERF=1 starts it.
 /// KL_NATIVE=1 measures the native view. Without it, the measure uses the review page.
 /// The page scrolls from the top to the bottom and back at a steady speed. Then the pointer zoom of the small photos runs.
+/// Last, a pinch changes the size of the small photos from 64 to 140 points and back in 2 s.
 /// The measure writes the frame times to the standard error and quits.
 enum PerfProbe {
     static let on = ProcessInfo.processInfo.environment["KL_PERF"] != nil
@@ -14,6 +15,8 @@ enum PerfProbe {
     static let hover = PassthroughSubject<(String, Bool), Never>()
     /// The places of the small photos. The time line sets it.
     nonisolated(unsafe) static weak var frames: PhotoFrames?
+    /// Sets the size of the small photos as a pinch does. Nil ends the pinch and keeps the stored size.
+    static let pinch = PassthroughSubject<Double?, Never>()
 }
 
 extension View {
@@ -21,6 +24,17 @@ extension View {
     @ViewBuilder func perfHover(_ photo: String, _ zoom: @escaping (Bool) -> Void) -> some View {
         if PerfProbe.on {
             onReceive(PerfProbe.hover) { p, inside in if p == photo { zoom(inside) } }
+        } else {
+            self
+        }
+    }
+}
+
+extension View {
+    /// Lets the measure pinch the page. The view does not change when the measure is off.
+    @ViewBuilder func perfPinch(_ set: @escaping (Double?) -> Void) -> some View {
+        if PerfProbe.on {
+            onReceive(PerfProbe.pinch, perform: set)
         } else {
             self
         }
@@ -54,9 +68,9 @@ final class NativePerf: NSObject {
     var link: CADisplayLink?
     var last: CFTimeInterval = 0
     var phase = 0
-    var stats = [FrameStats(), FrameStats(), FrameStats()]
+    var stats = [FrameStats(), FrameStats(), FrameStats(), FrameStats(), FrameStats()]
     /// The main thread work of each frame: from the display link call until the run loop waits again.
-    var busy = [FrameStats(), FrameStats(), FrameStats()]
+    var busy = [FrameStats(), FrameStats(), FrameStats(), FrameStats(), FrameStats()]
     var tickStart: CFTimeInterval?
     var observer: CFRunLoopObserver?
     /// The scroll speed in points per second.
@@ -64,6 +78,7 @@ final class NativePerf: NSObject {
     var hoverList: [String] = []
     var hoverStart: CFTimeInterval = 0
     var hoverIndex = -1
+    var pinchStart: CFTimeInterval = 0
 
     init(view: NSView, done: @escaping (String) -> Void) {
         self.view = view
@@ -83,7 +98,7 @@ final class NativePerf: NSObject {
         let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let t = self.tickStart else { return }
-                if self.phase < 3 { self.busy[min(self.phase, 2)].times.append(CACurrentMediaTime() - t) }
+                if self.phase < 5 { self.busy[self.phase].times.append(CACurrentMediaTime() - t) }
                 self.tickStart = nil
             }
         }
@@ -118,8 +133,19 @@ final class NativePerf: NSObject {
             if i != hoverIndex {
                 if hoverIndex >= 0, hoverIndex < hoverList.count { PerfProbe.hover.send((hoverList[hoverIndex], false)) }
                 hoverIndex = i
-                if i < hoverList.count { PerfProbe.hover.send((hoverList[i], true)) } else { finish() }
+                if i < hoverList.count { PerfProbe.hover.send((hoverList[i], true)) } else { phase = 3; pinchStart = now }
             }
+        case 3:
+            stats[3].times.append(dt)
+            // The size goes from 64 to 140 points in 1 s and back in 1 s.
+            let t = now - pinchStart
+            if t >= 2 { PerfProbe.pinch.send(nil); phase = 4; return }
+            let f = t < 1 ? t : 2 - t
+            PerfProbe.pinch.send(64 + 76 * f)
+        case 4:
+            // The new layout at the end of the pinch.
+            stats[4].times.append(dt)
+            if now - pinchStart >= 2.5 { finish() }
         default: break
         }
     }
@@ -138,11 +164,11 @@ final class NativePerf: NSObject {
     func finish() {
         link?.invalidate()
         link = nil
-        phase = 3
+        phase = 5
         let h = scroll.documentView?.frame.height ?? 0
         done(String(format: "perf native: page %.0f pt, speed %.0f pt/s, %d photos zoom\n", h, speed, hoverList.count)
-             + stats[0].report("scroll down") + stats[1].report("scroll up") + stats[2].report("zoom")
-             + busy[0].report("work down") + busy[1].report("work up") + busy[2].report("work zoom")
+             + stats[0].report("scroll down") + stats[1].report("scroll up") + stats[2].report("zoom") + stats[3].report("pinch") + stats[4].report("pinch end")
+             + busy[0].report("work down") + busy[1].report("work up") + busy[2].report("work zoom") + busy[3].report("work pinch") + busy[4].report("work pinch end")
              + "photos access \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue)\n")
     }
 }
