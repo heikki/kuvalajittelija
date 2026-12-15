@@ -1,0 +1,196 @@
+import AppKit
+import Combine
+import Photos
+import SwiftUI
+import WebKit
+
+/// The measure of the smoothness of the page. KL_PERF=1 starts it.
+/// KL_NATIVE=1 measures the native view. Without it, the measure uses the review page.
+/// The page scrolls from the top to the bottom and back at a steady speed. Then the pointer zoom of the small photos runs.
+/// The measure writes the frame times to the standard error and quits.
+enum PerfProbe {
+    static let on = ProcessInfo.processInfo.environment["KL_PERF"] != nil
+    /// Tells a small photo to zoom as if the pointer comes on it (true) or leaves it (false).
+    static let hover = PassthroughSubject<(String, Bool), Never>()
+    /// The places of the small photos. The time line sets it.
+    nonisolated(unsafe) static weak var frames: PhotoFrames?
+}
+
+extension View {
+    /// Lets the measure zoom a small photo. The view does not change when the measure is off.
+    @ViewBuilder func perfHover(_ photo: String, _ zoom: @escaping (Bool) -> Void) -> some View {
+        if PerfProbe.on {
+            onReceive(PerfProbe.hover) { p, inside in if p == photo { zoom(inside) } }
+        } else {
+            self
+        }
+    }
+}
+
+/// The frame times of one part of the measure.
+struct FrameStats {
+    var times: [Double] = []
+
+    func report(_ name: String) -> String {
+        guard !times.isEmpty else { return "\(name): no frames\n" }
+        let sorted = times.sorted()
+        let median = sorted[sorted.count / 2]
+        let over16 = times.filter { $0 > 1 / 60.0 + 0.0005 }.count
+        let over33 = times.filter { $0 > 1 / 30.0 + 0.0005 }.count
+        let late = times.filter { $0 > median * 1.5 }.count
+        let p99 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.99))]
+        let total = times.reduce(0, +)
+        return String(format: "%@: %d frames in %.2f s, median %.1f ms, p99 %.1f ms, worst %.1f ms, over 16.7 ms %d, over 33 ms %d, over 1.5 × median %d\n",
+                      name, times.count, total, median * 1000, p99 * 1000, sorted.last! * 1000, over16, over33, late)
+    }
+}
+
+/// Scrolls the native view with the display link and keeps the time of each frame.
+@MainActor
+final class NativePerf: NSObject {
+    let view: NSView
+    let done: (String) -> Void
+    var scroll: NSScrollView!
+    var link: CADisplayLink?
+    var last: CFTimeInterval = 0
+    var phase = 0
+    var stats = [FrameStats(), FrameStats(), FrameStats()]
+    /// The main thread work of each frame: from the display link call until the run loop waits again.
+    var busy = [FrameStats(), FrameStats(), FrameStats()]
+    var tickStart: CFTimeInterval?
+    var observer: CFRunLoopObserver?
+    /// The scroll speed in points per second.
+    let speed: CGFloat = Double(ProcessInfo.processInfo.environment["KL_PERF_SPEED"] ?? "") ?? 1500
+    var hoverList: [String] = []
+    var hoverStart: CFTimeInterval = 0
+    var hoverIndex = -1
+
+    init(view: NSView, done: @escaping (String) -> Void) {
+        self.view = view
+        self.done = done
+    }
+
+    func start() {
+        // The page is the scroll view with the highest content. The strips are scroll views too.
+        var best: NSScrollView?
+        func walk(_ v: NSView) {
+            if let s = v as? NSScrollView, (s.documentView?.frame.height ?? 0) > (best?.documentView?.frame.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        guard let best else { done("perf: no scroll view\n"); return }
+        scroll = best
+        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let t = self.tickStart else { return }
+                if self.phase < 3 { self.busy[min(self.phase, 2)].times.append(CACurrentMediaTime() - t) }
+                self.tickStart = nil
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+        observer = o
+        let l = view.displayLink(target: self, selector: #selector(tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc func tick(_ l: CADisplayLink) {
+        let now = l.timestamp
+        tickStart = CACurrentMediaTime()
+        defer { last = now }
+        guard last > 0 else { return }
+        let dt = now - last
+        let clip = scroll.contentView
+        let maxY = (scroll.documentView?.frame.height ?? 0) - clip.bounds.height
+        switch phase {
+        case 0, 1:
+            stats[phase].times.append(dt)
+            var y = clip.bounds.origin.y + (phase == 0 ? 1 : -1) * speed * dt
+            y = min(max(0, y), maxY)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            scroll.reflectScrolledClipView(clip)
+            if phase == 0, y >= maxY { phase = 1; }
+            if phase == 1, y <= 0 { phase = 2; startHover() }
+        case 2:
+            stats[2].times.append(dt)
+            // The pointer stays on each photo for 0.35 s, as on a slow pass along a row.
+            let i = Int((now - hoverStart) / 0.35)
+            if i != hoverIndex {
+                if hoverIndex >= 0, hoverIndex < hoverList.count { PerfProbe.hover.send((hoverList[hoverIndex], false)) }
+                hoverIndex = i
+                if i < hoverList.count { PerfProbe.hover.send((hoverList[i], true)) } else { finish() }
+            }
+        default: break
+        }
+    }
+
+    /// Picks the visible small photos for the zoom, from the top left.
+    func startHover() {
+        let frames = PerfProbe.frames
+        let page = frames?.page ?? .zero
+        hoverList = (frames?.frames ?? [:]).filter { page.contains($0.value) }
+            .sorted { ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX) }
+            .prefix(24).map(\.key)
+        hoverStart = last
+    }
+
+    func finish() {
+        link?.invalidate()
+        link = nil
+        phase = 3
+        let h = scroll.documentView?.frame.height ?? 0
+        done(String(format: "perf native: page %.0f pt, speed %.0f pt/s, %d photos zoom\n", h, speed, hoverList.count)
+             + stats[0].report("scroll down") + stats[1].report("scroll up") + stats[2].report("zoom")
+             + busy[0].report("work down") + busy[1].report("work up") + busy[2].report("work zoom")
+             + "photos access \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue)\n")
+    }
+}
+
+extension App {
+    /// Runs the measure and quits. The page gets some seconds for the photos first.
+    func runPerf() {
+        let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            let finish: (String) -> Void = { text in
+                FileHandle.standardError.write(text.data(using: .utf8)!)
+                NSApp.terminate(nil)
+            }
+            if self.showsNative {
+                let p = NativePerf(view: self.nativeView, done: finish)
+                self.perf = p
+                p.start()
+            } else {
+                self.webPerf(finish)
+            }
+        }
+    }
+
+    /// Scrolls the review page with requestAnimationFrame and keeps the time of each frame.
+    func webPerf(_ finish: @escaping (String) -> Void) {
+        let speed = Double(ProcessInfo.processInfo.environment["KL_PERF_SPEED"] ?? "") ?? 1500
+        let js = """
+        return await new Promise(done => {
+          const el = document.scrollingElement, max = el.scrollHeight - innerHeight;
+          const t = [[], []]; let phase = 0, last = 0, y = 0;
+          function tick(now) {
+            if (last) {
+              const dt = (now - last) / 1000; t[phase].push(dt);
+              y = Math.min(max, Math.max(0, y + (phase ? -1 : 1) * \(speed) * dt)); el.scrollTop = y;
+              if (!phase && y >= max) phase = 1;
+              else if (phase && y <= 0) { done(JSON.stringify({h: el.scrollHeight, t})); return; }
+            }
+            last = now; requestAnimationFrame(tick);
+          }
+          requestAnimationFrame(tick);
+        });
+        """
+        web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in
+            guard case .success(let v) = r, let s = v as? String, let d = s.data(using: .utf8),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let t = o["t"] as? [[Double]] else {
+                finish("perf web: no result \(r)\n"); return
+            }
+            finish(String(format: "perf web: page %.0f px, speed %.0f px/s\n", o["h"] as? Double ?? 0, speed)
+                   + FrameStats(times: t[0]).report("scroll down") + FrameStats(times: t[1]).report("scroll up"))
+        }
+    }
+}

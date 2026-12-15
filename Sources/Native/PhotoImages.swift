@@ -82,7 +82,30 @@ final class PhotoImages {
             image = await request(asset, pixels: px)
         }
         if image == nil { image = NSImage(contentsOf: px <= 400 ? project.thumb(photo) : project.big(photo)) }
+        // The measure of KL_PERF can run without access to the library. It then draws a test image of the same size.
+        if image == nil, PerfProbe.on { image = Self.testImage(photo, pixels: px) }
         if let image { cache.setObject(image, forKey: key) }
+        return image
+    }
+
+    /// A test image with a colour and a shape from the name of the photo.
+    static func testImage(_ photo: String, pixels: CGFloat) -> NSImage {
+        let h = abs(photo.hashValue)
+        let w = pixels, ht = (h % 2 == 0 ? 0.75 : 1.33) * pixels
+        let size = NSSize(width: w / 2, height: ht / 2)
+        // A bitmap, as the images of the library.
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w), pixelsHigh: Int(ht), bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let r = NSRect(x: 0, y: 0, width: w, height: ht)
+        NSColor(hue: CGFloat(h % 360) / 360, saturation: 0.5, brightness: 0.7, alpha: 1).setFill()
+        r.fill()
+        NSColor.white.withAlphaComponent(0.5).setFill()
+        NSBezierPath(ovalIn: r.insetBy(dx: r.width * 0.2, dy: r.height * 0.2)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
         return image
     }
 

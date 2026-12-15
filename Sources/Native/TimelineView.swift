@@ -282,7 +282,10 @@ struct TimelineView: View {
                     .padding(.bottom, ui.basket.isEmpty && !ui.openAway ? 60 : 140)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
-                .onAppear { ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) } }
+                .onAppear {
+                    ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
+                    if PerfProbe.on { PerfProbe.frames = ui.frames }
+                }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
                 // The bottom of the page gets darker, as on the review page, so that the boxes at the bottom stand out.
@@ -1410,6 +1413,7 @@ struct Thumbnail: View {
         .onChange(of: ui?.isDragging) { _, now in
             if now == false, whole != hovering { zoom(hovering) }
         }
+        .perfHover(photo) { zoom($0) }
         // The photo loads again when the access to the Photos library changes, for example at the first start.
         .task(id: "\(images.generation)/\(photo)") { if image == nil { image = await images.image(photo, points: size) } }
         // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.

@@ -25,6 +25,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     let nativeItem = NSMenuItem(title: "Natiivinäkymä", action: #selector(toggleNative), keyEquivalent: "1")
     /// True when the window shows the native view. KL_NATIVE=1 starts with it.
     var showsNative = ProcessInfo.processInfo.environment["KL_NATIVE"] != nil || UserDefaults.standard.bool(forKey: "native")
+    /// The running measure of KL_PERF.
+    var perf: NSObject?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
@@ -49,6 +51,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         if !window.setFrameUsingName("main") { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        // The measure does not ask for the Photos library. The photos come from the library only when the access is already given.
+        if PerfProbe.on {
+            web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
+            runPerf()
+            return
+        }
         if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
             web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
             snap(to: path)
