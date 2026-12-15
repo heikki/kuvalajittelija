@@ -865,10 +865,9 @@ struct PhotoMenu: View {
                 Button(String(d) + "-luku") { store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) } }
             }
         }
+        // A photo goes into the basket by drag only. The menu can take it out.
         if ui.basket.contains(photo) {
             Button("Poista korista") { ui.removeFromBasket(photo) }
-        } else {
-            Button("Lisää koriin") { ui.addToBasket(photo) }
         }
         Button("Tee uusi albumi tästä kuvasta") {
             var key = ""
