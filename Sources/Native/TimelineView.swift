@@ -7,6 +7,12 @@ extension Color {
     static let accentOrange = Color(red: 1, green: 0.42, blue: 0.29)
     /// The colour of the photos in the basket. The review page uses the same colour.
     static let basketBlue = Color(red: 0.35, green: 0.66, blue: 1)
+    /// The background of the page, as on the review page: warm light grey or dark green grey.
+    static let page = Color(nsColor: NSColor(name: "page") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0x1d / 255, green: 0x21 / 255, blue: 0x1b / 255, alpha: 1)
+            : NSColor(srgbRed: 0xf6 / 255, green: 0xf4 / 255, blue: 0xf0 / 255, alpha: 1)
+    })
 }
 
 /// The size of the text, as a multiple of the normal size. Näytä › Suurenna tekstiä changes it.
@@ -279,6 +285,20 @@ struct TimelineView: View {
                 .onAppear { ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) } }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
+                // The bottom of the page gets darker, as on the review page, so that the boxes at the bottom stand out.
+                .overlay(alignment: .bottom) {
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.9), location: 0),
+                        .init(color: .black.opacity(0.82), location: 0.14),
+                        .init(color: .black.opacity(0.66), location: 0.30),
+                        .init(color: .black.opacity(0.46), location: 0.47),
+                        .init(color: .black.opacity(0.26), location: 0.64),
+                        .init(color: .black.opacity(0.1), location: 0.82),
+                        .init(color: .black.opacity(0), location: 1),
+                    ], startPoint: .bottom, endPoint: .top)
+                    .frame(height: 280)
+                    .allowsHitTesting(false)
+                }
                 .overlay(alignment: .bottom) {
                     HStack(alignment: .bottom, spacing: 12) {
                         OpenAlbumDock(store: store, ui: ui, images: images)
@@ -291,7 +311,7 @@ struct TimelineView: View {
                     if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.page)
         .overlay {
             Lightbox(store: store, ui: ui, images: images) { ui.follow($0, animated: false) }
         }
@@ -496,7 +516,7 @@ struct BasketPhoto: View {
         }
         .frame(width: 48, height: 48)
         .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.page, lineWidth: 2))
         .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
         .task(id: "\(images.generation)/\(photo)") {
             if let c = images.cached(photo, points: 48) { image = c } else { image = await images.image(photo, points: 48) }
@@ -561,7 +581,7 @@ struct DecadeHeader: View {
         .padding(.top, 14)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.page)
     }
 }
 

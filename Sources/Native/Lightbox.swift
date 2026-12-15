@@ -321,7 +321,7 @@ struct MovePicker: View {
                 .padding(4)
             }
             .frame(maxHeight: 260)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.page))
         }
     }
 
