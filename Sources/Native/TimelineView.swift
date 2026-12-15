@@ -59,7 +59,7 @@ final class TimelineState {
 
     /// Shows the old place of the dragged photo as empty.
     func lift(_ key: String? = nil) {
-        if let key { highlights[key, default: 0] += 1 }
+        if let key { withAnimation(ReorderDrop.curve) { highlights[key, default: 0] += 1 } }
         targets += 1
         if lifted != dragging { lifted = dragging }
         watchRelease()
@@ -67,7 +67,7 @@ final class TimelineState {
 
     /// Shows the dragged photo in its old place again. A short wait lets the pointer go from one target to the next without a flash.
     func unlift(_ key: String? = nil) {
-        if let key, let n = highlights[key] { highlights[key] = n > 1 ? n - 1 : nil }
+        if let key, let n = highlights[key] { withAnimation(ReorderDrop.curve) { highlights[key] = n > 1 ? n - 1 : nil } }
         targets = max(0, targets - 1)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             if let self, self.targets == 0 { self.lifted = nil }
@@ -372,8 +372,6 @@ struct AlbumRow: View {
     let size: Double
 
     var isOpen: Bool { ui.openAlbum == album.key }
-    /// True while a photo from another place is dragged on the album.
-    var targeted: Bool { ui.isHighlighted("album:" + album.key) }
 
     var body: some View {
         let sorting = store.sorting
@@ -405,7 +403,7 @@ struct AlbumRow: View {
         .padding(.horizontal, 12)
         // The background changes quickly, also when the album opens with a slower animation.
         .background {
-            Rectangle().fill(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
+            Rectangle().fill(isOpen ? Color.primary.opacity(0.05) : .clear)
                 .animation(.easeOut(duration: 0.12), value: isOpen)
         }
         .overlay(alignment: .leading) {
@@ -413,9 +411,9 @@ struct AlbumRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
-        // A photo that comes on the album goes to its end.
+        // A photo that comes on the edge of the album goes to its end. The strip shows the empty place at the end.
         // The own album is no target here. Inside its strip, the photo changes its place.
-        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "album:" + album.key) { photo in
+        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "edge:" + album.key) { photo in
             store.perform("Siirto albumiin") { store.add(photo, to: album.key) }
         } accepts: { store.sorting.place(of: $0) != album.key })
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
@@ -697,7 +695,7 @@ struct PhotoStrip: View {
     }
 
     var thumbnails: some View {
-        ForEach(preview ?? photos, id: \.self) { photo in
+        ForEach(shown, id: \.self) { photo in
             if photos.contains(photo) {
                 Thumbnail(photo: photo, images: images, size: size, ui: ui)
                     // The dragged photo leaves an empty place where the drop puts it.
@@ -709,6 +707,13 @@ struct PhotoStrip: View {
                 Thumbnail(photo: photo, images: images, size: size).opacity(0)
             }
         }
+    }
+
+    /// The photos in the order of the drag preview. A photo on the edge of the album gets an empty place at the end.
+    var shown: [String] {
+        if let preview { return preview }
+        if place != loosePlace, ui.isHighlighted("edge:" + place), let d = ui.dragging, !photos.contains(d) { return photos + [d] }
+        return photos
     }
 
     /// The width of a small photo. The photos that are not measured get a square.
@@ -814,14 +819,8 @@ struct ReorderDrop: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { strip.place != loosePlace && strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
 
-    /// The highlight of the album. A photo of the album itself changes its place and gives no highlight.
-    var key: String? {
-        guard let photo = strip.ui.dragging, !strip.photos.contains(photo) else { return nil }
-        return "album:" + strip.place
-    }
-
     func dropEntered(info: DropInfo) {
-        strip.ui.lift(key)
+        strip.ui.lift()
         update(info)
     }
 
@@ -831,7 +830,7 @@ struct ReorderDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
-        strip.ui.unlift(key)
+        strip.ui.unlift()
         withAnimation(Self.curve) { preview = nil }
     }
 
