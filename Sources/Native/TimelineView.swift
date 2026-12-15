@@ -217,6 +217,7 @@ struct TopBar: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
                 .help("Raahaa kuva tähän, niin siitä tulee uusi albumi.")
                 .dropDestination(for: String.self) { photos, _ in
+                    ui.dragging = nil
                     var key = ""
                     store.perform("Uusi albumi") { key = store.newAlbum(photos) }
                     ui.rename(key)
@@ -342,6 +343,7 @@ struct AlbumRow: View {
         .onTapGesture { ui.toggle(album: album.key) }
         // A photo that comes on the album goes to its end.
         .dropDestination(for: String.self) { photos, _ in
+            ui.dragging = nil
             store.perform("Siirto albumiin") { for p in photos { store.add(p, to: album.key) } }
             return true
         } isTargeted: { targeted = $0 }
@@ -527,6 +529,7 @@ struct LooseView: View {
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(loose: decade.decade) }
         .dropDestination(for: String.self) { photos, _ in
+            ui.dragging = nil
             store.perform("Poisto albumista") { for p in photos { store.move(p, to: loosePlace) } }
             return true
         } isTargeted: { targeted = $0 }
@@ -591,7 +594,8 @@ struct PhotoStrip: View {
         }
         .background { Color.clear.id(pageID) }
         // A photo that is dragged over an album strip moves the other photos aside. The loose photos keep their time order.
-        .onDrop(of: [.plainText], delegate: ReorderDrop(strip: self, preview: $preview))
+        // A loose strip has no drop target of its own, so that the loose photo block gets the drop.
+        .modifier(ReorderTarget(delegate: place == loosePlace ? nil : ReorderDrop(strip: self, preview: $preview)))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
     }
 
@@ -633,26 +637,35 @@ struct PhotoStrip: View {
     }
 
     /// The width of a small photo. The photos that are not measured get a square.
-    func photoWidth(_ photo: String) -> CGFloat { ui.frames.frames[photo]?.width ?? size }
+    func photoSize(_ photo: String) -> CGSize { ui.frames.frames[photo]?.size ?? CGSize(width: size, height: size) }
 
     /// The index in the other photos where a drop at the point puts the dragged photo.
     /// The test uses the rest places of the other photos, so the place does not change while the photos move aside.
+    /// The rest layout is the layout of the strip: one row in a closed strip, the rows of FlowLayout in an open strip.
     func slot(at point: CGPoint, others: [String]) -> Int {
         guard !others.isEmpty else { return 0 }
         let gap: CGFloat = 4
-        let rowHeight = others.map { ui.frames.frames[$0]?.height ?? size }.max() ?? size
+        // The point is in the visible part of the strip. A closed strip adds its scroll.
         let x = point.x + (isOpen ? 0 : frame.offset)
-        // The rest layout: the place of each photo and its row.
+        // The place of each photo, its row, and the bottom of each row.
         var places: [(x: CGFloat, w: CGFloat, row: Int)] = []
-        var px: CGFloat = 0, row = 0
+        var bottoms: [CGFloat] = []
+        var px: CGFloat = 0, top: CGFloat = 0, rowHeight: CGFloat = 0
         for p in others {
-            let w = photoWidth(p)
-            if isOpen, px > 0, px + w > width + 0.5 { px = 0; row += 1 }
-            places.append((px, w, row))
-            px += w + gap
+            let s = photoSize(p)
+            if isOpen, px > 0, px + s.width > width {
+                bottoms.append(top + rowHeight)
+                top += rowHeight + gap
+                px = 0; rowHeight = 0
+            }
+            places.append((px, s.width, bottoms.count))
+            px += s.width + gap
+            rowHeight = max(rowHeight, s.height)
         }
-        // Find the row under the pointer, then the first photo whose middle is right of the pointer.
-        let r = min(max(0, Int((point.y / (rowHeight + gap)).rounded(.down))), row)
+        bottoms.append(top + rowHeight)
+        // Find the row under the pointer. A point in a gap goes to the row above it.
+        let r = bottoms.firstIndex { point.y < $0 + gap / 2 } ?? bottoms.count - 1
+        // Find the first photo of the row whose middle is right of the pointer.
         let inRow = places.indices.filter { places[$0].row == r }
         for i in inRow where x < places[i].x + places[i].w / 2 { return i }
         return (inRow.last ?? others.count - 1) + 1
@@ -671,6 +684,19 @@ struct PhotoStrip: View {
         store.perform("Siirto") {
             if store.sorting.place(of: photo) != place { store.move(photo, to: place) }
             store.reorder(album: place, order)
+        }
+    }
+}
+
+/// Adds the drop target of an album strip. A strip without a delegate has no drop target.
+struct ReorderTarget: ViewModifier {
+    let delegate: ReorderDrop?
+
+    func body(content: Content) -> some View {
+        if let delegate {
+            content.onDrop(of: [.plainText], delegate: delegate)
+        } else {
+            content
         }
     }
 }
@@ -717,7 +743,7 @@ struct ReorderDrop: DropDelegate {
 }
 
 /// One small photo. The photo keeps its own shape inside a square of the given size.
-/// The photo can be dragged. A photo that comes on it goes before or after it, by the half that it comes on.
+/// The photo can be dragged. The album strips read the dragged photo from the state of the time line.
 struct Thumbnail: View {
     let photo: String
     let images: PhotoImages
