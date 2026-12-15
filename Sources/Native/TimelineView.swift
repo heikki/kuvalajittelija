@@ -31,7 +31,7 @@ final class TimelineState {
     var lightbox: String?
     /// The photo that the user drags now. A strip reads it to move its photos aside.
     @ObservationIgnored var dragging: String?
-    /// The dragged photo while the pointer is on a place that would move it. Its old place then looks empty.
+    /// The dragged photo. Its old place looks empty for the whole drag, so the photo never shows in two places.
     var lifted: String?
     /// The number of drop targets under the pointer. The targets of a strip and of its album row are nested,
     /// and the order of their enter and exit calls is not fixed. A count gives the same result in each order.
@@ -50,28 +50,24 @@ final class TimelineState {
     func startDrag(_ photo: String) {
         dragging = photo
         targets = 0
-        lifted = nil
+        lifted = photo
         highlights = [:]
         isDragging = true
         // A drag that goes on no target can also end without a call. The watch then ends it.
         watchRelease()
     }
 
-    /// Shows the old place of the dragged photo as empty.
+    /// Counts a drop target under the pointer and shows its highlight.
     func lift(_ key: String? = nil) {
         if let key { withAnimation(ReorderDrop.curve) { highlights[key, default: 0] += 1 } }
         targets += 1
-        if lifted != dragging { lifted = dragging }
         watchRelease()
     }
 
-    /// Shows the dragged photo in its old place again. A short wait lets the pointer go from one target to the next without a flash.
+    /// Counts a drop target that the pointer leaves and removes its highlight.
     func unlift(_ key: String? = nil) {
         if let key, let n = highlights[key] { withAnimation(ReorderDrop.curve) { highlights[key] = n > 1 ? n - 1 : nil } }
         targets = max(0, targets - 1)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            if let self, self.targets == 0 { self.lifted = nil }
-        }
     }
 
     /// Ends the drag after a drop.
