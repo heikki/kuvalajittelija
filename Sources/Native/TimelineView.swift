@@ -868,9 +868,9 @@ struct PhotoMenu: View {
         if ui.basket.contains(photo) {
             Button("Poista korista") { ui.removeFromBasket(photo) }
         } else {
-            Button("Lisää uuteen albumiin") { ui.addToBasket(photo) }
+            Button("Lisää koriin") { ui.addToBasket(photo) }
         }
-        Button("Tee uusi albumi") {
+        Button("Tee uusi albumi tästä kuvasta") {
             var key = ""
             store.perform("Uusi albumi") { key = store.newAlbum([photo]) }
             ui.rename(key)
