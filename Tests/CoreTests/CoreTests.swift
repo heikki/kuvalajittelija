@@ -39,7 +39,8 @@ func sampleData() -> PhotoData {
     ])
     func userYear(input: String, date: String, approx: Bool) {
         var info = AlbumInfo()
-        #expect(info.setYear(from: input))
+        let ok = info.setYear(from: input)
+        #expect(ok)
         #expect(info.date == date)
         #expect(info.approx == approx)
         #expect(info.userYear == Int(date.suffix(4)))
@@ -47,9 +48,12 @@ func sampleData() -> PhotoData {
 
     @Test func badUserYear() {
         var info = AlbumInfo()
-        #expect(!info.setYear(from: "13.1976"))
-        #expect(!info.setYear(from: "jotain"))
-        #expect(info.setYear(from: "  "))
+        let month13 = info.setYear(from: "13.1976")
+        let word = info.setYear(from: "jotain")
+        let blank = info.setYear(from: "  ")
+        #expect(!month13)
+        #expect(!word)
+        #expect(blank)
         #expect(info.userYear == nil)
     }
 
