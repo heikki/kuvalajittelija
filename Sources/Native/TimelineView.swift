@@ -26,6 +26,22 @@ final class TimelineState {
     var openLoose: Int?
     /// The album whose name field gets the focus.
     var renaming: String?
+    /// The photo in the lightbox.
+    var lightbox: String?
+
+    /// Opens the lightbox. The photo flies from its small copy.
+    func show(_ photo: String) {
+        withAnimation(.smooth(duration: 0.32)) { lightbox = photo }
+    }
+
+    /// The photos that the arrow keys go through: the album of the photo, or the loose photos of its decade.
+    func sequence(of photo: String, _ store: Store) -> [String] {
+        let sorting = store.sorting
+        let place = sorting.place(of: photo)
+        if place != loosePlace { return sorting.albums.first { $0.key == place }?.photos ?? [photo] }
+        let d = Sorting.decade(sorting.estimate(photo))
+        return store.timeline.first { $0.decade == d }?.loose ?? [photo]
+    }
 
     func toggle(album key: String) {
         withAnimation(.snappy(duration: 0.3)) { openAlbum = openAlbum == key ? nil : key }
@@ -50,13 +66,14 @@ struct TimelineView: View {
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
     @State private var headers = DecadePositions()
+    @Namespace private var flights
 
     var body: some View {
         let timeline = store.timeline
+        ScrollViewReader { scroll in
         VStack(spacing: 0) {
             TopBar(store: store, ui: ui, thumbSize: $thumbSize)
             Divider()
-            ScrollViewReader { scroll in
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -82,10 +99,18 @@ struct TimelineView: View {
                 .onChange(of: ui.renaming) { _, key in
                     if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
-            }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlay {
+            Lightbox(store: store, ui: ui, images: images) {
+                // Show the small copy first. The photo then flies back to a place in view.
+                if let p = ui.lightbox { scroll.scrollTo(Thumbnail.id(p)) }
+                withAnimation(.smooth(duration: 0.26)) { ui.lightbox = nil }
+            }
+        }
+        }
         .environment(\.textScale, textScale)
+        .environment(\.photoNamespace, flights)
     }
 }
 
@@ -502,9 +527,10 @@ struct PhotoStrip: View {
 
     var thumbnails: some View {
         ForEach(photos, id: \.self) { photo in
-            Thumbnail(photo: photo, images: images, size: size) { dropped, after in
+            Thumbnail(photo: photo, images: images, size: size, ui: ui) { dropped, after in
                 drop(dropped, on: photo, after: after)
             }
+            .id(Thumbnail.id(photo))
             .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
         }
     }
@@ -532,14 +558,25 @@ struct Thumbnail: View {
     let photo: String
     let images: PhotoImages
     let size: Double
+    /// The state of the time line. A drag preview has none.
+    let ui: TimelineState?
     let onDrop: ([String], Bool) -> Void
+    @Environment(\.photoNamespace) private var ns
     @State private var image: NSImage?
     @State private var targeted = false
+    /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
+    @State private var whole = false
+    @State private var hover: Task<Void, Never>?
 
-    init(photo: String, images: PhotoImages, size: Double, onDrop: @escaping ([String], Bool) -> Void = { _, _ in }) {
+    /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
+    static func id(_ photo: String) -> String { "photo:" + photo }
+
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState? = nil,
+         onDrop: @escaping ([String], Bool) -> Void = { _, _ in }) {
         self.photo = photo
         self.images = images
         self.size = size
+        self.ui = ui
         self.onDrop = onDrop
         // A photo in the cache shows at once, without an empty frame.
         _image = State(initialValue: images.cached(photo, points: size))
@@ -548,16 +585,37 @@ struct Thumbnail: View {
     var body: some View {
         let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
         Group {
-            if let image {
+            // The photo in the lightbox leaves an empty place of the same size. It flies back there.
+            if ui?.lightbox == photo {
+                Color.clear
+            } else if let image {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
+                    .scaleEffect(whole ? 1 : 1.25)
+                    .frame(width: fit.width, height: fit.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .flight(photo, ui == nil ? nil : ns)
             } else {
-                Rectangle().fill(.quaternary)
+                Rectangle().fill(.quaternary).clipShape(RoundedRectangle(cornerRadius: 6))
             }
         }
         .frame(width: fit.width, height: fit.height)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture { ui?.show(photo) }
+        // The whole photo shows after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
+        .onHover { inside in
+            hover?.cancel()
+            let curve = Animation.timingCurve(0.75, 0, 0.2, 1, duration: 0.45)
+            if inside {
+                hover = Task {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    if !Task.isCancelled { withAnimation(curve) { whole = true } }
+                }
+            } else {
+                withAnimation(curve) { whole = false }
+            }
+        }
         .overlay(alignment: .leading) {
             if targeted { Capsule().fill(.primary).frame(width: 4).offset(x: -4) }
         }

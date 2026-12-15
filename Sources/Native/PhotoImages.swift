@@ -32,6 +32,12 @@ final class PhotoImages {
     /// The page makes all its small photos at once, so the small size saves memory.
     static func pixels(for points: CGFloat) -> CGFloat { points * 2 <= 160 ? 160 : points * 2 <= 400 ? 400 : 2000 }
 
+    /// Gives the largest image of a photo in the cache, of any size.
+    func anyCached(_ photo: String) -> NSImage? {
+        for px in [2000, 400, 160] { if let i = cache.object(forKey: "\(px)/\(photo)" as NSString) { return i } }
+        return nil
+    }
+
     /// Gives the image of a photo from the cache, or nil when it is not in the cache.
     func cached(_ photo: String, points: CGFloat) -> NSImage? {
         cache.object(forKey: "\(Int(Self.pixels(for: points)))/\(photo)" as NSString)
