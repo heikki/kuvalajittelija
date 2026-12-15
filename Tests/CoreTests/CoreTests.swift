@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import Core
+
+/// A small project: two groups, two loose photos and one photo that is gone. All names are made up.
+func sampleData() -> PhotoData {
+    PhotoData(json: [
+        "title": "Albumi 1",
+        "groups": [["a1", "a2", "a3"], ["b1", "b2"]],
+        "single": ["s1", "s2", "gone1"],
+        "names": ["Ryhmä 1", "Ryhmä 2"],
+        "type": [
+            "a1": [88, 125, "värikuva", "pyöreät kulmat"], "a2": [88, 125, "värikuva", "pyöreät kulmat"], "a3": [88, 125, "värikuva", "pyöreät kulmat"],
+            "b1": [60, 60, "mustavalkoinen", ""], "b2": [60, 60, "mustavalkoinen", ""],
+            "s1": [88, 125, "värikuva", "pyöreät kulmat"], "s2": [100, 150, "värikuva", "suorat kulmat"],
+        ],
+        "cap": ["b1": "Häät 23.5.1953", "b2": "Häät 23.05.1953"],
+        "gone": ["gone1"],
+    ])
+}
+
+@Suite struct Dates {
+    @Test func fullDate() {
+        let d = CaptionDate(caption: "Häät 23.05.1953, kirkko")
+        #expect(d?.text == "23.5.1953")
+        #expect(d?.year == 1953)
+        #expect(d?.isFull == true)
+    }
+
+    @Test func onlyYear() {
+        #expect(CaptionDate(caption: "Kesä 1971 mökillä")?.text == "1971")
+        #expect(CaptionDate(caption: "Kuva 12345") == nil)
+        #expect(CaptionDate(caption: "ä1971")?.year == 1971)
+    }
+
+    @Test(arguments: [
+        ("24.6.1976", "24.6.1976", false), ("6.1976", "6.1976", false), ("1976", "1976", false),
+        ("n. 1977", "1977", true), ("noin 3.1980", "3.1980", true),
+    ])
+    func userYear(input: String, date: String, approx: Bool) {
+        var info = AlbumInfo()
+        #expect(info.setYear(from: input))
+        #expect(info.date == date)
+        #expect(info.approx == approx)
+        #expect(info.userYear == Int(date.suffix(4)))
+    }
+
+    @Test func badUserYear() {
+        var info = AlbumInfo()
+        #expect(!info.setYear(from: "13.1976"))
+        #expect(!info.setYear(from: "jotain"))
+        #expect(info.setYear(from: "  "))
+        #expect(info.userYear == nil)
+    }
+
+    @Test func documentID() {
+        #expect(UserState.documentID("new:Häät 2") == "new_58H_228_228t_322")
+        #expect(UserState.documentID("2024-05-12-001") == "2024-05-12-001")
+    }
+}
+
+@Suite struct Sortings {
+    @Test func startsFromTheGroups() {
+        let s = Sorting(data: sampleData(), state: UserState())
+        #expect(s.albums == [Album(key: "a1", photos: ["a1", "a2", "a3"]), Album(key: "b1", photos: ["b1", "b2"])])
+        #expect(s.loose == ["s1", "s2"])
+        #expect(s.name(of: "b1") == "Ryhmä 2")
+    }
+
+    @Test func yearsComeFromCaptionsAndPrints() {
+        let s = Sorting(data: sampleData(), state: UserState())
+        #expect(s.year(of: "b1", photos: ["b1", "b2"]) == 1953)
+        #expect(s.yearText(of: "b1", photos: ["b1", "b2"]) == "23.5.1953")
+        #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1975)
+        #expect(s.estimate("s2") == 1978)
+        #expect(s.sortedAlbums().map(\.key) == ["b1", "a1"])
+    }
+
+    @Test func userYearDatesTheSameTypes() {
+        var state = UserState()
+        var info = AlbumInfo(name: "Kesä")
+        _ = info.setYear(from: "1972")
+        state.albums["a1"] = info
+        let s = Sorting(data: sampleData(), state: state)
+        #expect(s.typeYears["88 × 125 mm · värikuva · pyöreät kulmat"] == 1972)
+        #expect(s.estimate("s1") == 1972)
+        #expect(s.estimate("s2") == 1978)
+    }
+
+    @Test func movesAndOrder() {
+        var state = UserState()
+        state.moves = ["a2": "b1", "s1": "new:Kesä", "b2": loosePlace]
+        var info = AlbumInfo()
+        info.order = ["a2", "b1"]
+        state.albums["b1"] = info
+        let s = Sorting(data: sampleData(), state: state)
+        #expect(s.albums.map(\.key) == ["a1", "b1", "new:Kesä"])
+        #expect(s.albums[1].photos == ["a2", "b1"])
+        #expect(s.loose == ["b2", "s2"])
+        #expect(s.name(of: "new:Kesä") == "Kesä")
+    }
+
+    @Test func timelineAndExport() {
+        let s = Sorting(data: sampleData(), state: UserState())
+        let t = s.timeline()
+        #expect(t.map(\.decade) == [1950, 1970])
+        #expect(t[0].years.map(\.year) == [1953])
+        #expect(t[1].years.map(\.year) == [1975])
+        #expect(t[1].loose == ["s1", "s2"])
+        #expect(s.exportPlan() == [
+            ExportItem(name: "Ryhmä 2", decade: "1950-luku", date: "23.5.1953", files: ["b1", "b2"]),
+            ExportItem(name: "Ryhmä 1", decade: "1970-luku", date: "", files: ["a1", "a2", "a3"]),
+        ])
+    }
+}
+
+@Suite struct Stores {
+    func store() throws -> Store {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let project = Project(folder: folder)
+        let d = try JSONSerialization.data(withJSONObject: [
+            "groups": [["a1", "a2", "a3"], ["b1", "b2"]], "single": ["s1", "s2"], "names": ["Ryhmä 1", "Ryhmä 2"],
+        ])
+        try d.write(to: project.dataURL)
+        return Store(project: project)
+    }
+
+    @Test func newAlbumAndDelete() throws {
+        let store = try store()
+        let key = store.newAlbum(["a2", "s1"])
+        #expect(key == "new:Uusi albumi")
+        #expect(store.sorting.albums.last == Album(key: key, photos: ["a2", "s1"]))
+        #expect(store.newAlbum(["s2"]) == "new:Uusi albumi 2")
+        store.delete(album: key)
+        #expect(store.sorting.place(of: "a2") == "a1")
+        #expect(store.sorting.place(of: "s1") == loosePlace)
+    }
+
+    @Test func changesStayInTheFiles() throws {
+        let store = try store()
+        store.rename(album: "a1", to: "Juhannus")
+        #expect(store.setYear(album: "a1", from: "n. 1968"))
+        store.add("b2", to: "a1")
+        store.merge("b1", into: "a1")
+        let again = Store(project: Project(folder: store.project.folder))
+        #expect(again.sorting.albums.first == Album(key: "a1", photos: ["a1", "a2", "a3", "b2", "b1"]))
+        #expect(again.sorting.name(of: "a1") == "Juhannus")
+        #expect(again.sorting.yearText(of: "a1", photos: []) == "n. 1968")
+        #expect(again.state == store.state)
+    }
+}

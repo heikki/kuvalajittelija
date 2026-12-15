@@ -38,7 +38,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Web"
 cp "$SRC"/Web/* "$APP/Contents/Resources/Web/"
 [[ -f $SRC/Resources/AppIcon.icns ]] && cp "$SRC/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 "$SRC"/Sources/*.swift \
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 "$SRC"/Sources/**/*.swift \
   -o "$APP/Contents/MacOS/Kuvalajittelija"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'

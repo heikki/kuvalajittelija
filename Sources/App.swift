@@ -69,8 +69,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     /// Writes a picture of the page after some seconds. KL_SNAP=<file> starts it, and KL_JS=<code> runs code first.
     func snap(to path: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 4)) {
-            let js = ProcessInfo.processInfo.environment["KL_JS"] ?? "document.title"
+            let check = ProcessInfo.processInfo.environment["KL_CHECK"] != nil
+            let js = check ? "exportPlan()" : ProcessInfo.processInfo.environment["KL_JS"] ?? "document.title"
             self.web.evaluateJavaScript(js) { r, e in
+                if check { self.comparePlan(page: r as? String); NSApp.terminate(nil); return }
                 FileHandle.standardError.write("js: \(String(describing: r)) \(String(describing: e))\n".data(using: .utf8)!)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                   // KL_JS2=<code> runs after the first code and its animations.
@@ -88,6 +90,27 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
                 }
             }
         }
+    }
+
+    /// Compares the export plan of the page with the plan of the Swift model and writes the differences.
+    /// KL_SNAP=<file> KL_CHECK=1 starts it.
+    func comparePlan(page: String?) {
+        var out = ""
+        let mine = sorting().exportPlan()
+        if let page, let d = page.data(using: .utf8), let theirs = try? JSONDecoder().decode([ExportItem].self, from: d) {
+            if theirs == mine {
+                out = "check: same plan, \(mine.count) albums\n"
+            } else {
+                out = "check: different plans, page \(theirs.count) albums, model \(mine.count) albums\n"
+                for i in 0..<max(theirs.count, mine.count) {
+                    let a = i < theirs.count ? theirs[i] : nil, b = i < mine.count ? mine[i] : nil
+                    if a != b { out += "  \(i) page:  \(String(describing: a))\n  \(i) model: \(String(describing: b))\n" }
+                }
+            }
+        } else {
+            out = "check: no plan from the page\n"
+        }
+        FileHandle.standardError.write(out.data(using: .utf8)!)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
@@ -306,20 +329,23 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
 
     // MARK: Export
 
+    /// The albums and the loose photos from the project files now. The page keeps each change in the files at once.
+    func sorting() -> Sorting {
+        Sorting(data: PhotoData(json: project.data() ?? [:]), state: UserState(json: project.snapshot()))
+    }
+
     @objc func exportAlbums() {
         guard !busy, project.exists else { return }
-        web.evaluateJavaScript("exportPlan()") { result, _ in
-            guard let s = result as? String, let d = s.data(using: .utf8),
-                  let list = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return }
-            self.confirmExport(list)
+        // End an edit on the page first, so that the name or the year in the edit is in the files.
+        web.evaluateJavaScript("document.activeElement && document.activeElement.blur()") { _, _ in
+            DispatchQueue.main.async { self.confirmExport(self.sorting().exportPlan()) }
         }
     }
 
-    func confirmExport(_ list: [[String: Any]]) {
+    func confirmExport(_ list: [ExportItem]) {
         let folder = "Kuvalajittelija"
         let plans = list.map { e in
-            Library.Plan(name: e["name"] as? String ?? "Albumi", folder: e["decade"] as? String ?? "Muut",
-                         ids: (e["files"] as? [String] ?? []).compactMap { project.ids[$0] })
+            Library.Plan(name: e.name, folder: e.decade, ids: e.files.compactMap { project.ids[$0] })
         }.filter { !$0.ids.isEmpty }
         guard !plans.isEmpty else { alert("Ei albumeja", "Sivulla ei ole albumeja, joissa on kuvia."); return }
         let a = NSAlert()

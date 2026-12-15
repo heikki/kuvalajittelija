@@ -28,5 +28,6 @@ At the first album export, macOS asks for the permission to use the Photos libra
 
 Build with `./build.sh`. `./build.sh --install` builds the last commit and copies the app to `~/Applications`.
 The app needs macOS 14 and the permission to read and change the Photos library.
+`swift test` tests the model in `Sources/Core`: the albums, the years and the export plan.
 `swift tools/make-icon.swift` draws the icon and writes `Resources/AppIcon.icns` and `Resources/icon.png`.
 The grouping method comes from `tools/photo-groups.swift` in the [Skanneri](https://github.com/heikki/skanneri) repository. Skanneri makes the scans.
