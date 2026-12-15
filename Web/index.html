@@ -496,7 +496,8 @@ const FLIPSEL='#groups section.g,#groups .lz';
 const fkey=e=>e.matches('section.g')?'g:'+e.dataset.k:'z:'+e.dataset.d;
 function flipSnap(){const m=new Map(),op=new Set();
   document.querySelectorAll(FLIPSEL).forEach(e=>{const r=e.getBoundingClientRect(),im=new Map();
-    e.querySelectorAll('img[data-n]').forEach(i=>{const q=i.getBoundingClientRect();im.set(i.dataset.n,{x:q.left-r.left,y:q.top-r.top,w:q.width,h:q.height})});
+    // Measure the frame of each photo, not the photo. The photo has the zoom of rest in its frame, and the measure must not include it.
+    e.querySelectorAll('img[data-n]').forEach(i=>{const q=i.closest('figure').getBoundingClientRect();im.set(i.dataset.n,{x:q.left-r.left,y:q.top-r.top,w:q.width,h:q.height})});
     const cs=getComputedStyle(e);m.set(fkey(e),{h:r.height,im,bg:cs.backgroundColor,sh:cs.boxShadow,pl:cs.paddingLeft});if(e.classList.contains('open'))op.add(fkey(e))});return {m,op}}
 function flipPlay(b){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const D={duration:300,easing:'cubic-bezier(.45,0,.2,1)'};
   document.querySelectorAll(FLIPSEL).forEach(e=>{const k=fkey(e),o=b.m.get(k);if(!o||b.op.has(k)===e.classList.contains('open'))return;
@@ -504,8 +505,9 @@ function flipPlay(b){if(matchMedia('(prefers-reduced-motion: reduce)').matches)r
     // Fade the background, the side mark and the indent between the closed and the open look.
     e.animate([{backgroundColor:o.bg,boxShadow:o.sh==='none'?'inset 0 0 0 0 transparent':o.sh,paddingLeft:o.pl},{backgroundColor:cs.backgroundColor,boxShadow:cs.boxShadow==='none'?'inset 0 0 0 0 transparent':cs.boxShadow,paddingLeft:cs.paddingLeft}],D);
     e.animate([{height:o.h+'px',boxSizing:'border-box',overflow:'hidden'},{height:r.height+'px',boxSizing:'border-box',overflow:'hidden'}],D);
-    e.querySelectorAll('img[data-n]').forEach(i=>{const q=o.im.get(i.dataset.n);if(!q)return;const p=i.getBoundingClientRect();if(!p.width||!p.height)return;
-      i.animate([{transformOrigin:'0 0',transform:`translate(${q.x-(p.left-r.left)}px,${q.y-(p.top-r.top)}px) scale(${q.w/p.width},${q.h/p.height})`},{transformOrigin:'0 0',transform:'none'}],D)})})}
+    // Move the frames. The photo keeps its zoom in its frame, so its size does not jump at the start or the end.
+    e.querySelectorAll('img[data-n]').forEach(i=>{const q=o.im.get(i.dataset.n);if(!q)return;const fg=i.closest('figure'),p=fg.getBoundingClientRect();if(!p.width||!p.height)return;
+      fg.animate([{transformOrigin:'0 0',transform:`translate(${q.x-(p.left-r.left)}px,${q.y-(p.top-r.top)}px) scale(${q.w/p.width},${q.h/p.height})`},{transformOrigin:'0 0',transform:'none'}],D)})})}
 // The page does not scroll. The blocks slide to their new places.
 function keepPlace(sel,fn){const f=flipSnap();fn();if(dirty)return;flipPlay(f)}
 const clearOpen=lz=>{for(const k of [...OPEN])if(String(k).startsWith('lz')===lz)OPEN.delete(k)};

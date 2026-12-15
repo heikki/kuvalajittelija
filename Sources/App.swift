@@ -68,17 +68,23 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
 
     /// Writes a picture of the page after some seconds. KL_SNAP=<file> starts it, and KL_JS=<code> runs code first.
     func snap(to path: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 4)) {
             let js = ProcessInfo.processInfo.environment["KL_JS"] ?? "document.title"
             self.web.evaluateJavaScript(js) { r, e in
                 FileHandle.standardError.write("js: \(String(describing: r)) \(String(describing: e))\n".data(using: .utf8)!)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                  // KL_JS2=<code> runs after the first code and its animations.
+                  self.web.evaluateJavaScript(ProcessInfo.processInfo.environment["KL_JS2"] ?? "0") { r2, _ in
+                    if ProcessInfo.processInfo.environment["KL_JS2"] != nil {
+                        FileHandle.standardError.write("js2: \(String(describing: r2))\n".data(using: .utf8)!)
+                    }
                     self.web.takeSnapshot(with: nil) { img, _ in
                         if let img, let t = img.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
                             try? b.write(to: URL(fileURLWithPath: path))
                         }
                         NSApp.terminate(nil)
                     }
+                  }
                 }
             }
         }
