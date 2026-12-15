@@ -7,17 +7,40 @@ struct FlowLayout: Layout {
     var spacing: CGFloat = 4
     /// True when all views are in one row.
     var oneRow = false
+    /// The scale of the photos during a pinch. Each view gets its ideal size times the scale.
+    var scale: CGFloat = 1
     /// The strip that gets the places of the photos, and the places of all photos.
     var strip: StripFrame? = nil
     var frames: PhotoFrames? = nil
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let a = arrange(width: oneRow ? .infinity : proposal.width ?? .infinity, subviews)
-        return a.size
+    /// The ideal sizes of the views at the scale 1, and the last arrangement.
+    /// A stack asks the size of a strip many times in one layout. The cache gives the same arrangement again.
+    struct Cache {
+        var sizes: [CGSize]
+        /// The last arrangement and its width.
+        var width: CGFloat = -1
+        var scale: CGFloat = 0
+        var arranged: (frames: [CGRect], size: CGSize) = ([], .zero)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let a = arrange(width: oneRow ? .infinity : bounds.width, subviews)
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        arrange(width: oneRow ? .infinity : proposal.width ?? .infinity, &cache).size
+    }
+
+    /// The strip has no alignment guides of its own. Without this, SwiftUI places all photos to find them.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let a = arrange(width: oneRow ? .infinity : bounds.width, &cache)
         var places: [String: CGRect] = [:]
         for (i, frame) in a.frames.enumerated() {
             subviews[i].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
@@ -26,11 +49,20 @@ struct FlowLayout: Layout {
         }
         if let strip {
             strip.places = places
-            for photo in places.keys { frames?.strips[photo] = strip }
+            if let frames { for photo in places.keys where frames.strips[photo] !== strip { frames.strips[photo] = strip } }
         }
     }
 
-    private func arrange(width: CGFloat, _ subviews: Subviews) -> (frames: [CGRect], size: CGSize) {
+    private func arrange(width: CGFloat, _ cache: inout Cache) -> (frames: [CGRect], size: CGSize) {
+        if cache.width == width, cache.scale == scale { return cache.arranged }
+        let a = arrange(width: width, cache.sizes)
+        cache.width = width
+        cache.scale = scale
+        cache.arranged = a
+        return a
+    }
+
+    private func arrange(width: CGFloat, _ sizes: [CGSize]) -> (frames: [CGRect], size: CGSize) {
         var frames: [CGRect] = []
         var row: [Int] = []
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
@@ -39,8 +71,9 @@ struct FlowLayout: Layout {
             y += rowHeight + spacing
             row = []; x = 0; rowHeight = 0
         }
-        for (i, view) in subviews.enumerated() {
-            let size = view.sizeThatFits(.unspecified)
+        for (i, base) in sizes.enumerated() {
+            var size = base
+            if scale != 1 { size = CGSize(width: size.width * scale, height: size.height * scale) }
             if x > 0, x + size.width > width { endRow() }
             frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
             row.append(i)

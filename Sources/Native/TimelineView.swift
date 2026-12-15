@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -43,16 +44,63 @@ final class TimelineState {
     var lifted: String?
     /// True while a photo is dragged. The small photos do not zoom under the pointer then.
     var isDragging = false
-    /// The scale of the page during a pinch that changes the size of the small photos. It is 1 when no pinch goes on.
-    /// Only the scale of the page changes during the pinch. The layout changes at the end.
+    /// The size of the small photos during a pinch, as a multiple of the stored size. It is 1 when no pinch goes on.
+    /// Only the layouts of the strips read it. Thus a pinch makes the layout again, but not the views of the photos.
     var pinchScale: CGFloat = 1
     /// True during a pinch.
     @ObservationIgnored var pinching = false
-    /// The point of the pinch in the content of the page, and the top left corner of the content at the start of the pinch.
-    @ObservationIgnored var pinchAnchor: CGPoint = .zero
-    @ObservationIgnored var pinchOrigin: CGPoint = .zero
-    /// The point of the pinch in the visible area of the page.
-    @ObservationIgnored var pinchPoint: CGPoint = .zero
+    /// The photo that stays under the pinch point, the point in the time line, and the relative place of the point in the photo.
+    @ObservationIgnored var anchor: (photo: String, point: CGPoint, unit: CGPoint)?
+    /// Scrolls the page to a content offset. The time line sets it.
+    @ObservationIgnored var scrollPageTo: (CGFloat) -> Void = { _ in }
+
+    /// True when a place in the content of the page is in the visible part of the page or near it.
+    /// The margin is one page height above and below, so a strip changes its size before it comes into view.
+    func isNearView(_ r: CGRect) -> Bool {
+        let page = frames.page
+        let top = page.minY - frames.origin.y
+        return r.maxY > top - page.height && r.minY < top + 2 * page.height
+    }
+
+    /// The small photo under the pointer. The page finds it, not each photo, because a hover area for each photo
+    /// makes each scroll and each layout of the page slower.
+    @ObservationIgnored private(set) var hovered: String?
+    /// Tells a small photo that the pointer comes on it (true) or leaves it (false).
+    @ObservationIgnored let hoverEvents = PassthroughSubject<(String, Bool), Never>()
+
+    /// Finds the small photo under the pointer and tells the photos about a change.
+    /// The pointer moves, the page scrolls, a strip scrolls or the layout changes. During a pinch nothing changes.
+    func updateHover() {
+        guard !pinching else { return }
+        var now: String?
+        if let p = frames.pointer, lightbox == nil, frames.page.contains(p) {
+            for (photo, strip) in frames.strips {
+                guard let place = strip.places[photo] else { continue }
+                let s = frames.toTimeline(strip.rect)
+                guard s.contains(p) else { continue }
+                if place.offsetBy(dx: s.minX - strip.offset, dy: s.minY).contains(p) { now = photo; break }
+            }
+        }
+        guard now != hovered else { return }
+        if let old = hovered { hoverEvents.send((old, false)) }
+        hovered = now
+        if let now { hoverEvents.send((now, true)) }
+    }
+
+    /// The vertical distance of the anchor photo from its place under the pinch point.
+    func anchorDrift() -> CGFloat? {
+        guard let a = anchor, let r = frames.frame(a.photo), frames.page.height > 0 else { return nil }
+        return r.minY + a.unit.y * r.height - a.point.y
+    }
+
+    /// Scrolls the page so that the anchor photo of the pinch stays under the pinch point.
+    /// The strips call this after their layout, when the photo has its new place.
+    func keepAnchor() {
+        guard let dy = anchorDrift() else { return }
+        guard abs(dy) > 0.25 else { return }
+        let offset = frames.page.minY - frames.origin.y
+        scrollPageTo(offset + dy)
+    }
     /// The drop targets under the pointer that show a highlight, with their counts. A strip and its album row give the same key.
     var highlights: [String: Int] = [:]
     /// The edge of an album row under the pointer during a drag. The strip of the album shows the drop place at its start or end.
@@ -287,38 +335,32 @@ struct TimelineView: View {
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
     @State private var headers = DecadePositions()
-    /// The size of the small photos during a pinch on the trackpad, and the size at the start of the pinch.
-
     /// Sets the size of the small photos during a pinch. The pinch point is the pointer, or the middle of the page.
+    /// The photo nearest to the pinch point stays under it.
     func pinch(to size: Double) {
         if !ui.pinching {
             ui.pinching = true
             let f = ui.frames
             let p = f.pointer.flatMap { f.page.contains($0) ? $0 : nil } ?? CGPoint(x: f.page.midX, y: f.page.midY)
-            ui.pinchOrigin = f.origin
-            ui.pinchAnchor = CGPoint(x: p.x - f.origin.x, y: p.y - f.origin.y)
-            ui.pinchPoint = CGPoint(x: p.x - f.page.minX, y: p.y - f.page.minY)
+            var near: (photo: String, r: CGRect, d: CGFloat)?
+            for photo in f.strips.keys {
+                guard let r = f.frame(photo), r.width > 0, r.height > 0 else { continue }
+                let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+                if d < near?.d ?? .infinity { near = (photo, r, d) }
+            }
+            ui.anchor = near.map { n in
+                // A point outside the photo keeps its distance from the photo in units of the photo.
+                (n.photo, p, CGPoint(x: (p.x - n.r.minX) / n.r.width, y: (p.y - n.r.minY) / n.r.height))
+            }
         }
         ui.pinchScale = min(180, max(48, size)) / thumbSize
     }
 
-    /// Makes the new layout at the end of a pinch. The photo nearest to the pinch point stays at its place on the screen.
+    /// Stores the new size at the end of a pinch. The photos load their images for the new size.
     /// The measure does not keep its size, so that it does not change the settings of the user.
     func endPinch(keep: Bool) {
         guard ui.pinching else { return }
-        let s = ui.pinchScale
-        let size = (thumbSize * s / 4).rounded() * 4
-        let a = ui.pinchAnchor
-        // The places of the strips are in the content of the page. The pinch scale does not change them.
-        let f = ui.frames
-        var near: (photo: String, d: CGFloat, y: CGFloat)?
-        for (photo, strip) in f.strips {
-            guard let r = strip.places[photo]?.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY) else { continue }
-            let d = hypot(r.midX - a.x, r.midY - a.y)
-            if d < near?.d ?? .infinity {
-                near = (photo, d, ui.pinchOrigin.y + a.y + (r.midY - a.y) * s)
-            }
-        }
+        let size = (thumbSize * ui.pinchScale / 4).rounded() * 4
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
@@ -326,12 +368,9 @@ struct TimelineView: View {
             ui.pinchScale = 1
             ui.pinching = false
         }
-        guard let near, f.page.height > 0 else { return }
-        let y = min(1, max(0, (near.y - f.page.minY) / f.page.height))
-        // The new layout comes first. Then the photo goes to its place.
-        DispatchQueue.main.async {
-            withTransaction(t) { ui.scrollPage(Thumbnail.id(near.photo), UnitPoint(x: 0.5, y: y)) }
-        }
+        ui.updateHover()
+        // The rounded size moves the photos a little. The anchor stays for this last layout.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if !ui.pinching { ui.anchor = nil } }
     }
 
     var body: some View {
@@ -362,6 +401,8 @@ struct TimelineView: View {
                         }
                     }
                     .padding(.horizontal, 24)
+                    // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
+                    .background { PageScroller(ui: ui) }
                     // The basket at the bottom does not cover the last photos.
                     .padding(.bottom, ui.basket.isEmpty && !ui.openAway ? 60 : 140)
                     // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
@@ -369,15 +410,13 @@ struct TimelineView: View {
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(timelineSpace)).origin } action: { o in
                         ui.frames.origin = o
                         ui.updateOpenAway()
+                        ui.updateHover()
                     }
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
-                // During a pinch the layout keeps its size. The visible page only scales around the pinch point, because a new layout on each frame is too slow.
-                // The scale is outside the scroll view, so that the places that the page measures do not change.
-                .modifier(PinchScale(ui: ui))
                 .onAppear {
                     ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
-                    if PerfProbe.on { PerfProbe.frames = ui.frames }
+                    if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.anchorDrift() } }
                 }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
@@ -435,9 +474,30 @@ struct TimelineView: View {
             case .active(let p): ui.frames.pointer = p
             case .ended: ui.frames.pointer = nil
             }
+            ui.updateHover()
         }
         .coordinateSpace(.named(timelineSpace))
     }
+}
+
+/// Finds the scroll view of the page, so that a pinch can scroll the page at once.
+/// The scroll goes past SwiftUI, so the views of the page do not make their bodies again.
+struct PageScroller: NSViewRepresentable {
+    let ui: TimelineState
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        ui.scrollPageTo = { [weak v] y in
+            guard let scroll = v?.enclosingScrollView else { return }
+            let clip = scroll.contentView
+            let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY)))
+            scroll.reflectScrolledClipView(clip)
+        }
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 /// The places of the decade titles in the page. Only the sticky title reads them,
@@ -1115,13 +1175,8 @@ struct PhotoStrip: View {
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // Thus the photos move to their new places, and no photo loads again.
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
-        let layout = AnyLayout(FlowLayout(spacing: 4, oneRow: !isOpen, strip: frame, frames: ui.frames))
         ScrollView(.horizontal) {
-            layout { thumbnails }
-                // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
-                // also an album with only wide photos.
-                .frame(width: isOpen ? width : nil, alignment: .leading)
-                .frame(minHeight: size)
+            StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size) { thumbnails }
         }
         .scrollPosition($position)
         .scrollIndicators(.never)
@@ -1131,12 +1186,17 @@ struct PhotoStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
         .onDisappear { for (p, s) in ui.frames.strips where s === frame { ui.frames.strips[p] = nil } }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(contentSpace)) } action: { frame.rect = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(contentSpace)) } action: { r in
+            frame.rect = r
+            // During a pinch, the strip of the anchor photo keeps the photo under the pinch point.
+            if let a = ui.anchor, frame.places[a.photo] != nil { ui.keepAnchor() }
+        }
         .onScrollGeometryChange(for: CGPoint.self) {
             CGPoint(x: $0.contentOffset.x, y: $0.contentSize.width - $0.containerSize.width)
         } action: { _, v in
             frame.offset = v.x
             frame.maxOffset = max(0, v.y)
+            ui.updateHover()
         }
         .background { Color.clear.id(pageID) }
         .padding(.vertical, inset)
@@ -1281,6 +1341,31 @@ struct PhotoStrip: View {
     }
 }
 
+/// The layout of the photos of a strip. Only this view reads the scale of a pinch.
+/// The photos are the same views at each scale, so a pinch makes only the layout again.
+struct StripLayout<Content: View>: View {
+    let ui: TimelineState
+    let strip: StripFrame
+    let isOpen: Bool
+    let width: CGFloat
+    let size: Double
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let live = ui.pinchScale
+        // During a pinch, only the strips near the visible part of the page change their size.
+        // The other strips change at the end of the pinch. A new layout of all strips on each frame is too slow.
+        let scale = live == 1 || ui.isNearView(strip.rect) ? live : 1
+        // The strip keeps the same views and the same scroll view in both states and changes only the layout.
+        // The same layout type in both states keeps the views of the photos. An equal layout value makes no new layout.
+        FlowLayout(spacing: 4, oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }
+            // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
+            // also an album with only wide photos.
+            .frame(width: isOpen ? width : nil, alignment: .leading)
+            .frame(minHeight: size * scale)
+    }
+}
+
 /// The name of the coordinate space of an album row.
 let albumRowSpace = "albumRow"
 
@@ -1398,21 +1483,6 @@ struct DropSlot: View {
     }
 }
 
-/// Scales the visible page around the pinch point during a pinch.
-/// Only this modifier reads the scale, so the page itself does not make its body again on each frame of the pinch.
-struct PinchScale: ViewModifier {
-    let ui: TimelineState
-
-    func body(content: Content) -> some View {
-        let s = ui.pinchScale
-        let a = ui.pinchPoint
-        content
-            .scaleEffect(s, anchor: .topLeading)
-            .offset(x: a.x * (1 - s), y: a.y * (1 - s))
-            .clipped()
-    }
-}
-
 /// Moves the photos of an album strip aside while a photo is dragged over it.
 struct ReorderDrop: DropDelegate {
     let strip: PhotoStrip
@@ -1517,6 +1587,9 @@ struct Thumbnail: View {
     /// True while the pointer is on the photo.
     @State private var hovering = false
 
+    /// The hover events of a photo without a time line, as in a drag preview. They never come.
+    static let noHover = PassthroughSubject<(String, Bool), Never>()
+
     /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
     static func id(_ photo: String) -> String { "photo:" + photo }
 
@@ -1543,13 +1616,14 @@ struct Thumbnail: View {
                     .resizable()
                     .interpolation(.high)
                     .scaleEffect(whole ? 1 : 1.25)
-                    .frame(width: fit.width, height: fit.height)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 Rectangle().fill(.quaternary).clipShape(RoundedRectangle(cornerRadius: 6))
             }
         }
-        .frame(width: fit.width, height: fit.height)
+        // The ideal size fits the photo in the square of the stored size. The layout of the strip can give another size
+        // with the same shape. A pinch does this, so that the view of the photo does not change.
+        .frame(minWidth: 0, idealWidth: fit.width, maxWidth: .infinity, minHeight: 0, idealHeight: fit.height, maxHeight: .infinity)
         // A photo in the basket has a blue frame.
         .overlay {
             if ui?.basket.contains(photo) == true {
@@ -1574,7 +1648,8 @@ struct Thumbnail: View {
             withTransaction(t) { whole = s.whole }
         }
         // During a drag, the photos keep their zoom. The dragged photo keeps its zoom too.
-        .onHover { inside in
+        .onReceive(ui?.hoverEvents ?? Self.noHover) { p, inside in
+            guard p == photo else { return }
             hovering = inside
             guard ui?.isDragging != true else { return }
             zoom(inside)
@@ -1596,7 +1671,8 @@ struct Thumbnail: View {
             ui?.startDrag(photo)
             return NSItemProvider(object: photo as NSString)
         } preview: {
-            Thumbnail(photo: photo, images: images, size: size, whole: whole)
+            // The preview gets no size from a layout, so it keeps its ideal size.
+            Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
         }
     }
 

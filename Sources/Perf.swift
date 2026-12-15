@@ -7,7 +7,7 @@ import WebKit
 /// The measure of the smoothness of the page. KL_PERF=1 starts it.
 /// KL_NATIVE=1 measures the native view. Without it, the measure uses the review page.
 /// The page scrolls from the top to the bottom and back at a steady speed. Then the pointer zoom of the small photos runs.
-/// Last, a pinch changes the size of the small photos from 64 to 140 points and back in 2 s.
+/// Last, a pinch in the middle of the page changes the size of the small photos from 64 to 140 points and back in 2 s.
 /// The measure writes the frame times to the standard error and quits.
 enum PerfProbe {
     static let on = ProcessInfo.processInfo.environment["KL_PERF"] != nil
@@ -17,6 +17,8 @@ enum PerfProbe {
     nonisolated(unsafe) static weak var frames: PhotoFrames?
     /// Sets the size of the small photos as a pinch does. Nil ends the pinch and keeps the stored size.
     static let pinch = PassthroughSubject<Double?, Never>()
+    /// Gives the distance of the anchor photo of a pinch from its place under the pinch point. The time line sets it.
+    nonisolated(unsafe) static var drift: (() -> CGFloat?)?
 }
 
 extension View {
@@ -79,6 +81,10 @@ final class NativePerf: NSObject {
     var hoverStart: CFTimeInterval = 0
     var hoverIndex = -1
     var pinchStart: CFTimeInterval = 0
+    /// The largest distance of the anchor photo from the pinch point after a frame of the pinch.
+    var maxDrift: CGFloat = 0
+    var startHeight: CGFloat = 0
+    var pinchRounds = 1
 
     init(view: NSView, done: @escaping (String) -> Void) {
         self.view = view
@@ -95,6 +101,7 @@ final class NativePerf: NSObject {
         walk(view)
         guard let best else { done("perf: no scroll view\n"); return }
         scroll = best
+        startHeight = best.documentView?.frame.height ?? 0
         let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let t = self.tickStart else { return }
@@ -104,6 +111,8 @@ final class NativePerf: NSObject {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
         observer = o
+        // KL_PERF=pinch measures only the pinch, five times.
+        if ProcessInfo.processInfo.environment["KL_PERF"] == "pinch" { phase = 3; pinchRounds = 5 }
         let l = view.displayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
@@ -133,18 +142,28 @@ final class NativePerf: NSObject {
             if i != hoverIndex {
                 if hoverIndex >= 0, hoverIndex < hoverList.count { PerfProbe.hover.send((hoverList[hoverIndex], false)) }
                 hoverIndex = i
-                if i < hoverList.count { PerfProbe.hover.send((hoverList[i], true)) } else { phase = 3; pinchStart = now }
+                if i < hoverList.count { PerfProbe.hover.send((hoverList[i], true)) } else { phase = 3 }
             }
         case 3:
             stats[3].times.append(dt)
+            if let d = PerfProbe.drift?() { maxDrift = max(maxDrift, abs(d)) }
             // The size goes from 64 to 140 points in 1 s and back in 1 s.
-            let t = now - pinchStart
+            // The pinch starts in the middle of the page, one frame after the scroll. At the top, the page cannot scroll up to keep the photo in place.
+            if stats[3].times.count == 1 {
+                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: maxY / 2))
+                scroll.reflectScrolledClipView(clip)
+                return
+            }
+            if pinchStart == 0 { pinchStart = now }
+            var t = now - pinchStart
+            if pinchRounds > 1, t >= 2 { pinchRounds -= 1; pinchStart = now; t = 0 }
             if t >= 2 { PerfProbe.pinch.send(nil); phase = 4; return }
             let f = t < 1 ? t : 2 - t
             PerfProbe.pinch.send(64 + 76 * f)
         case 4:
             // The new layout at the end of the pinch.
             stats[4].times.append(dt)
+            if let d = PerfProbe.drift?() { maxDrift = max(maxDrift, abs(d)) }
             if now - pinchStart >= 2.5 { finish() }
         default: break
         }
@@ -166,9 +185,10 @@ final class NativePerf: NSObject {
         link = nil
         phase = 5
         let h = scroll.documentView?.frame.height ?? 0
-        done(String(format: "perf native: page %.0f pt, speed %.0f pt/s, %d photos zoom\n", h, speed, hoverList.count)
+        done(String(format: "perf native: page %.0f pt (%.0f pt at the start), speed %.0f pt/s, %d photos zoom\n", h, startHeight, speed, hoverList.count)
              + stats[0].report("scroll down") + stats[1].report("scroll up") + stats[2].report("zoom") + stats[3].report("pinch") + stats[4].report("pinch end")
              + busy[0].report("work down") + busy[1].report("work up") + busy[2].report("work zoom") + busy[3].report("work pinch") + busy[4].report("work pinch end")
+             + String(format: "pinch anchor drift: worst %.1f pt\n", maxDrift)
              + "photos access \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue)\n")
     }
 }
