@@ -28,6 +28,8 @@ final class TimelineState {
     var renaming: String?
     /// The photo in the lightbox.
     var lightbox: String?
+    /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
+    var settle: Settle?
     /// The places of the small photos. The lightbox flies from them.
     @ObservationIgnored let frames = PhotoFrames()
 
@@ -139,6 +141,13 @@ struct TimelineView: View {
         }
         }
         .environment(\.textScale, textScale)
+        // Keep the place of the pointer. The close of the lightbox uses it.
+        .onContinuousHover(coordinateSpace: .named(timelineSpace)) { phase in
+            switch phase {
+            case .active(let p): ui.frames.pointer = p
+            case .ended: ui.frames.pointer = nil
+            }
+        }
         .coordinateSpace(.named(timelineSpace))
     }
 }
@@ -678,6 +687,14 @@ struct Thumbnail: View {
             if w { ui?.frames.whole.insert(photo) } else { ui?.frames.whole.remove(photo) }
         }
         .onDisappear { ui?.frames.frames[photo] = nil; ui?.frames.whole.remove(photo) }
+        // The close of the lightbox sets the zoom at once, while the photo is still hidden.
+        .onChange(of: ui?.settle) { _, s in
+            guard let s, s.photo == photo else { return }
+            hover?.cancel()
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { whole = s.whole }
+        }
         // The whole photo shows after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
         .onHover { inside in
             hover?.cancel()

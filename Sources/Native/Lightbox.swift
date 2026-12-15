@@ -10,11 +10,19 @@ final class PhotoFrames {
     var frames: [String: CGRect] = [:]
     /// The visible area of the page, under the top bar.
     var page: CGRect = .zero
+    /// The place of the pointer in the time line, or nil when the pointer is outside the window.
+    var pointer: CGPoint?
     /// The small photos that show whole. The other small photos show their middle part a little larger.
     var whole: Set<String> = []
 
     /// The zoom of the small photo: 1 when it shows whole, else 1.25.
     func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : 1.25 }
+}
+
+/// The final zoom of a small photo when the lightbox closes.
+struct Settle: Equatable {
+    let photo: String
+    let whole: Bool
 }
 
 /// A large view of one photo over the page. The photo flies from its small copy and back.
@@ -117,7 +125,7 @@ struct Lightbox: View {
     func flyIn() {
         guard waiting, box.width > 0, box.height > 0 else { return }
         waiting = false
-        withAnimation(.smooth(duration: 0.32)) { open = true }
+        withAnimation(Self.curve(0.32)) { open = true }
     }
 
     /// Flies the photo back to its small copy and then closes the lightbox.
@@ -132,8 +140,13 @@ struct Lightbox: View {
         reveal(photo)
         // The scroll moves the small copy. Its new place is known after the next layout.
         DispatchQueue.main.async {
-            restZoom = ui.frames.zoom(photo)
-            withAnimation(.smooth(duration: 0.26)) { open = false } completion: { finish() }
+            // The small copy gets its final zoom now, from the place of the pointer. The flight lands on that zoom,
+            // and the small copy does not zoom again after the landing.
+            let whole = ui.frames.pointer.map { ui.frames.frames[photo]?.contains($0) ?? false } ?? false
+            ui.settle = Settle(photo: photo, whole: whole)
+            restZoom = whole ? 1 : 1.25
+            // The lightbox goes away only when the animation has ended in full, so that the photo does not jump at the end.
+            withAnimation(Self.curve(0.26), completionCriteria: .removed) { open = false } completion: { finish() }
         }
     }
 
@@ -145,6 +158,9 @@ struct Lightbox: View {
         big = nil
         ui.lightbox = nil
     }
+
+    /// The curve of the flights. It has no spring, so the photo stops exactly at the end.
+    static func curve(_ duration: Double) -> Animation { .timingCurve(0.45, 0, 0.2, 1, duration: duration) }
 
     /// The largest rectangle with the shape of the photo in the middle of the box.
     static func fit(_ s: CGSize, in box: CGRect) -> CGRect {
