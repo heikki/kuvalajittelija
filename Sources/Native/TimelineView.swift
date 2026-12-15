@@ -729,8 +729,10 @@ struct LooseView: View {
     let images: PhotoImages
     let size: Double
 
+    /// The left edge of the strip in the row. A drop left of it puts the photo first.
+    @State private var stripX: CGFloat = 200
+
     var isOpen: Bool { ui.openLoose == decade.decade }
-    var targeted: Bool { ui.isHighlighted("loose:\(decade.decade)") }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -744,25 +746,30 @@ struct LooseView: View {
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
             PhotoStrip(photos: decade.loose, place: loosePlace, decade: decade.decade, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
         }
         // The padding is the same as the padding of an album, so that the texts are in one line.
         .padding(.vertical, 12)
         .padding(.horizontal, 12)
         // The background changes quickly, also when the album opens with a slower animation.
         .background {
-            Rectangle().fill(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
+            Rectangle().fill(isOpen ? Color.primary.opacity(0.05) : .clear)
                 .animation(.easeOut(duration: 0.12), value: isOpen)
         }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(loose: decade.decade) }
-        // A photo that comes on the loose photos of another decade gets the middle year of that decade.
-        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose:\(decade.decade)") { photo in
-            store.perform("Poisto albumista") {
+        // As in an album, the side of the title puts the photo first, and the right side puts it last.
+        // A photo that comes from another decade gets the middle year of this decade.
+        .coordinateSpace(.named(albumRowSpace))
+        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: PhotoStrip.edgeID(loosePlace, decade.decade), stripX: stripX) { photo, atStart in
+            var order = decade.loose.filter { $0 != photo }
+            order.insert(photo, at: atStart ? 0 : order.count)
+            guard order != decade.loose else { return }
+            store.perform("Irtokuvien järjestys") {
                 if Sorting.decade(store.sorting.estimate(photo)) != decade.decade { store.setYear(photo: photo, decade.decade + 5) }
                 if store.sorting.place(of: photo) != loosePlace { store.move(photo, to: loosePlace) }
+                store.reorderLoose(order)
             }
-        } accepts: {
-            store.sorting.place(of: $0) != loosePlace || Sorting.decade(store.sorting.estimate($0)) != decade.decade
         })
         // Put the block under the albums: the line (20) + the gap (12) + the year (64 × text scale) + the gap (12).
         .padding(.leading, 20 + 12 + 64 * scale + 12)
@@ -871,8 +878,13 @@ struct PhotoStrip: View {
     }
 
     /// The order when the pointer is on the edge of the album row: the dragged photo first or last.
+    /// The id of the row edge of a strip. The loose photo strips of the decades share one place, so their ids have the decade.
+    static func edgeID(_ place: String, _ decade: Int?) -> String {
+        place == loosePlace ? "loose:\(decade ?? 0)" : place
+    }
+
     var edgeOrder: [String]? {
-        guard place != loosePlace, let e = ui.dropEdge, e.album == place, let d = ui.dragging else { return nil }
+        guard let e = ui.dropEdge, e.album == Self.edgeID(place, decade), let d = ui.dragging else { return nil }
         let others = photos.filter { $0 != d }
         return e.atStart ? [d] + others : others + [d]
     }
