@@ -1063,8 +1063,8 @@ struct ReorderTarget: ViewModifier {
 struct DropSlot: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 6)
-            .strokeBorder(Color.primary.opacity(0.7), lineWidth: 1)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+            .strokeBorder(Color.primary.opacity(0.3), lineWidth: 1)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.03)))
     }
 }
 
