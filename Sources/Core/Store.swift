@@ -13,6 +13,8 @@ final class Store {
     private(set) var state = UserState()
     /// The albums and the loose photos now. The store makes it again after each change.
     private(set) var sorting = Sorting(data: PhotoData(), state: UserState())
+    /// The time line of the sorting. The store makes it again with the sorting.
+    private(set) var timeline: [Decade] = []
 
     init(project: Project) {
         self.project = project
@@ -26,7 +28,10 @@ final class Store {
         update()
     }
 
-    private func update() { sorting = Sorting(data: data, state: state) }
+    private func update() {
+        sorting = Sorting(data: data, state: state)
+        timeline = sorting.timeline()
+    }
 
     /// The time of a change, in the form of the JavaScript Date.toString.
     static func now() -> String {

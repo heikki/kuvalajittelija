@@ -51,8 +51,7 @@ struct TimelineView: View {
     @State private var ui = TimelineState()
 
     var body: some View {
-        let sorting = store.sorting
-        let timeline = sorting.timeline()
+        let timeline = store.timeline
         VStack(spacing: 0) {
             TopBar(store: store, ui: ui, thumbSize: $thumbSize)
             Divider()
@@ -225,8 +224,9 @@ struct AlbumRow: View {
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
             PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
         }
+        // The padding is the same in both states, so that the text and the photos stay in place.
         .padding(.vertical, 12)
-        .padding(.horizontal, isOpen ? 14 : 4)
+        .padding(.horizontal, 12)
         .background(targeted ? Color.primary.opacity(0.1) : isOpen ? Color.primary.opacity(0.05) : .clear)
         .overlay(alignment: .leading) {
             if isOpen { Rectangle().fill(.primary).frame(width: 3) }
@@ -438,16 +438,17 @@ struct PhotoStrip: View {
     let isOpen: Bool
 
     var body: some View {
-        if isOpen {
-            FlowLayout(spacing: 4) { thumbnails }
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .center, spacing: 4) { thumbnails }
-            }
-            .scrollIndicators(.never)
-            .frame(height: size)
+        // The strip keeps the same views in both states and changes only their layout.
+        // Thus the photos move to their new places, and no photo loads again.
+        let layout = isOpen ? AnyLayout(FlowLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+        ScrollView(isOpen ? [] : .horizontal) {
+            layout { thumbnails }
+                .frame(maxWidth: isOpen ? .infinity : nil, alignment: .leading)
         }
+        .scrollIndicators(.never)
+        .scrollDisabled(isOpen)
+        // The strip is as high as its photos.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     var thumbnails: some View {
@@ -482,9 +483,18 @@ struct Thumbnail: View {
     let photo: String
     let images: PhotoImages
     let size: Double
-    var onDrop: ([String], Bool) -> Void = { _, _ in }
+    let onDrop: ([String], Bool) -> Void
     @State private var image: NSImage?
     @State private var targeted = false
+
+    init(photo: String, images: PhotoImages, size: Double, onDrop: @escaping ([String], Bool) -> Void = { _, _ in }) {
+        self.photo = photo
+        self.images = images
+        self.size = size
+        self.onDrop = onDrop
+        // A photo in the cache shows at once, without an empty frame.
+        _image = State(initialValue: images.cached(photo, points: size))
+    }
 
     var body: some View {
         let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
@@ -502,7 +512,7 @@ struct Thumbnail: View {
         .overlay(alignment: .leading) {
             if targeted { Capsule().fill(.primary).frame(width: 4).offset(x: -4) }
         }
-        .task(id: photo) { image = await images.image(photo, points: size) }
+        .task(id: photo) { if image == nil { image = await images.image(photo, points: size) } }
         .draggable(photo) {
             Thumbnail(photo: photo, images: images, size: 64)
         }

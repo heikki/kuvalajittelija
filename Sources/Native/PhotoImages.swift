@@ -17,6 +17,11 @@ final class PhotoImages {
     /// The pixel size of a request. Two sizes keep the cache small: one for the strips, one for a big view.
     static func pixels(for points: CGFloat) -> CGFloat { points * 2 <= 400 ? 400 : 2000 }
 
+    /// Gives the image of a photo from the cache, or nil when it is not in the cache.
+    func cached(_ photo: String, points: CGFloat) -> NSImage? {
+        cache.object(forKey: "\(Int(Self.pixels(for: points)))/\(photo)" as NSString)
+    }
+
     /// Gives the image of a photo for the given size in points.
     /// A file in the project folder is used only when the library does not give the photo.
     func image(_ photo: String, points: CGFloat) async -> NSImage? {
