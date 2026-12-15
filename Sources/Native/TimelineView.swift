@@ -31,6 +31,31 @@ final class TimelineState {
     var lightbox: String?
     /// The photo that the user drags now. A strip reads it to move its photos aside.
     @ObservationIgnored var dragging: String?
+    /// The dragged photo while the pointer is on a place that would move it. Its old place then looks empty.
+    var lifted: String?
+    @ObservationIgnored private var liftSerial = 0
+
+    /// Shows the old place of the dragged photo as empty.
+    func lift() {
+        liftSerial += 1
+        if lifted != dragging { lifted = dragging }
+    }
+
+    /// Shows the dragged photo in its old place again. A short wait lets the pointer go from one target to the next without a flash.
+    func unlift() {
+        liftSerial += 1
+        let n = liftSerial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            if let self, self.liftSerial == n { self.lifted = nil }
+        }
+    }
+
+    /// Ends the drag after a drop.
+    func endDrag() {
+        dragging = nil
+        liftSerial += 1
+        lifted = nil
+    }
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
     /// The zoom of the small photo when the lightbox opens. The open flight starts from it.
@@ -216,13 +241,11 @@ struct TopBar: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
                 .help("Raahaa kuva tähän, niin siitä tulee uusi albumi.")
-                .dropDestination(for: String.self) { photos, _ in
-                    ui.dragging = nil
+                .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, targeted: $targeted) { photo in
                     var key = ""
-                    store.perform("Uusi albumi") { key = store.newAlbum(photos) }
+                    store.perform("Uusi albumi") { key = store.newAlbum([photo]) }
                     ui.rename(key)
-                    return true
-                } isTargeted: { targeted = $0 }
+                })
             HStack(spacing: 6) {
                 Image(systemName: "photo").imageScale(.small)
                 Slider(value: $thumbSize, in: 48...180, step: 4).frame(width: 140)
@@ -342,11 +365,10 @@ struct AlbumRow: View {
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
         // A photo that comes on the album goes to its end.
-        .dropDestination(for: String.self) { photos, _ in
-            ui.dragging = nil
-            store.perform("Siirto albumiin") { for p in photos { store.add(p, to: album.key) } }
-            return true
-        } isTargeted: { targeted = $0 }
+        // The own album is no target here. Inside its strip, the photo changes its place.
+        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, targeted: $targeted) { photo in
+            store.perform("Siirto albumiin") { store.add(photo, to: album.key) }
+        } accepts: { store.sorting.place(of: $0) != album.key })
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
 }
@@ -528,11 +550,15 @@ struct LooseView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(loose: decade.decade) }
-        .dropDestination(for: String.self) { photos, _ in
-            ui.dragging = nil
-            store.perform("Poisto albumista") { for p in photos { store.move(p, to: loosePlace) } }
-            return true
-        } isTargeted: { targeted = $0 }
+        // A photo that comes on the loose photos of another decade gets the middle year of that decade.
+        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, targeted: $targeted) { photo in
+            store.perform("Poisto albumista") {
+                if Sorting.decade(store.sorting.estimate(photo)) != decade.decade { store.setYear(photo: photo, decade.decade + 5) }
+                if store.sorting.place(of: photo) != loosePlace { store.move(photo, to: loosePlace) }
+            }
+        } accepts: {
+            store.sorting.place(of: $0) != loosePlace || Sorting.decade(store.sorting.estimate($0)) != decade.decade
+        })
         // Put the block under the albums: the line (20) + the gap (12) + the year (64 × text scale) + the gap (12).
         .padding(.leading, 20 + 12 + 64 * scale + 12)
         .background(alignment: .leading) {
@@ -688,6 +714,37 @@ struct PhotoStrip: View {
     }
 }
 
+/// A drop target for a dragged photo. It moves the photo, so the pointer shows no plus sign.
+/// While the pointer is on the target, the old place of the photo looks empty.
+struct PhotoDrop: DropDelegate {
+    let ui: TimelineState
+    @Binding var targeted: Bool
+    let action: (String) -> Void
+    var accepts: (String) -> Bool = { _ in true }
+
+    func validateDrop(info: DropInfo) -> Bool { ui.dragging.map(accepts) ?? false }
+
+    func dropEntered(info: DropInfo) {
+        targeted = true
+        ui.lift()
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func dropExited(info: DropInfo) {
+        targeted = false
+        ui.unlift()
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let photo = ui.dragging else { return false }
+        targeted = false
+        ui.endDrag()
+        action(photo)
+        return true
+    }
+}
+
 /// Adds the drop target of an album strip. A strip without a delegate has no drop target.
 struct ReorderTarget: ViewModifier {
     let delegate: ReorderDrop?
@@ -710,7 +767,10 @@ struct ReorderDrop: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { strip.place != loosePlace && strip.ui.dragging != nil && info.hasItemsConforming(to: [.plainText]) }
 
-    func dropEntered(info: DropInfo) { update(info) }
+    func dropEntered(info: DropInfo) {
+        strip.ui.lift()
+        update(info)
+    }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         update(info)
@@ -718,13 +778,14 @@ struct ReorderDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
+        strip.ui.unlift()
         withAnimation(Self.curve) { preview = nil }
     }
 
     func performDrop(info: DropInfo) -> Bool {
         guard let photo = strip.ui.dragging else { return false }
         let order = preview ?? strip.order(at: info.location, with: photo)
-        strip.ui.dragging = nil
+        strip.ui.endDrag()
         // The new order of the album is the order of the preview, so the photos do not move again.
         var t = Transaction()
         t.disablesAnimations = true
@@ -783,7 +844,7 @@ struct Thumbnail: View {
         }
         .frame(width: fit.width, height: fit.height)
         // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
-        .opacity(ui?.lightbox == photo ? 0 : 1)
+        .opacity(ui?.lightbox == photo || ui?.lifted == photo ? 0 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui?.show(photo) }
         // Keep the place and the zoom of the photo for the flight of the lightbox.
