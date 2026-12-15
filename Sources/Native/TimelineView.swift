@@ -12,8 +12,18 @@ struct TimelineView: View {
     let images: PhotoImages
     @AppStorage("thumbSize") private var thumbSize: Double = 64
     /// The open album and the open loose photo block. One of each can be open at a time.
-    @State private var openAlbum: String?
-    @State private var openLoose: Int?
+    /// The Command Line Tools have no plugin for the State macro of macOS 27.
+    /// Thus the view keeps the State values without the macro.
+    private var openAlbumState = State<String?>(initialValue: nil)
+    private var openLooseState = State<Int?>(initialValue: nil)
+    private var openAlbum: String? {
+        get { openAlbumState.wrappedValue }
+        nonmutating set { openAlbumState.wrappedValue = newValue }
+    }
+    private var openLoose: Int? {
+        get { openLooseState.wrappedValue }
+        nonmutating set { openLooseState.wrappedValue = newValue }
+    }
 
     var body: some View {
         let sorting = store.sorting
@@ -26,7 +36,7 @@ struct TimelineView: View {
                     ForEach(timeline) { decade in
                         Section {
                             ForEach(decade.years) { row in
-                                YearRowView(row: row, sorting: sorting, images: images, size: thumbSize, openAlbum: $openAlbum)
+                                YearRowView(row: row, sorting: sorting, images: images, size: thumbSize, openAlbum: openAlbumState.projectedValue)
                             }
                             if !decade.loose.isEmpty {
                                 LooseView(decade: decade, images: images, size: thumbSize,
@@ -191,7 +201,8 @@ struct LooseView: View {
         .background(isOpen ? Color.primary.opacity(0.05) : .clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
-        .padding(.leading, 88)
+        // Put the block under the albums: the line (20) + the gap (12) + the year (64) + the gap (12).
+        .padding(.leading, 20 + 12 + 64 + 12)
         .background(alignment: .leading) {
             Rectangle().fill(.separator).frame(width: 3).offset(x: 20 - 1.5)
         }
@@ -228,7 +239,12 @@ struct Thumbnail: View {
     let photo: String
     let images: PhotoImages
     let size: Double
-    @State private var image: NSImage?
+    /// The view keeps the State value without the macro. See TimelineView.
+    private var imageState = State<NSImage?>(initialValue: nil)
+    private var image: NSImage? {
+        get { imageState.wrappedValue }
+        nonmutating set { imageState.wrappedValue = newValue }
+    }
 
     var body: some View {
         Group {
