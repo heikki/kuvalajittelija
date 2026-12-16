@@ -521,7 +521,7 @@ struct BasketDock: View {
         let basket = ui.basket
         if !basket.isEmpty {
             HStack(spacing: 12) {
-                PhotoStack(photos: Array(basket.suffix(5)), images: images, slot: ui.drag.isHighlighted("basket"))
+                PhotoStack(photos: Array(basket.suffix(5)), images: images)
                 .contentShape(Rectangle())
                 .onTapGesture { ui.showBasket() }
                 .help("Näytä kerätyt kuvat")
@@ -539,18 +539,12 @@ struct BasketDock: View {
                 .buttonStyle(.plain)
                 .help("Peru uusi albumi")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(width: 360)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.basketBlue.opacity(0.8), lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .dockBox(border: Color.basketBlue.opacity(0.8), targeted: ui.drag.isHighlighted("basket"), bright: Color.basketBlue)
             .onTapGesture { ui.makeAlbum(from: store) }
             .help("Tee kerätyistä kuvista albumi")
-            .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "basket") { photo in
+            .dockDrop(ui: ui, images: images, key: "basket") { photo in
                 ui.addToBasket(photo)
-            } accepts: { !ui.basket.contains($0) })
+            } accepts: { !ui.basket.contains($0) }
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
@@ -567,7 +561,7 @@ struct OpenAlbumDock: View {
     var body: some View {
         if ui.openAway, let key = ui.openAlbum, let album = store.sorting.albums.first(where: { $0.key == key }) {
             HStack(spacing: 12) {
-                PhotoStack(photos: Array(album.photos.suffix(5)), images: images, slot: ui.drag.isHighlighted("open"))
+                PhotoStack(photos: Array(album.photos.suffix(5)), images: images)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.sorting.name(of: key)).font(.scaled(15, .bold, scale))
                     Text("\(YearField.label(album, store.sorting)) · \(photoCount(album.photos.count))")
@@ -582,52 +576,43 @@ struct OpenAlbumDock: View {
                 .buttonStyle(.plain)
                 .help("Sulje albumi")
             }
-            .dockBox(border: Color.primary.opacity(0.5))
+            .dockBox(border: Color.primary.opacity(0.5), targeted: ui.drag.isHighlighted("open"), bright: Color.primary.opacity(0.9))
             .onTapGesture { ui.scrollTo(album: key) }
             .help("Näytä albumi")
-            .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "open") { photo in
+            .dockDrop(ui: ui, images: images, key: "open") { photo in
                 store.add(photo, to: key)
-            } accepts: { store.sorting.place(of: $0) != key })
+            } accepts: { store.sorting.place(of: $0) != key }
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }
 
 /// The last photos of a list as a stack of squares.
-/// With a slot, an empty place at the end of the stack shows where a dropped photo goes. The photos move closer to make room.
 struct PhotoStack: View {
     let photos: [String]
     let images: PhotoImages
-    var slot = false
 
     var body: some View {
-        let count = photos.count + (slot ? 1 : 0)
-        let step: CGFloat = count > 1 ? min(26, 52 / CGFloat(count - 1)) : 0
+        let step: CGFloat = photos.count > 1 ? min(26, 52 / CGFloat(photos.count - 1)) : 0
         ZStack(alignment: .leading) {
             ForEach(Array(photos.enumerated()), id: \.element) { j, photo in
                 BasketPhoto(photo: photo, images: images).offset(x: CGFloat(j) * step)
             }
-            if slot {
-                DropSlot()
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.page))
-                    .frame(width: 48, height: 48)
-                    .offset(x: CGFloat(photos.count) * step)
-                    .transition(.opacity)
-            }
         }
-        .frame(width: 48 + CGFloat(max(0, count - 1)) * step, height: 48, alignment: .leading)
+        .frame(width: 48 + CGFloat(max(0, photos.count - 1)) * step, height: 48, alignment: .leading)
     }
 }
 
 extension View {
     /// The look of a box at the bottom of the page.
-    func dockBox(border: Color) -> some View {
+    /// While a photo is over the box, the frame is brighter and thicker.
+    func dockBox(border: Color, targeted: Bool = false, bright: Color = .primary) -> some View {
         self
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(width: 360)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(targeted ? bright : border, lineWidth: targeted ? 2 : 1))
             .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
             .contentShape(RoundedRectangle(cornerRadius: 12))
     }
