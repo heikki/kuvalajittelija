@@ -407,3 +407,60 @@ func sampleData() -> PhotoData {
         #expect(a.order([], dropping: "x", at: .zero) == ["x"])
     }
 }
+
+@Suite struct Drags {
+    @Test func photoDragShowsItsHighlightsAndEdge() {
+        let drag = DragSession()
+        drag.begin(.photo("a1"))
+        #expect(drag.photo == "a1" && drag.liftedPhoto == "a1" && drag.album == nil && drag.isActive)
+        // A strip and its album row give the same key. The highlight stays until the pointer leaves both.
+        drag.enter("open")
+        drag.enter("open")
+        drag.leave("open")
+        #expect(drag.isHighlighted("open"))
+        drag.leave("open")
+        #expect(!drag.isHighlighted("open"))
+        drag.set(edge: DropEdge(album: "b1", atStart: true))
+        drag.leaveEdge(of: "a1")
+        #expect(drag.edge == DropEdge(album: "b1", atStart: true))
+        drag.leaveEdge(of: "b1")
+        #expect(drag.edge == nil)
+    }
+
+    @Test func albumDragHasNoEdge() {
+        let drag = DragSession()
+        drag.begin(.album("a1"))
+        #expect(drag.liftedAlbum == "a1" && drag.photo == nil)
+        drag.set(edge: DropEdge(album: "b1", atStart: false))
+        #expect(drag.edge == nil)
+    }
+
+    @Test func dropEndsAll() {
+        let drag = DragSession()
+        drag.begin(.photo("a1"))
+        drag.enter("new")
+        drag.set(edge: DropEdge(album: "b1", atStart: true))
+        drag.drop()
+        #expect(drag.item == nil && drag.lifted == nil && drag.highlights.isEmpty && drag.edge == nil && !drag.isActive)
+    }
+
+    @Test func releaseKeepsTheItemForALateDrop() {
+        let drag = DragSession()
+        drag.begin(.photo("a1"))
+        drag.enter("new")
+        drag.release()
+        #expect(drag.photo == "a1")
+        #expect(drag.lifted == nil && drag.highlights.isEmpty && !drag.isActive)
+        // The next drag starts clean.
+        drag.begin(.album("b1"))
+        #expect(drag.photo == nil && drag.album == "b1")
+    }
+
+    @Test func previewChangesAtMostOnceInTheInterval() {
+        let drag = DragSession()
+        #expect(drag.previewWait(at: 100) == 0)
+        drag.previewChanged(at: 100)
+        #expect(abs(drag.previewWait(at: 100.05) - 0.07) < 1e-9)
+        #expect(drag.previewWait(at: 100.2) == 0)
+    }
+}
