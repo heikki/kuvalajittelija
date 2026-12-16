@@ -382,7 +382,7 @@ struct TimelineView: View {
         let timeline = store.timeline
         ScrollViewReader { scroll in
         VStack(spacing: 0) {
-            TopBar(store: store, ui: ui, thumbSize: $thumbSize)
+            TopBar(store: store, ui: ui)
             Divider()
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
@@ -701,12 +701,11 @@ struct BasketPhoto: View {
     }
 }
 
-/// The title and the counts of the project, a drop target for a new album, and the size of the small photos.
+/// The title and the counts of the project, and a drop target for a new album.
 struct TopBar: View {
     @Environment(\.textScale) private var scale
     let store: Store
     let ui: TimelineState
-    @Binding var thumbSize: Double
     var targeted: Bool { ui.isHighlighted("new") }
 
     var body: some View {
@@ -732,14 +731,6 @@ struct TopBar: View {
                 .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "new") { photo in
                     ui.addToBasket(photo)
                 } accepts: { !ui.basket.contains($0) })
-            HStack(spacing: 6) {
-                Image(systemName: "photo").imageScale(.small)
-                // A step would draw tick marks under the slider. The size is rounded in the binding instead.
-                Slider(value: Binding(get: { thumbSize }, set: { thumbSize = ($0 / 4).rounded() * 4 }), in: 48...180).frame(width: 140)
-                Image(systemName: "photo").imageScale(.large)
-            }
-            .foregroundStyle(.secondary)
-            .help("Pikkukuvien koko")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 10)
