@@ -33,7 +33,10 @@ enum Library {
 
     static func assets(inAlbum id: String) -> (String, [PHAsset]) {
         guard let a = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return ("", []) }
-        let r = PHAsset.fetchAssets(in: a, options: nil)
+        // Fetch the caption of Photos with the photos. This is one fetch, not one fetch for each photo.
+        let o = PHFetchOptions()
+        o.prefetchAssetExtendedMetadata = true
+        let r = PHAsset.fetchAssets(in: a, options: o)
         var out: [PHAsset] = []
         r.enumerateObjects { x, _, _ in if x.mediaType == .image { out.append(x) } }
         return (a.localizedTitle ?? "", out)
@@ -71,10 +74,20 @@ enum Library {
         return CGImageDestinationFinalize(d) ? out as Data : nil
     }
 
+    /// The caption of the photo: the caption in Photos, or the caption in the file when Photos has no caption.
+    static func caption(_ asset: PHAsset) -> String? { photosCaption(asset) ?? fileCaption(asset) }
+
+    /// The caption that Photos shows. It includes the changes that the user made in Photos.
+    /// Photos copies the caption of the file at the import, so a photo from Skanneri has the same text here.
+    static func photosCaption(_ asset: PHAsset) -> String? {
+        let c = (asset.extendedMetadata.caption ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return c.isEmpty ? nil : c
+    }
+
     /// Reads the caption from the original file of the photo.
     /// Skanneri writes the caption to the IPTC caption and to the TIFF image description of the file.
-    /// PhotoKit does not give a caption that the user typed later in Photos.
-    static func caption(_ asset: PHAsset) -> String? {
+    /// The file does not change when the user changes the caption in Photos.
+    static func fileCaption(_ asset: PHAsset) -> String? {
         let o = PHImageRequestOptions()
         o.isSynchronous = true
         o.version = .original
