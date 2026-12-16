@@ -38,12 +38,9 @@ final class TimelineState {
     var renaming: String?
     /// The photo in the lightbox.
     var lightbox: String?
-    /// The photo that the user drags now. A strip reads it to move its photos aside.
-    @ObservationIgnored var dragging: String?
-    /// The dragged photo. Its old place looks empty for the whole drag, so the photo never shows in two places.
-    var lifted: String?
-    /// True while a photo is dragged. The small photos do not zoom under the pointer then.
-    var isDragging = false
+    /// The drag of a photo or of an album. The old place of a dragged photo looks empty for the whole drag,
+    /// so the photo never shows in two places. The small photos do not zoom under the pointer during a drag.
+    @ObservationIgnored let drag = DragSession()
     /// The size of the small photos during a pinch, as a multiple of the stored size. It is 1 when no pinch goes on.
     /// Only the layouts of the strips read it. Thus a pinch makes the layout again, but not the views of the photos.
     var pinchScale: CGFloat = 1
@@ -110,26 +107,11 @@ final class TimelineState {
         let offset = frames.page.minY - frames.origin.y
         scrollPageTo(offset + dy)
     }
-    /// The drop targets under the pointer that show a highlight, with their counts. A strip and its album row give the same key.
-    var highlights: [String: Int] = [:]
-    /// The edge of an album row under the pointer during a drag. The strip of the album shows the drop place at its start or end.
-    var dropEdge: DropEdge?
-
-    /// True when the target with the key shows a highlight.
-    func isHighlighted(_ key: String) -> Bool { (highlights[key] ?? 0) > 0 }
     /// Looks for the release of the mouse button. A cancelled drag can end without an exit call.
     @ObservationIgnored private var watch: Timer?
 
-    /// The album that the user drags now. An album that comes on another album joins it.
-    @ObservationIgnored var draggingAlbum: String?
-    /// The dragged album. It looks faint on the page during the drag.
-    var liftedAlbum: String?
-
-    /// The time of the last change of a drag preview, and the change that waits for its turn.
-    /// The preview changes at most once in each interval, so that the photos have time to move.
-    @ObservationIgnored var previewTime: TimeInterval = 0
+    /// The change of a drag preview that waits for its turn, and the album strip of the change.
     @ObservationIgnored var previewPending: DispatchWorkItem?
-    /// The album strip of the change that waits.
     @ObservationIgnored var previewOwner: String?
 
     /// Cancels the change of the preview that waits.
@@ -143,52 +125,39 @@ final class TimelineState {
 
     /// Starts the drag of an album.
     func startAlbumDrag(_ key: String) {
-        dragging = nil
-        lifted = nil
-        draggingAlbum = key
-        liftedAlbum = key
-        highlights = [:]
-        dropEdge = nil
-        isDragging = true
+        drag.begin(.album(key))
         watchRelease()
     }
 
     /// Starts the drag of a photo.
     func startDrag(_ photo: String) {
-        draggingAlbum = nil
-        liftedAlbum = nil
-        dragging = photo
-        lifted = photo
-        highlights = [:]
-        dropEdge = nil
-        isDragging = true
+        drag.begin(.photo(photo))
         // A drag that goes on no target can also end without a call. The watch then ends it.
         watchRelease()
     }
 
     /// Shows the highlight of a drop target that the pointer enters.
     func enter(_ key: String? = nil) {
-        if let key { withAnimation(ReorderDrop.curve) { highlights[key, default: 0] += 1 } }
+        if let key { withAnimation(ReorderDrop.curve) { drag.enter(key) } }
         watchRelease()
     }
 
     /// Removes the highlight of a drop target that the pointer leaves.
     func leave(_ key: String? = nil) {
-        if let key, let n = highlights[key] { withAnimation(ReorderDrop.curve) { highlights[key] = n > 1 ? n - 1 : nil } }
+        if let key { withAnimation(ReorderDrop.curve) { drag.leave(key) } }
+    }
+
+    /// Shows the drop place at the edge of an album row, or at no edge.
+    func set(edge: DropEdge?) {
+        guard drag.edge != edge else { return }
+        withAnimation(ReorderDrop.curve) { drag.set(edge: edge) }
     }
 
     /// Ends the drag after a drop.
     func endDrag() {
         cancelPreview()
-        dragging = nil
-        lifted = nil
-        draggingAlbum = nil
-        liftedAlbum = nil
-        highlights = [:]
-        dropEdge = nil
-        isDragging = false
-        watch?.invalidate()
-        watch = nil
+        drag.drop()
+        stopWatch()
     }
 
     /// Shows the dragged photo again when the mouse button is up and no drop came.
@@ -199,18 +168,20 @@ final class TimelineState {
             guard NSEvent.pressedMouseButtons == 0 else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.watch?.invalidate()
-                self.watch = nil
-                self.lifted = nil
-                self.liftedAlbum = nil
-                self.highlights = [:]
-                self.dropEdge = nil
-                self.isDragging = false
+                self.stopWatch()
+                self.cancelPreview()
+                self.drag.release()
             }
         }
         watch = timer
         RunLoop.main.add(timer, forMode: .common)
     }
+
+    private func stopWatch() {
+        watch?.invalidate()
+        watch = nil
+    }
+
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
     /// The zoom of the small photo when the lightbox opens. The open flight starts from it.
@@ -721,7 +692,7 @@ struct TopBar: View {
     @Environment(\.textScale) private var scale
     let store: Store
     let ui: TimelineState
-    var targeted: Bool { ui.isHighlighted("new") }
+    var targeted: Bool { ui.drag.isHighlighted("new") }
 
     var body: some View {
         let sorting = store.sorting
@@ -953,12 +924,12 @@ struct AlbumRow: View {
         }
         // An album that would join this album shows a faint frame around it.
         .overlay {
-            if ui.isHighlighted("merge:" + album.key) {
+            if ui.drag.isHighlighted("merge:" + album.key) {
                 RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
             }
         }
-        .opacity(ui.liftedAlbum == album.key ? 0.4 : 1)
+        .opacity(ui.drag.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
         // The bottom of the page shows the open album when it is out of view.
@@ -1313,8 +1284,8 @@ struct PhotoStrip: View {
             if photos.contains(photo) {
                 Thumbnail(photo: photo, images: images, size: size, ui: ui)
                     // The dragged photo leaves an empty place where the drop puts it.
-                    .opacity(showsSlot && ui.dragging == photo ? 0 : 1)
-                    .overlay { if showsSlot && ui.dragging == photo { DropSlot() } }
+                    .opacity(showsSlot && ui.drag.photo == photo ? 0 : 1)
+                    .overlay { if showsSlot && ui.drag.photo == photo { DropSlot() } }
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
                     // The layout of the strip keeps the place of the photo.
@@ -1334,7 +1305,7 @@ struct PhotoStrip: View {
     }
 
     var edgeOrder: [String]? {
-        guard let e = ui.dropEdge, e.album == Self.edgeID(place, decade), let d = ui.dragging else { return nil }
+        guard let e = ui.drag.edge, e.album == Self.edgeID(place, decade), let d = ui.drag.photo else { return nil }
         let others = photos.filter { $0 != d }
         return e.atStart ? [d] + others : others + [d]
     }
@@ -1403,12 +1374,6 @@ struct StripLayout<Content: View>: View {
 /// The name of the coordinate space of an album row.
 let albumRowSpace = "albumRow"
 
-/// The edge of an album row under the pointer during a drag.
-struct DropEdge: Equatable {
-    let album: String
-    let atStart: Bool
-}
-
 /// The drop target of an album row outside its strip. Left of the strip, the photo goes first. Right of it, the photo goes last.
 struct EdgeDrop: DropDelegate {
     let ui: TimelineState
@@ -1420,11 +1385,11 @@ struct EdgeDrop: DropDelegate {
 
     /// The dragged album, when this row takes it.
     var albumDrag: String? {
-        guard merge != nil, let a = ui.draggingAlbum, a != album else { return nil }
+        guard merge != nil, let a = ui.drag.album, a != album else { return nil }
         return a
     }
 
-    func validateDrop(info: DropInfo) -> Bool { ui.dragging != nil || albumDrag != nil }
+    func validateDrop(info: DropInfo) -> Bool { ui.drag.photo != nil || albumDrag != nil }
 
     func dropEntered(info: DropInfo) {
         if albumDrag != nil { ui.enter("merge:" + album) } else { update(info) }
@@ -1437,7 +1402,7 @@ struct EdgeDrop: DropDelegate {
 
     func dropExited(info: DropInfo) {
         if albumDrag != nil { ui.leave("merge:" + album) }
-        if ui.dropEdge?.album == album { withAnimation(ReorderDrop.curve) { ui.dropEdge = nil } }
+        if ui.drag.edge?.album == album { withAnimation(ReorderDrop.curve) { ui.drag.leaveEdge(of: album) } }
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -1446,7 +1411,7 @@ struct EdgeDrop: DropDelegate {
             merge(source)
             return true
         }
-        guard let photo = ui.dragging else { return false }
+        guard let photo = ui.drag.photo else { return false }
         let atStart = info.location.x < stripX
         ui.endDrag()
         var t = Transaction()
@@ -1456,9 +1421,8 @@ struct EdgeDrop: DropDelegate {
     }
 
     func update(_ info: DropInfo) {
-        guard ui.dragging != nil else { return }
-        let e = DropEdge(album: album, atStart: info.location.x < stripX)
-        if ui.dropEdge != e { withAnimation(ReorderDrop.curve) { ui.dropEdge = e } }
+        guard ui.drag.photo != nil else { return }
+        ui.set(edge: DropEdge(album: album, atStart: info.location.x < stripX))
     }
 }
 
@@ -1471,7 +1435,7 @@ struct PhotoDrop: DropDelegate {
     let action: (String) -> Void
     var accepts: (String) -> Bool = { _ in true }
 
-    func validateDrop(info: DropInfo) -> Bool { ui.dragging.map(accepts) ?? false }
+    func validateDrop(info: DropInfo) -> Bool { ui.drag.photo.map(accepts) ?? false }
 
     /// A target that refuses the photo shows no highlight.
     /// The dragged photo does not change during a drag, so the exit call makes the same choice.
@@ -1488,7 +1452,7 @@ struct PhotoDrop: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard let photo = ui.dragging else { return false }
+        guard let photo = ui.drag.photo else { return false }
         ui.endDrag()
         action(photo)
         return true
@@ -1523,17 +1487,15 @@ struct ReorderDrop: DropDelegate {
     @Binding var preview: [String]?
 
     static let curve = Animation.timingCurve(0.3, 0, 0.2, 1, duration: 0.26)
-    /// The shortest time between two changes of the preview.
-    static let interval: TimeInterval = 0.12
 
     /// The dragged album, when this strip takes it. The strip of another album takes it and joins the two albums.
     var albumDrag: String? {
-        guard strip.place != loosePlace, let a = strip.ui.draggingAlbum, a != strip.place else { return nil }
+        guard strip.place != loosePlace, let a = strip.ui.drag.album, a != strip.place else { return nil }
         return a
     }
 
     func validateDrop(info: DropInfo) -> Bool {
-        (strip.ui.dragging != nil || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
+        (strip.ui.drag.photo != nil || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
     }
 
     func dropEntered(info: DropInfo) {
@@ -1560,7 +1522,7 @@ struct ReorderDrop: DropDelegate {
             strip.ui.join(source, into: strip.place, strip.store)
             return true
         }
-        guard let photo = strip.ui.dragging else { return false }
+        guard let photo = strip.ui.drag.photo else { return false }
         // A change that still waits is the place of the drop.
         let waiting = strip.ui.previewOwner == strip.place
         strip.ui.cancelPreview()
@@ -1577,21 +1539,21 @@ struct ReorderDrop: DropDelegate {
     }
 
     func update(_ info: DropInfo) {
-        guard let photo = strip.ui.dragging else { return }
+        guard let photo = strip.ui.drag.photo else { return }
         let order = strip.order(at: info.location, with: photo)
         let ui = strip.ui
         ui.cancelPreview()
         guard order != preview else { return }
         // The first change comes at once. A quick next change waits until the interval is over.
         // Only the last order of the wait is shown, so a fast pass over many photos gives one smooth move.
-        let wait = ui.previewTime + Self.interval - ProcessInfo.processInfo.systemUptime
+        let wait = ui.drag.previewWait(at: ProcessInfo.processInfo.systemUptime)
         let binding = $preview
         let apply = {
             ui.previewPending = nil
             ui.previewOwner = nil
             // A drag that ended in the wait does not change the preview.
-            guard ui.dragging == photo else { return }
-            ui.previewTime = ProcessInfo.processInfo.systemUptime
+            guard ui.drag.photo == photo else { return }
+            ui.drag.previewChanged(at: ProcessInfo.processInfo.systemUptime)
             withAnimation(Self.curve) { binding.wrappedValue = order }
         }
         if wait <= 0 {
@@ -1664,7 +1626,7 @@ struct Thumbnail: View {
             }
         }
         // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
-        .opacity(ui?.lightbox == photo || ui?.lifted == photo ? 0 : 1)
+        .opacity(ui?.lightbox == photo || ui?.drag.liftedPhoto == photo ? 0 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui?.show(photo) }
         // Keep the zoom of the photo for the flight of the lightbox. The layout of the strip keeps the place of the photo.
@@ -1684,11 +1646,11 @@ struct Thumbnail: View {
         .onReceive(ui?.hoverEvents ?? Self.noHover) { p, inside in
             guard p == photo else { return }
             hovering = inside
-            guard ui?.isDragging != true else { return }
+            guard ui?.drag.isActive != true else { return }
             zoom(inside)
         }
         // After the drag, the zoom follows the pointer again.
-        .onChange(of: ui?.isDragging) { _, now in
+        .onChange(of: ui?.drag.isActive) { _, now in
             if now == false, whole != hovering { zoom(hovering) }
         }
         .perfHover(photo) { zoom($0) }
