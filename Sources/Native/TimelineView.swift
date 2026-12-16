@@ -177,13 +177,13 @@ final class TimelineState {
 
     /// Flies the drag picture from the pointer back to the photo. The photo shows, without animation, exactly when the picture arrives.
     /// Without the place of the picture or of the photo, the photo shows at once.
-    /// The picture starts at the place of the photo and follows the pointer. So its place at the end is the place of the photo,
-    /// moved as far as the pointer moved in the photo.
+    /// The pointer is in the space of the time line. The picture keeps the place of the pointer in the photo (grab),
+    /// so its top left corner is at the pointer minus the grab.
     private func flyBack(pointer: CGPoint) {
         guard let photo = drag.liftedPhoto, let grab, let to = frames.frame(photo) else { release(); return }
         stopWatch()
         cancelPreview()
-        let from = to.offsetBy(dx: pointer.x - grab.x, dy: pointer.y - grab.y)
+        let from = CGRect(origin: CGPoint(x: pointer.x - grab.x, y: pointer.y - grab.y), size: to.size)
         returning = Return(photo: photo, rect: from, whole: frames.whole.contains(photo))
         let distance = hypot(to.midX - from.midX, to.midY - from.midY)
         let duration = min(0.45, max(0.25, Double(distance) / 1500))
@@ -232,7 +232,7 @@ final class TimelineState {
 
     /// Shows the dragged photo again when the drag ended and no drop came, for example after Esc or a release outside a target.
     /// The source of the drag calls this at the end of each drag. After a drop, the drag is already over.
-    /// A photo drag gives the place of the pointer in the photo. The picture of the drag then flies back to the photo.
+    /// A photo drag gives the place of the pointer in the time line. The picture of the drag then flies back to the photo.
     /// The call waits for one turn of the main actor, because the drop call can come after the end of the session.
     /// For an album drag, the end comes only after the system moved the drag picture back. The watch of the mouse button is quicker after a release.
     func dragEnded(at pointer: CGPoint? = nil) {
@@ -1529,11 +1529,13 @@ struct Thumbnail: View {
             // The preview gets no size from a layout, so it keeps its ideal size.
             Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
         }
-        // The end of the drag shows the photo again when no drop came. The places are in the space of the photo.
+        // The end of the drag shows the photo again when no drop came.
+        // The start gives the place of the pointer in the photo. SwiftUI changes the place of the session only over a drop target,
+        // so the end reads the real place of the pointer on the screen.
         .onDragSessionUpdated { session in
             switch session.phase {
             case .initial: ui?.grab = session.location
-            case .ended: ui?.dragEnded(at: session.location)
+            case .ended: ui?.dragEnded(at: TimelineHost.shown?.pointer)
             default: break
             }
         }

@@ -42,6 +42,13 @@ final class TimelineHost: NSHostingView<TimelineView> {
     /// The time line in a window.
     static var shown: TimelineHost? { NSApp.windows.lazy.compactMap { $0.contentView as? TimelineHost }.first }
 
+    /// The place of the pointer in the time line. The place can be outside the window, for example at the end of a drag.
+    /// The time line fills the view, and the view is flipped, so the places of the view are the places of the time line.
+    var pointer: CGPoint? {
+        guard let window else { return nil }
+        return convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
