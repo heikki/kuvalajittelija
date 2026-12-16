@@ -348,9 +348,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     // MARK: Sync
 
     /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
-    /// and reads the captions of the changed photos. The changes of the user stay.
-    /// Gives true when the page must load again.
+    /// and reads the captions of all photos again, because the user can change a caption in Photos at any time.
+    /// The changes of the user stay. Gives true when the page must load again.
     func runSync() -> Bool {
+        let start = Date()
         guard var data = project.data() else { return false }
         var sources = data["sources"] as? [String] ?? []
         if sources.isEmpty {
@@ -373,24 +374,48 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         let groups = data["groups"] as? [[String]] ?? []
         var single = data["single"] as? [String] ?? []
         let known = Set(groups.flatMap { $0 } + single)
-        let last = data["synced"] as? Double ?? 0
-        let pick = assets.indices.filter { !known.contains(names[$0]) || ((assets[$0].modificationDate?.timeIntervalSince1970 ?? 0) > last) }
-        let fresh = pick.map { !known.contains(names[$0]) }
-        let (features, tags, caps) = read(pick.map { assets[$0] }, names: pick.map { names[$0] }, images: fresh)
+        let fresh = assets.indices.filter { !known.contains(names[$0]) }
+        let (features, tags, caps) = read(fresh.map { assets[$0] }, names: fresh.map { names[$0] }, all: true)
         var type = data["type"] as? [String: Any] ?? [:]
         var tagMap = data["tags"] as? [String: Any] ?? [:]
         var cap = data["cap"] as? [String: String] ?? [:]
         var changed = false
-        for (k, i) in pick.enumerated() {
+        for (k, i) in fresh.enumerated() {
             let n = names[i]
-            if fresh[k] {
-                single.append(n); changed = true
-                if let f = features[k] { type[n] = App.type(f) }
-                if !tags[k].isEmpty { tagMap[n] = tags[k] }
-            }
-            // A caption in the file replaces the old caption. A file without a caption keeps the old caption.
-            if let c = caps[k], cap[n] != c { cap[n] = c; changed = true }
+            single.append(n); changed = true
+            if let f = features[k] { type[n] = App.type(f) }
+            if !tags[k].isEmpty { tagMap[n] = tags[k] }
+            if let c = caps[k] { cap[n] = c }
         }
+        // Read the captions of the known photos. The fetch got the captions of Photos already, so this is fast.
+        // The caption of Photos wins. When Photos has no caption, the caption of the file is used.
+        // Thus an empty caption in Photos removes the caption only when the file has no caption too.
+        // Photos can give no caption for a photo that it imported without the caption, and then the file has the correct text.
+        // The file is read only for a photo that has no caption in Photos but has a caption in the project.
+        let isFresh = Set(fresh)
+        var captionChanges = 0
+        var fileCheck: [Int] = []
+        for i in assets.indices where !isFresh.contains(i) {
+            let n = names[i]
+            if let c = Library.photosCaption(assets[i]) {
+                if cap[n] != c { cap[n] = c; captionChanges += 1 }
+            } else if cap[n] != nil {
+                fileCheck.append(i)
+            }
+        }
+        var fileCaps = [String?](repeating: nil, count: fileCheck.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: fileCheck.count) { k in
+            let c = Library.fileCaption(assets[fileCheck[k]])
+            lock.lock(); fileCaps[k] = c; lock.unlock()
+        }
+        for (k, i) in fileCheck.enumerated() where cap[names[i]] != fileCaps[k] {
+            cap[names[i]] = fileCaps[k]; captionChanges += 1
+        }
+        if captionChanges > 0 { changed = true }
+        // Write the counts and the time to the system log. "log show --predicate 'process == \"Kuvalajittelija\"'" shows them.
+        NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
+              assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
         let gone = known.subtracting(seen).sorted()
         if gone != (data["gone"] as? [String] ?? []) { changed = true }
         var ids = project.ids
