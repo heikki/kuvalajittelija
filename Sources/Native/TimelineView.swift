@@ -177,13 +177,33 @@ final class TimelineState {
 
     /// Flies the drag picture from the pointer back to the photo. The photo shows, without animation, exactly when the picture arrives.
     /// Without the place of the picture or of the photo, the photo shows at once.
-    /// The pointer is in the space of the time line. The picture keeps the place of the pointer in the photo (grab),
-    /// so its top left corner is at the pointer minus the grab.
+    /// The pointer is in the space of the time line.
     private func flyBack(pointer: CGPoint) {
-        guard let photo = drag.liftedPhoto, let grab, let to = frames.frame(photo) else { release(); return }
+        guard let photo = drag.liftedPhoto, let to = frames.frame(photo), let from = picture(at: pointer, size: to.size) else { release(); return }
         stopWatch()
         cancelPreview()
-        let from = CGRect(origin: CGPoint(x: pointer.x - grab.x, y: pointer.y - grab.y), size: to.size)
+        fly(photo, from: from, to: to) { self.release() }
+    }
+
+    /// The place of the drag picture when the pointer is at a point of the time line.
+    /// The picture keeps the place of the pointer in the photo (grab), so its top left corner is at the pointer minus the grab.
+    func picture(at pointer: CGPoint, size: CGSize) -> CGRect? {
+        guard let grab else { return nil }
+        return CGRect(origin: CGPoint(x: pointer.x - grab.x, y: pointer.y - grab.y), size: size)
+    }
+
+    /// Flies the drag picture of a dropped photo from the pointer to its free place.
+    /// The drop hid the photo (land). The photo shows, without animation, exactly when the picture arrives.
+    /// AppKit removes its drag picture at the drop, so no frame shows the empty place without a picture.
+    func flyDrop(_ photo: String, from: CGRect, to: CGRect) {
+        fly(photo, from: from, to: to) {
+            if self.landing == photo { self.landing = nil }
+        }
+    }
+
+    /// Flies a picture of a photo from one place to another. The picture shows at the start place in the first frame.
+    /// The last step shows the photo in the same frame as the picture goes away.
+    private func fly(_ photo: String, from: CGRect, to: CGRect, then show: @escaping () -> Void) {
         returning = Return(photo: photo, rect: from, whole: frames.whole.contains(photo))
         let distance = hypot(to.midX - from.midX, to.midY - from.midY)
         let duration = min(0.45, max(0.25, Double(distance) / 1500))
@@ -200,7 +220,7 @@ final class TimelineState {
                 t.disablesAnimations = true
                 withTransaction(t) {
                     self.returning = nil
-                    self.release()
+                    show()
                 }
             }
         }
@@ -236,7 +256,8 @@ final class TimelineState {
     /// The call waits for one turn of the main actor, because the drop call can come after the end of the session.
     /// For an album drag, the end comes only after the system moved the drag picture back. The watch of the mouse button is quicker after a release.
     func dragEnded(at pointer: CGPoint? = nil) {
-        landing = nil
+        // The photo of a drop shows at the end of the flight to its place.
+        if returning?.photo != landing { landing = nil }
         Task {
             guard drag.isActive else { return }
             if returnsItself, let pointer { flyBack(pointer: pointer) } else { release() }
@@ -249,7 +270,7 @@ final class TimelineState {
         landing = photo
         Task {
             try? await Task.sleep(for: .seconds(1))
-            if landing == photo { landing = nil }
+            if landing == photo, returning?.photo != photo { landing = nil }
         }
     }
 
