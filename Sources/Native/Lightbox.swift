@@ -340,7 +340,6 @@ struct Lightbox: View {
         stopScroll()
         ui.lightbox = nil
         ui.settle = nil
-        ui.basketView = false
     }
 
     /// The curve of the flights. It has no spring, so the photo stops exactly at the end.
@@ -361,9 +360,7 @@ struct Lightbox: View {
         let sorting = store.sorting
         let place = sorting.place(of: photo)
         var t: String
-        if ui.basketView, ui.basket.contains(photo) {
-            t = "Uusi albumi (keskeneräinen)"
-        } else if place == loosePlace {
+        if place == loosePlace {
             t = "Irtokuvat · \(Sorting.decade(sorting.estimate(photo)))-luku"
         } else {
             t = sorting.name(of: place)
@@ -420,19 +417,16 @@ struct Lightbox: View {
         guard let i = seq.firstIndex(of: photo) else { return false }
         let place = store.sorting.place(of: photo)
         if press.modifiers.contains(.option), press.key == .leftArrow || press.key == .rightArrow {
-            // The basket, the loose photos of a decade and an album keep their own orders.
+            // The loose photos of a decade and an album keep their own orders.
             // A loose photo moves among the shown loose photos of its decade.
-            let inBasket = ui.basketView && ui.basket.contains(photo)
-            let group = place == loosePlace && !inBasket ? ui.looseGroup(of: photo, store) : seq
+            let group = place == loosePlace ? ui.looseGroup(of: photo, store) : seq
             guard let k = group.firstIndex(of: photo) else { return true }
             let t = k + (press.key == .rightArrow ? 1 : -1)
             guard t >= 0, t < group.count else { return true }
             var order = group
             order.remove(at: k)
             order.insert(photo, at: t)
-            if inBasket {
-                ui.basket = order
-            } else if place == loosePlace {
+            if place == loosePlace {
                 ui.putLoose(photo, decade: Sorting.decade(store.sorting.estimate(photo)), shown: order, store)
             } else {
                 store.put(photo, in: .album(place), order: order)

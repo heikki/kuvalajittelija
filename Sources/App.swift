@@ -38,6 +38,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
     var perf: NSObject?
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // Remove the basket of old versions. The basket did not move its photos, so the photos stay at their places.
+        UserDefaults.standard.removeObject(forKey: "basket")
         buildMenu()
         let conf = WKWebViewConfiguration()
         conf.setURLSchemeHandler(self, forURLScheme: "kl")
