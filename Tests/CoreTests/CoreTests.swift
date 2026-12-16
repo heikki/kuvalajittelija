@@ -408,6 +408,13 @@ func sampleData() -> PhotoData {
         #expect(!f.matches("Kkoo"))
     }
 
+    @Test func defaultGroupNameIsNoVisit() {
+        let f = AlbumFilter(topic: AlbumFilter.topics.first { $0.title == "Kahvit ja vierailut" }!.pattern)
+        #expect(!f.matches("Ryhmä 12"))
+        #expect(f.matches("Ryhmäkuva pihalla"))
+        #expect(f.matches("Kahvit mummolassa"))
+    }
+
     @Test func searchAndTopicCombine() {
         let f = AlbumFilter(topic: "joulu", text: "  MUMMOLA ")
         #expect(f.isOn)
