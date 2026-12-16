@@ -520,15 +520,8 @@ struct BasketDock: View {
     var body: some View {
         let basket = ui.basket
         if !basket.isEmpty {
-            let last = Array(basket.suffix(5))
-            let step: CGFloat = last.count > 1 ? min(26, 52 / CGFloat(last.count - 1)) : 0
             HStack(spacing: 12) {
-                ZStack(alignment: .leading) {
-                    ForEach(Array(last.enumerated()), id: \.element) { j, photo in
-                        BasketPhoto(photo: photo, images: images).offset(x: CGFloat(j) * step)
-                    }
-                }
-                .frame(width: 48 + CGFloat(last.count - 1) * step, height: 48, alignment: .leading)
+                PhotoStack(photos: Array(basket.suffix(5)), images: images, slot: ui.drag.isHighlighted("basket"))
                 .contentShape(Rectangle())
                 .onTapGesture { ui.showBasket() }
                 .help("Näytä kerätyt kuvat")
@@ -574,7 +567,7 @@ struct OpenAlbumDock: View {
     var body: some View {
         if ui.openAway, let key = ui.openAlbum, let album = store.sorting.albums.first(where: { $0.key == key }) {
             HStack(spacing: 12) {
-                PhotoStack(photos: Array(album.photos.suffix(5)), images: images)
+                PhotoStack(photos: Array(album.photos.suffix(5)), images: images, slot: ui.drag.isHighlighted("open"))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.sorting.name(of: key)).font(.scaled(15, .bold, scale))
                     Text("\(YearField.label(album, store.sorting)) · \(photoCount(album.photos.count))")
@@ -601,18 +594,28 @@ struct OpenAlbumDock: View {
 }
 
 /// The last photos of a list as a stack of squares.
+/// With a slot, an empty place at the end of the stack shows where a dropped photo goes. The photos move closer to make room.
 struct PhotoStack: View {
     let photos: [String]
     let images: PhotoImages
+    var slot = false
 
     var body: some View {
-        let step: CGFloat = photos.count > 1 ? min(26, 52 / CGFloat(photos.count - 1)) : 0
+        let count = photos.count + (slot ? 1 : 0)
+        let step: CGFloat = count > 1 ? min(26, 52 / CGFloat(count - 1)) : 0
         ZStack(alignment: .leading) {
             ForEach(Array(photos.enumerated()), id: \.element) { j, photo in
                 BasketPhoto(photo: photo, images: images).offset(x: CGFloat(j) * step)
             }
+            if slot {
+                DropSlot()
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.page))
+                    .frame(width: 48, height: 48)
+                    .offset(x: CGFloat(photos.count) * step)
+                    .transition(.opacity)
+            }
         }
-        .frame(width: 48 + CGFloat(max(0, photos.count - 1)) * step, height: 48, alignment: .leading)
+        .frame(width: 48 + CGFloat(max(0, count - 1)) * step, height: 48, alignment: .leading)
     }
 }
 
