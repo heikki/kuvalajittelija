@@ -66,6 +66,8 @@ final class TimelineHost: NSHostingView<TimelineView> {
                 let ui = TimelineState.current
                 let photo = ui?.drag.photo
                 let target = ui?.frames.slotFrame()
+                // The drag picture has the size of the photo at the start of the drag. The drop can remove that place.
+                let start = photo.flatMap { p in ui?.frames.frame(p) }
                 // Hide the photo before the drop. The drop of SwiftUI can draw the page at once,
                 // and the page then does not draw again until the drag picture arrives.
                 if let ui, let photo, target != nil { ui.land(photo) }
@@ -75,7 +77,14 @@ final class TimelineHost: NSHostingView<TimelineView> {
                     if ui?.landing != nil { ui?.landing = nil }
                     return done
                 }
-                if let target { fly(info, to: view.convert(target, from: host), in: view) }
+                // The app flies the picture itself, so that the photo shows in the same frame as the picture goes away.
+                // AppKit removed its picture before the page showed the photo, so the place was empty for a moment.
+                if let ui, let photo, let target, let start,
+                   let from = ui.picture(at: host.convert(info.draggingLocation, from: nil), size: start.size) {
+                    ui.flyDrop(photo, from: from, to: target)
+                } else if let target {
+                    fly(info, to: view.convert(target, from: host), in: view)
+                }
                 return done
             }
         }
