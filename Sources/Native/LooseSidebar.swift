@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The side bar of the loose photos at the right side of the window, as the side bar of the review page.
 /// A menu filters the photos by colour, by decade or by topic. The photos show by decade.
-/// A photo from an album that comes on the side bar leaves its album. The button at the top makes the side bar a narrow strip.
+/// A photo from an album that comes on the side bar leaves its album. The button in the title makes the side bar a narrow strip.
 ///
 /// The side bar is a plain part of the window, not an inspector. Thus it can become a narrow strip that stays a drop target,
 /// and the time line and the side bar share one coordinate space for the drops, the hover and the flights of the lightbox.
@@ -40,7 +40,11 @@ struct LooseSidebar: View {
     func panel(_ count: Int) -> some View {
         let sections = ui.looseSections(store)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: "Irtokuvat (\(count))").font(.scaled(18, .bold, scale))
+            HStack {
+                Text(verbatim: "Irtokuvat (\(count))").font(.scaled(18, .bold, scale))
+                Spacer()
+                LooseSidebarButton(ui: ui)
+            }
             Text("Raahaa kuva albumiin. Vuodet ovat arvioita.")
                 .font(.scaled(13, .regular, scale))
                 .foregroundStyle(.secondary)
@@ -112,7 +116,7 @@ struct LooseSidebar: View {
     }
 }
 
-/// The button of the top bar that opens or minimizes the side bar of the loose photos.
+/// The button in the title of the side bar that minimizes the side bar of the loose photos.
 struct LooseSidebarButton: View {
     let ui: TimelineState
     @AppStorage(LooseSidebar.openKey) private var open = true

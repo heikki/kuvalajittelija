@@ -406,11 +406,12 @@ struct TimelineView: View {
     var body: some View {
         let timeline = ui.timeline(store)
         ScrollViewReader { scroll in
-        VStack(spacing: 0) {
-            TopBar(store: store, ui: ui)
-            Divider()
-            // The time line of the albums on the left, the loose photos in the side bar on the right.
-            HStack(spacing: 0) {
+        // The top bar and the time line of the albums on the left, the loose photos in the side bar on the right.
+        // The side bar has the full height of the window, as an inspector.
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                TopBar(store: store, ui: ui)
+                Divider()
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -454,8 +455,8 @@ struct TimelineView: View {
                 .onChange(of: ui.renaming) { _, key in
                     if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
-                LooseSidebar(store: store, ui: ui, images: images)
             }
+            LooseSidebar(store: store, ui: ui, images: images)
         }
         .background(Color.page)
         .overlay { ReturnFlight(ui: ui, images: images) }
@@ -628,7 +629,7 @@ struct StackPhoto: View {
     }
 }
 
-/// The title and the counts of the project, the album filter and the button of the loose photos.
+/// The title and the counts of the project, and the album filter.
 struct TopBar: View {
     @Environment(\.textScale) private var scale
     let store: Store
@@ -649,7 +650,6 @@ struct TopBar: View {
             .lineLimit(1)
             Spacer()
             AlbumFilterBar(names: albums.map { sorting.name(of: $0.key) }, ui: ui)
-            LooseSidebarButton(ui: ui)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 10)
