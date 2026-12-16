@@ -1,11 +1,11 @@
 import Foundation
 
 /// A filter of the albums by their names: a topic and a search text. Both must match.
-/// It follows the filter of the review page (Web/index.html).
+/// It follows the filter of the earlier web page.
 struct AlbumFilter: Equatable {
     /// A topic of the albums. A name matches when the pattern finds a part of it.
     struct Topic: Identifiable {
-        /// The pattern of the review page. An empty pattern matches all albums.
+        /// The pattern of the earlier web page. An empty pattern matches all albums.
         let pattern: String
         let title: String
         var id: String { pattern }
@@ -26,7 +26,7 @@ struct AlbumFilter: Equatable {
         }
     }
 
-    /// The topics of the review page. The first topic shows all albums.
+    /// The topics of the earlier web page. The first topic shows all albums.
     static let topics: [Topic] = [
         Topic("", "Kaikki albumit"),
         Topic("hautaj", "Hautajaiset"),
@@ -75,7 +75,7 @@ struct AlbumFilter: Equatable {
     }
 
     /// The time line with only the albums that show. A year with no albums goes away.
-    /// The loose photos stay, as on the review page. A decade with no years and no loose photos goes away.
+    /// The loose photos stay, as on the earlier web page. A decade with no years and no loose photos goes away.
     func apply(to timeline: [Decade], name: (String) -> String) -> [Decade] {
         guard isOn else { return timeline }
         return timeline.compactMap { d in

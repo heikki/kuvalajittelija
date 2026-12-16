@@ -32,7 +32,7 @@ struct ExportItem: Equatable, Codable {
 }
 
 /// The albums and the loose photos that the photo data and the changes of the user give.
-/// It follows the rules of the review page (Web/index.html), so that the two views show the same result.
+/// It follows the rules of the earlier web page, so that old projects give the same result.
 struct Sorting {
     let data: PhotoData
     let state: UserState

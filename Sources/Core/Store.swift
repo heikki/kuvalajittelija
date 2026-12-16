@@ -2,9 +2,8 @@ import Foundation
 import Observation
 
 /// Keeps the photo data and the changes of the user of one project, and makes the changes.
-/// Each change goes to state.json at once, in the same form as the review page writes it.
+/// Each change goes to state.json at once. The form is the form of the earlier web page, so old projects stay readable.
 /// Each change is one action of the user. The store gives each action its undo name, so the views only tell what the user did.
-/// The review page writes to the same project through the bridge.
 @Observable
 final class Store {
     @ObservationIgnored let project: Project
@@ -22,7 +21,7 @@ final class Store {
         reload()
     }
 
-    /// Reads the project files again, for example after an import, a sync or a change on the review page.
+    /// Reads the project files again, for example after an import or a sync.
     func reload() {
         data = PhotoData(json: project.data() ?? [:])
         state = UserState(json: project.snapshot())
@@ -88,7 +87,7 @@ final class Store {
     /// Puts a photo into a place, with the photos of the place in the given order.
     /// The order has all photos of the place and the photo itself.
     /// A photo that comes to the loose photos of another decade gets the middle year of that decade.
-    /// The drops on the page and the order keys of the lightbox use this action.
+    /// The drops on the time line and the order keys of the lightbox use this action.
     func put(_ photo: String, in place: Place, order: [String]) {
         guard order != photos(in: place) else { return }
         let from = sorting.place(of: photo)
@@ -109,7 +108,7 @@ final class Store {
         }
     }
 
-    /// The photos of a place in the order of the page.
+    /// The photos of a place in the order of the time line.
     func photos(in place: Place) -> [String] {
         switch place {
         case .album(let key): sorting.albums.first { $0.key == key }?.photos ?? []

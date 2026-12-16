@@ -25,36 +25,3 @@ nonisolated enum Parallel {
         }
     }
 }
-
-/// Lets at most a given number of tasks work at a time. The other tasks wait in their order.
-actor Gate {
-    private var free: Int
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-
-    init(_ width: Int) { free = width }
-
-    func enter() async {
-        if free > 0 { free -= 1; return }
-        await withCheckedContinuation { waiting.append($0) }
-    }
-
-    func leave() {
-        if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() }
-    }
-}
-
-/// Keeps data by a key up to a limit of bytes. The system removes old data when the memory is low.
-/// NSCache is safe in all threads, so the class is too.
-nonisolated final class DataCache: @unchecked Sendable {
-    private let cache = NSCache<NSString, NSData>()
-
-    init(limit: Int) { cache.totalCostLimit = limit }
-
-    subscript(key: String) -> Data? {
-        get { cache.object(forKey: key as NSString) as Data? }
-        set {
-            if let newValue { cache.setObject(newValue as NSData, forKey: key as NSString, cost: newValue.count) }
-            else { cache.removeObject(forKey: key as NSString) }
-        }
-    }
-}

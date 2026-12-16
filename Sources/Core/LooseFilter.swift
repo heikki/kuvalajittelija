@@ -1,8 +1,8 @@
 import Foundation
 
-/// A filter of the loose photos by colour, by decade or by topic. It follows the menu of the loose photos on the review page (Web/index.html).
+/// A filter of the loose photos by colour, by decade or by topic. It follows the menu of the loose photos on the earlier web page.
 struct LooseFilter: Equatable {
-    /// One choice of the menu. Its id is the key of the review page: "", "bw", "col", "d1950" or "tlapset".
+    /// One choice of the menu. Its id is the key of the earlier web page: "", "bw", "col", "d1950" or "tlapset".
     struct Choice: Equatable, Identifiable {
         let id: String
         let title: String
@@ -24,7 +24,7 @@ struct LooseFilter: Equatable {
         var title: String { "\(decade)-luku" }
     }
 
-    /// The topic tags of the grouping with their names on the review page.
+    /// The topic tags of the grouping with their names on the earlier web page.
     static let topics: [(tag: String, title: String)] = [
         ("lapset", "Lapset ja vauvat"), ("talvi", "Talvi ja lumi"), ("kesa", "Kesä ja luonto"),
         ("vesi", "Vesi ja järvet"), ("sisalla", "Sisäkuvat"), ("autot", "Autot ja kulkuneuvot"),
