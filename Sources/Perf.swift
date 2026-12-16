@@ -279,7 +279,7 @@ final class NativePerf: NSObject {
     }
 }
 
-extension App {
+extension AppModel {
     /// Runs the measure and quits. The view gets some seconds for the photos first.
     func runPerf() {
         let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
@@ -289,7 +289,7 @@ extension App {
                 FileHandle.standardError.write(text.data(using: .utf8)!)
                 NSApp.terminate(nil)
             }
-            let p = NativePerf(view: self.nativeView, done: finish)
+            let p = NativePerf(view: self.window?.contentView ?? NSView(), done: finish)
             self.perf = p
             p.start()
         }
