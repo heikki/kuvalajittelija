@@ -45,9 +45,10 @@ nonisolated enum Library {
 
     static func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
 
-    /// The file name of the photo without its extension, for example 2026-12-13-0203.
+    /// The file name of the photo without its extension, for example 2026-12-13-0203. The name is the key of the photo in the project.
+    /// The fetch of the album gets the name with the caption, so this reads no resources.
     static func name(of asset: PHAsset) -> String {
-        let f = PHAssetResource.assetResources(for: asset).first?.originalFilename ?? asset.localIdentifier
+        let f = asset.extendedMetadata.originalFilename ?? asset.localIdentifier
         return (f as NSString).deletingPathExtension
     }
 
