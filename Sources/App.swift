@@ -214,6 +214,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             store.undoManager = window.undoManager
             store.reload()
             window.contentView = nativeView
+            // The window gives the focus to its first text field. The search field gets it only from the user.
+            DispatchQueue.main.async { self.window.makeFirstResponder(self.nativeView) }
         } else {
             web.reload()
             window.contentView = web

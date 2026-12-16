@@ -205,3 +205,54 @@ func sampleData() -> PhotoData {
         #expect(Store(project: Project(folder: store.project.folder)).state == after)
     }
 }
+
+@Suite struct Filter {
+    @Test func topicMatchesWithoutCase() {
+        let f = AlbumFilter(topic: "hää|vihki")
+        #expect(f.matches("Häät 1953"))
+        #expect(f.matches("HÄÄT"))
+        #expect(f.matches("Vihkiminen"))
+        #expect(!f.matches("Joulu"))
+    }
+
+    @Test func wordBoundaryIsAsInJavaScript() {
+        let f = AlbumFilter(topic: #"lapsi|lapset|vauva|pojat|kk\b"#)
+        #expect(f.matches("Vauva 3 kk"))
+        #expect(f.matches("3 kk:n ikäinen"))
+        #expect(!f.matches("Kkoo"))
+    }
+
+    @Test func searchAndTopicCombine() {
+        let f = AlbumFilter(topic: "joulu", text: "  MUMMOLA ")
+        #expect(f.isOn)
+        #expect(f.matches("Joulu mummolassa"))
+        #expect(!f.matches("Joulu kotona"))
+        #expect(!f.matches("Mummola kesällä"))
+        #expect(!AlbumFilter(text: "  ").isOn)
+    }
+
+    @Test func countsHideEmptyTopics() {
+        let names = ["Häät", "Joulu 1960", "Joulu 1961"]
+        let counts = AlbumFilter().topicCounts(names)
+        #expect(counts.map(\.topic.title) == ["Kaikki albumit", "Häät", "Joulu"])
+        #expect(counts.map(\.count) == [3, 1, 2])
+        // The selected topic stays in the list with no albums.
+        #expect(AlbumFilter(topic: "rippi").topicCounts(names).map(\.count) == [3, 1, 0, 2])
+    }
+
+    @Test func timelineKeepsLoosePhotos() {
+        let a = Album(key: "a", photos: ["a1"]), b = Album(key: "b", photos: ["b1"])
+        let timeline = [
+            Decade(decade: 1950, years: [YearRow(year: 1953, albums: [a]), YearRow(year: 1955, albums: [b])], loose: []),
+            Decade(decade: 1960, years: [YearRow(year: 1961, albums: [b])], loose: ["s1"]),
+            Decade(decade: 1970, years: [YearRow(year: 1971, albums: [b])], loose: []),
+        ]
+        let names = ["a": "Häät", "b": "Joulu"]
+        let shown = AlbumFilter(topic: "hää|vihki").apply(to: timeline) { names[$0]! }
+        #expect(shown.map(\.decade) == [1950, 1960])
+        #expect(shown[0].years.map(\.year) == [1953])
+        #expect(shown[1].years.isEmpty)
+        #expect(shown[1].loose == ["s1"])
+        #expect(AlbumFilter().apply(to: timeline) { names[$0]! } == timeline)
+    }
+}

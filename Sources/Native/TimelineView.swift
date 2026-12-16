@@ -51,6 +51,15 @@ final class TimelineState {
     @ObservationIgnored var pinching = false
     /// The photo that stays under the pinch point, the point in the time line, and the relative place of the point in the photo.
     @ObservationIgnored var anchor: (photo: String, point: CGPoint, unit: CGPoint)?
+    /// The filter of the albums by name and topic. The top bar sets it.
+    var filter = AlbumFilter()
+
+    /// The decades of the page: the albums that the filter shows and all loose photos.
+    func timeline(_ store: Store) -> [Decade] {
+        let sorting = store.sorting
+        return filter.apply(to: store.timeline) { sorting.name(of: $0) }
+    }
+
     /// Scrolls the page to a content offset. The time line sets it.
     @ObservationIgnored var scrollPageTo: (CGFloat) -> Void = { _ in }
 
@@ -243,7 +252,7 @@ final class TimelineState {
 
     /// The albums and the loose photo blocks in the order of the page, with their photos.
     func blocks(_ store: Store) -> [[String]] {
-        store.timeline.flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } + (d.loose.isEmpty ? [] : [d.loose]) }
+        timeline(store).flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } + (d.loose.isEmpty ? [] : [d.loose]) }
     }
 
     /// The photos that the arrow keys go through: the album of the photo, or the loose photos of its decade.
@@ -379,7 +388,7 @@ struct TimelineView: View {
     }
 
     var body: some View {
-        let timeline = store.timeline
+        let timeline = ui.timeline(store)
         ScrollViewReader { scroll in
         VStack(spacing: 0) {
             TopBar(store: store, ui: ui)
@@ -731,9 +740,62 @@ struct TopBar: View {
                 .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "new") { photo in
                     ui.addToBasket(photo)
                 } accepts: { !ui.basket.contains($0) })
+            AlbumFilterBar(names: albums.map { sorting.name(of: $0.key) }, ui: ui)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 10)
+    }
+}
+
+/// The topic menu and the search field of the albums. ⌘F goes to the search field, and Esc clears it.
+struct AlbumFilterBar: View {
+    @Environment(\.textScale) private var scale
+    let names: [String]
+    @Bindable var ui: TimelineState
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Picker("Näytä albumit", selection: $ui.filter.topic) {
+                ForEach(ui.filter.topicCounts(names), id: \.topic.id) { t in
+                    Text(verbatim: "\(t.topic.title) (\(t.count))").tag(t.topic.pattern)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("Näytä albumit")
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Hae nimestä", text: $ui.filter.text)
+                    .textFieldStyle(.plain)
+                    .focused($searching)
+                    .onExitCommand { clear() }
+                if !ui.filter.text.isEmpty {
+                    Button { clear() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help("Tyhjennä haku")
+                }
+            }
+            .font(.scaled(14, .regular, scale))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(width: 200)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(searching ? Color.accentColor : Color.primary.opacity(0.15)))
+            .accessibilityLabel("Hae albumia nimestä")
+            // A button with no size gives the shortcut ⌘F.
+            Button("Hae") { searching = true }
+                .keyboardShortcut("f")
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    func clear() {
+        ui.filter.text = ""
+        searching = false
     }
 }
 

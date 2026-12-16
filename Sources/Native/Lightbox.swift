@@ -204,7 +204,7 @@ struct Lightbox: View {
             t = "Uusi albumi (keskeneräinen)"
         } else if place == loosePlace {
             let d = Sorting.decade(sorting.estimate(photo))
-            let hasYears = store.timeline.first { $0.decade == d }.map { !$0.years.isEmpty } ?? false
+            let hasYears = ui.timeline(store).first { $0.decade == d }.map { !$0.years.isEmpty } ?? false
             t = (hasYears ? "Muut " : "") + "\(d)-luvun kuvat"
         } else {
             t = sorting.name(of: place)
