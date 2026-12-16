@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The side bar of the loose photos at the right side of the window, as the side bar of the review page.
@@ -17,8 +18,13 @@ struct LooseSidebar: View {
     static let openKey = "looseOpen"
     /// The width of the open side bar.
     static let width: CGFloat = 320
-    /// The side of a photo in the side bar. A pinch does not change it.
-    static let photoSize: Double = 64
+    /// The side of a photo in the side bar. A pinch over the side bar changes it. The time line has its own size.
+    @AppStorage(LooseSidebar.sizeKey) private var photoSize: Double = LooseSidebar.defaultSize
+
+    static let sizeKey = "looseThumbSize"
+    static let defaultSize: Double = 64
+    /// The sizes that a pinch over the side bar can give. Two photos fit in a row at the largest size.
+    static let sizes: ClosedRange<Double> = 40...136
 
     var body: some View {
         let count = store.sorting.loose.count
@@ -69,13 +75,15 @@ struct LooseSidebar: View {
                                 .font(.scaled(15, .semibold, scale))
                                 .padding(.top, 8)
                             PhotoStrip(photos: section.photos, place: loosePlace, decade: section.decade, store: store, ui: ui,
-                                       images: images, size: Self.photoSize, isOpen: true, inset: 4, inSidebar: true)
+                                       images: images, size: photoSize, isOpen: true, inset: 4, inSidebar: true)
                         }
                         if sections.isEmpty {
                             Text("Ei irtokuvia").foregroundStyle(.secondary).padding(.top, 8)
                         }
                     }
                     .padding(.bottom, 24)
+                    // A pinch over the side bar scrolls the side bar directly, as a pinch over the page scrolls the page.
+                    .background { SidebarScroller(ui: ui) }
                 }
                 .scrollIndicators(.automatic)
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in ui.updateHover() }
@@ -129,4 +137,23 @@ struct LooseSidebarButton: View {
         .help(open ? "Pienennä irtokuvat reunaan (⌃⌘S)" : "Näytä irtokuvat (⌃⌘S)")
         .accessibilityLabel(open ? "Pienennä irtokuvat" : "Näytä irtokuvat")
     }
+}
+
+/// Finds the scroll view of the side bar, so that a pinch over the side bar can scroll it at once.
+struct SidebarScroller: NSViewRepresentable {
+    let ui: TimelineState
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        ui.scrollSidebarBy = { [weak v] dy in
+            guard let scroll = v?.enclosingScrollView else { return }
+            let clip = scroll.contentView
+            let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, clip.bounds.origin.y + dy), maxY)))
+            scroll.reflectScrolledClipView(clip)
+        }
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

@@ -46,8 +46,12 @@ final class TimelineState {
     /// The size of the small photos during a pinch, as a multiple of the stored size. It is 1 when no pinch goes on.
     /// Only the layouts of the strips read it. Thus a pinch makes the layout again, but not the views of the photos.
     var pinchScale: CGFloat = 1
+    /// The size of the small photos of the side bar during a pinch over the side bar, as a multiple of the stored size of the side bar.
+    var sidebarScale: CGFloat = 1
     /// True during a pinch.
     @ObservationIgnored var pinching = false
+    /// True when the pinch started over the side bar. Then the pinch changes only the photos of the side bar.
+    @ObservationIgnored var pinchesSidebar = false
     /// The photo that stays under the pinch point.
     @ObservationIgnored var anchor: PinchAnchor?
     /// The filter of the albums by name and topic. The top bar sets it.
@@ -91,6 +95,8 @@ final class TimelineState {
 
     /// Scrolls the side bar to a view id with an anchor. The side bar sets it.
     @ObservationIgnored var scrollSidebar: (String, UnitPoint) -> Void = { _, _ in }
+    /// Scrolls the side bar by a vertical distance at once. The side bar sets it.
+    @ObservationIgnored var scrollSidebarBy: (CGFloat) -> Void = { _ in }
 
     /// Scrolls the page to a content offset. The time line sets it.
     @ObservationIgnored var scrollPageTo: (CGFloat) -> Void = { _ in }
@@ -118,10 +124,13 @@ final class TimelineState {
     /// Scrolls the page so that the anchor photo of the pinch stays under the pinch point.
     /// The strips call this after their layout, when the photo has its new place.
     func keepAnchor() {
-        guard let dy = anchorDrift() else { return }
+        guard let a = anchor, let dy = anchorDrift() else { return }
         guard abs(dy) > 0.25 else { return }
-        scrollPageTo(frames.scroll + dy)
+        if a.inSidebar { scrollSidebarBy(dy) } else { scrollPageTo(frames.scroll + dy) }
     }
+
+    /// The scale of a pinch for the strips of the page or of the side bar.
+    func scale(inSidebar: Bool) -> CGFloat { inSidebar ? sidebarScale : pinchScale }
     /// Looks for the release of the mouse button during the drag.
     @ObservationIgnored private var watch: Timer?
 
@@ -388,32 +397,51 @@ struct TimelineView: View {
     let store: Store
     let images: PhotoImages
     @AppStorage("thumbSize") private var thumbSize: Double = 64
+    @AppStorage(LooseSidebar.sizeKey) private var looseSize: Double = LooseSidebar.defaultSize
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
     @State private var headers = DecadePositions()
     /// Sets the size of the small photos during a pinch. The pinch point is the pointer, or the middle of the page.
     /// The photo nearest to the pinch point stays under it.
-    func pinch(to size: Double) {
+    /// A pinch that starts over the side bar changes only the photos of the side bar. The side bar keeps its width, and its photos go into new rows.
+    func pinch(to size: Double, sidebar: Bool = false) {
         if !ui.pinching {
             ui.pinching = true
+            ui.pinchesSidebar = sidebar
             let f = ui.frames
             // Each strip keeps the content at its visible left edge in place.
-            for strip in f.allStrips { strip.startPinch() }
-            ui.anchor = PinchAnchor(at: f.pinchPoint, in: f)
+            for strip in f.allStrips where strip.inSidebar == sidebar { strip.startPinch() }
+            ui.anchor = PinchAnchor(at: sidebar ? f.sidebarPinchPoint : f.pinchPoint, in: f, inSidebar: sidebar)
         }
-        ui.pinchScale = min(180, max(48, size)) / thumbSize
+        if ui.pinchesSidebar {
+            ui.sidebarScale = min(LooseSidebar.sizes.upperBound, max(LooseSidebar.sizes.lowerBound, size)) / looseSize
+        } else {
+            ui.pinchScale = min(180, max(48, size)) / thumbSize
+        }
+    }
+
+    /// The stored size of the photos that a new pinch changes: the side bar under the pointer, else the page.
+    func pinchBase() -> (size: Double, sidebar: Bool) {
+        let sidebar = ui.pinching ? ui.pinchesSidebar : ui.frames.pointerInSidebar
+        return (sidebar ? looseSize : thumbSize, sidebar)
     }
 
     /// Stores the new size at the end of a pinch. The photos load their images for the new size.
     /// The measure does not keep its size, so that it does not change the settings of the user.
     func endPinch(keep: Bool) {
         guard ui.pinching else { return }
-        let size = (thumbSize * ui.pinchScale / 4).rounded() * 4
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            if keep { thumbSize = size }
-            ui.pinchScale = 1
+            if ui.pinchesSidebar {
+                let size = (looseSize * ui.sidebarScale / 4).rounded() * 4
+                if keep { looseSize = size }
+                ui.sidebarScale = 1
+            } else {
+                let size = (thumbSize * ui.pinchScale / 4).rounded() * 4
+                if keep { thumbSize = size }
+                ui.pinchScale = 1
+            }
             ui.pinching = false
         }
         ui.updateHover()
@@ -493,13 +521,14 @@ struct TimelineView: View {
                 .onChanged { v in
                     // A pinch in the lightbox zooms the big photo, not the small photos.
                     guard ui.lightbox == nil else { return }
-                    pinch(to: thumbSize * v.magnification)
+                    let base = pinchBase()
+                    pinch(to: base.size * v.magnification, sidebar: base.sidebar)
                 }
                 .onEnded { _ in endPinch(keep: true) }
         )
         .perfPinch { size in
             if let size {
-                pinch(to: size)
+                pinch(to: size, sidebar: PerfProbe.sidebar)
             } else {
                 endPinch(keep: false)
             }
@@ -1168,11 +1197,11 @@ struct PhotoStrip: View {
     let isOpen: Bool
     /// The free band above and below the photos. It is a part of the drop target of the strip.
     var inset: CGFloat = 12
-    /// True for a decade of the loose photos in the side bar. A pinch does not change its photos.
+    /// True for a decade of the loose photos in the side bar. A pinch over the side bar changes its photos, a pinch over the page does not.
     var inSidebar = false
 
     /// The scale of a pinch for this strip.
-    var scale: CGFloat { inSidebar ? 1 : ui.pinchScale }
+    var scale: CGFloat { ui.scale(inSidebar: inSidebar) }
     /// The name of the strip in the drop previews and at the row edges. The loose photo strips of the decades share one place, so their names have the decade.
     var key: String { place == loosePlace ? "loose:\(decade ?? 0)" : place }
 
@@ -1191,7 +1220,7 @@ struct PhotoStrip: View {
         // Thus the photos move to their new places, and no photo loads again.
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         ScrollView(.horizontal) {
-            StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size, pinches: !inSidebar) { thumbnails }
+            StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size, inSidebar: inSidebar) { thumbnails }
                 .background { StripScroller(strip: frame) }
         }
         .scrollPosition($position)
@@ -1324,15 +1353,15 @@ struct StripLayout<Content: View>: View {
     let isOpen: Bool
     let width: CGFloat
     let size: Double
-    /// False when a pinch does not change the photos of the strip.
-    var pinches = true
+    /// True for a strip of the side bar. A pinch over the side bar changes it, a pinch over the page does not.
+    var inSidebar = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        let live = pinches ? ui.pinchScale : 1
-        // During a pinch, only the strips near the visible part of the page change their size.
+        let live = ui.scale(inSidebar: inSidebar)
+        // During a pinch, only the strips near the visible part of the page or of the side bar change their size.
         // The other strips change at the end of the pinch. A new layout of all strips on each frame is too slow.
-        let scale = live == 1 || ui.frames.isNearView(strip.rect) ? live : 1
+        let scale = live == 1 || ui.frames.isNearView(strip) ? live : 1
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // The same layout type in both states keeps the views of the photos. An equal layout value makes no new layout.
         FlowLayout(oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }

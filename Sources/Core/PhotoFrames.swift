@@ -114,6 +114,12 @@ final class PhotoFrames {
         r.maxY > scroll - page.height && r.minY < scroll + 2 * page.height
     }
 
+    /// True when a strip is in the visible area of the page or of the side bar, or near it. The margin is one height of the area.
+    func isNearView(_ strip: StripFrame) -> Bool {
+        guard strip.inSidebar else { return isNearView(strip.rect) }
+        return strip.rect.maxY > sidebar.minY - sidebar.height && strip.rect.minY < sidebar.maxY + sidebar.height
+    }
+
     /// The small photo at a point of the time line. A point outside the visible area of the page and of the side bar has none.
     func photo(at p: CGPoint) -> String? {
         guard page.contains(p) || sidebar.contains(p) else { return nil }
@@ -134,11 +140,19 @@ final class PhotoFrames {
         pointer.flatMap { page.contains($0) ? $0 : nil } ?? CGPoint(x: page.midX, y: page.midY)
     }
 
-    /// The small photo of the page nearest to a point of the time line, with its place. A photo under the point has the distance 0.
-    /// The photos of the side bar are not included, because a pinch does not change them.
-    func nearest(to p: CGPoint) -> (photo: String, frame: CGRect)? {
+    /// True when the pointer is in the visible area of the side bar.
+    var pointerInSidebar: Bool { pointer.map { sidebar.contains($0) } ?? false }
+
+    /// The pinch point in the side bar: the pointer in the side bar, or the middle of the side bar.
+    var sidebarPinchPoint: CGPoint {
+        pointer.flatMap { sidebar.contains($0) ? $0 : nil } ?? CGPoint(x: sidebar.midX, y: sidebar.midY)
+    }
+
+    /// The small photo of the page or of the side bar nearest to a point of the time line, with its place.
+    /// A photo under the point has the distance 0. A pinch changes the photos of one area only, so the search stays in that area.
+    func nearest(to p: CGPoint, inSidebar: Bool = false) -> (photo: String, frame: CGRect)? {
         var near: (photo: String, frame: CGRect, d: CGFloat)?
-        for (photo, strip) in strips where !strip.inSidebar {
+        for (photo, strip) in strips where strip.inSidebar == inSidebar {
             guard let r = frame(photo), r.width > 0, r.height > 0 else { continue }
             let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
             if d < near?.d ?? .infinity { near = (photo, r, d) }
@@ -154,11 +168,14 @@ struct PinchAnchor {
     let point: CGPoint
     /// The place of the point relative to the photo, in units of the photo. A point outside the photo keeps its distance this way.
     let unit: CGPoint
+    /// True when the photo is in the side bar. Then the side bar scrolls to keep the photo in place, not the page.
+    let inSidebar: Bool
 
     /// The anchor at the photo nearest to the pinch point.
-    init?(at point: CGPoint, in frames: PhotoFrames) {
-        guard let n = frames.nearest(to: point) else { return nil }
+    init?(at point: CGPoint, in frames: PhotoFrames, inSidebar: Bool = false) {
+        guard let n = frames.nearest(to: point, inSidebar: inSidebar) else { return nil }
         photo = n.photo
+        self.inSidebar = inSidebar
         self.point = point
         unit = CGPoint(x: (point.x - n.frame.minX) / n.frame.width, y: (point.y - n.frame.minY) / n.frame.height)
     }
