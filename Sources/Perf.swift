@@ -209,18 +209,10 @@ final class NativePerf: NSObject {
         guard ProcessInfo.processInfo.environment["KL_PERF_STRIPS"] != nil else { return }
         var seen = Set<ObjectIdentifier>()
         var i = 0
-        for s in visibleStrips(frames) where s.maxOffset > 0 && seen.insert(ObjectIdentifier(s)).inserted {
+        for s in frames.visibleStrips where s.maxOffset > 0 && seen.insert(ObjectIdentifier(s)).inserted {
             s.scrollTo([0, s.maxOffset / 2, s.maxOffset][i % 3])
             i += 1
         }
-    }
-
-    func visibleStrips(_ frames: PhotoFrames) -> [StripFrame] {
-        var seen = Set<ObjectIdentifier>()
-        return frames.strips.values.filter { s in
-            let r = frames.toTimeline(s.rect)
-            return r.maxY > frames.page.minY && r.minY < frames.page.maxY && seen.insert(ObjectIdentifier(s)).inserted
-        }.sorted { $0.rect.minY < $1.rect.minY }
     }
 
     /// Measures the distance of the photo at the visible left edge from the left edge in each visible strip.
@@ -228,7 +220,7 @@ final class NativePerf: NSObject {
     func measureStrips() {
         guard let frames = PerfProbe.frames else { return }
         if watches.isEmpty {
-            for s in visibleStrips(frames) {
+            for s in frames.visibleStrips {
                 // The photo at the visible left edge, or the nearest photo.
                 var near: (photo: String, place: CGRect, d: CGFloat)?
                 for (photo, place) in s.places {

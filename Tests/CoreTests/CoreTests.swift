@@ -464,3 +464,68 @@ func sampleData() -> PhotoData {
         #expect(drag.previewWait(at: 100.2) == 0)
     }
 }
+
+@Suite struct Frames {
+    /// A page that shows the content from 100 to 500. One strip at 200 in the content, scrolled 30 points to the left,
+    /// with the photos a and b of 50 × 40.
+    func frames() -> PhotoFrames {
+        let f = PhotoFrames()
+        f.page = CGRect(x: 0, y: 50, width: 800, height: 400)
+        f.origin = CGPoint(x: 0, y: -50)
+        let s = StripFrame()
+        s.rect = CGRect(x: 100, y: 200, width: 300, height: 40)
+        s.offset = 30
+        s.places = ["a": CGRect(x: 0, y: 0, width: 50, height: 40), "b": CGRect(x: 54, y: 0, width: 50, height: 40)]
+        f.strips = ["a": s, "b": s]
+        f.rows = ["near": CGRect(x: 0, y: 200, width: 800, height: 60), "above": CGRect(x: 0, y: 0, width: 800, height: 60)]
+        return f
+    }
+
+    @Test func placeOfAPhotoInTheTimeLine() {
+        let f = frames()
+        #expect(f.scroll == 100)
+        #expect(f.frame("a") == CGRect(x: 70, y: 150, width: 50, height: 40))
+        #expect(f.frame("b") == CGRect(x: 124, y: 150, width: 50, height: 40))
+    }
+
+    @Test func photoAtAPoint() {
+        let f = frames()
+        #expect(f.photo(at: CGPoint(x: 130, y: 160)) == "b")
+        // The part of "a" left of the strip is scrolled out of view.
+        #expect(f.photo(at: CGPoint(x: 80, y: 160)) == nil)
+        #expect(f.photo(at: CGPoint(x: 121, y: 160)) == nil)
+        // A point above the visible area has no photo.
+        #expect(f.photo(at: CGPoint(x: 130, y: 20)) == nil)
+    }
+
+    @Test func nearestPhotoAndPinchAnchor() throws {
+        let f = frames()
+        #expect(f.nearest(to: CGPoint(x: 400, y: 170))?.photo == "b")
+        f.pointer = CGPoint(x: 149, y: 160)
+        let a = try #require(PinchAnchor(at: f.pinchPoint, in: f))
+        #expect(a.photo == "b")
+        #expect(a.unit == CGPoint(x: 0.5, y: 0.25))
+        #expect(a.drift(in: f) == 0)
+        // The page scrolls 10 points down. The photo moves 10 points up.
+        f.origin.y -= 10
+        #expect(a.drift(in: f) == -10)
+    }
+
+    @Test func pinchPointWithoutPointerIsTheMiddle() {
+        let f = frames()
+        #expect(f.pinchPoint == CGPoint(x: 400, y: 250))
+        f.pointer = CGPoint(x: 10, y: 10)
+        #expect(f.pinchPoint == CGPoint(x: 400, y: 250))
+    }
+
+    @Test func viewAndRows() {
+        let f = frames()
+        #expect(f.isNearView(CGRect(x: 0, y: 890, width: 10, height: 10)))
+        #expect(!f.isNearView(CGRect(x: 0, y: 900, width: 10, height: 10)))
+        #expect(f.isAway(row: "near") == false)
+        #expect(f.isAway(row: "above") == true)
+        #expect(f.isAway(row: "none") == nil)
+        #expect(f.visibleStrips.count == 1)
+        #expect(f.allStrips.count == 1)
+    }
+}

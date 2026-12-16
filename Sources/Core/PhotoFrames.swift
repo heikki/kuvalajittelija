@@ -1,0 +1,155 @@
+import CoreGraphics
+import Foundation
+
+/// The place and the scroll of a strip. A plain class, so that a scroll does not draw the strip again.
+final class StripFrame {
+    /// The place of the strip in the content of the page.
+    var rect: CGRect = .zero
+    /// The places of the photos in the scroll content of the strip, from its layout.
+    var places: [String: CGRect] = [:]
+    var offset: CGFloat = 0
+    var maxOffset: CGFloat = 0
+    /// The width of the scroll content of the strip.
+    var contentWidth: CGFloat = 0
+    /// The place of the visible left edge of the strip at the start of a pinch, as a part of the content width.
+    var pinchPoint: CGFloat?
+    /// Scrolls the strip to a horizontal offset at once. The strip sets it.
+    var scrollTo: (CGFloat) -> Void = { _ in }
+
+    init() {}
+
+    /// Records the place of the visible left edge at the start of a pinch.
+    func startPinch() {
+        pinchPoint = contentWidth > 0 ? offset / contentWidth : 0
+    }
+
+    /// Keeps the content at the visible left edge in place during a pinch. All strips use this one rule.
+    /// The scroll stays between the start and the end of the strip.
+    func keepScroll() {
+        guard let p = pinchPoint else { return }
+        let x = min(max(0, p * contentWidth), maxOffset)
+        if abs(x - offset) > 0.25 { scrollTo(x) }
+    }
+}
+
+/// The places of the small photos and of the album rows on the time line, and the questions about them.
+/// Three spaces meet here: the content of the page, the scroll content of a strip, and the time line,
+/// which is the visible window. Only this class changes a place from one space to another.
+/// The class is not observable: a change of a place does not draw the view again.
+final class PhotoFrames {
+    /// The strip of each small photo. The layout of a strip writes it.
+    /// The small photos do not measure their own places, because such a measure runs for each photo on each scroll of the page.
+    var strips: [String: StripFrame] = [:]
+    /// The top left corner of the content of the page in the time line. It changes when the page scrolls.
+    var origin: CGPoint = .zero
+    /// The places of the album rows in the content of the page.
+    var rows: [String: CGRect] = [:]
+    /// The visible area of the page, under the top bar.
+    var page: CGRect = .zero
+    /// The place of the pointer in the time line, or nil when the pointer is outside the window.
+    var pointer: CGPoint?
+    /// The small photos that show whole. The other small photos show their middle part a little larger.
+    var whole: Set<String> = []
+
+    init() {}
+
+    /// Changes a place in the content of the page to a place in the time line.
+    func toTimeline(_ r: CGRect) -> CGRect { r.offsetBy(dx: origin.x, dy: origin.y) }
+
+    /// The vertical scroll of the page: the content offset at the top of the visible area.
+    var scroll: CGFloat { page.minY - origin.y }
+
+    /// The place of a small photo in the time line.
+    func frame(_ photo: String) -> CGRect? {
+        guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
+        return toTimeline(p.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY))
+    }
+
+    /// The size of a small photo, as the layout of its strip gives it.
+    func size(_ photo: String) -> CGSize? { strips[photo]?.places[photo]?.size }
+
+    /// The zoom of the small photo: 1 when it shows whole, else 1.25.
+    func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : 1.25 }
+
+    /// Each strip once.
+    var allStrips: [StripFrame] {
+        var seen = Set<ObjectIdentifier>()
+        return strips.values.filter { seen.insert(ObjectIdentifier($0)).inserted }
+    }
+
+    /// The strips in the visible area, from the top.
+    var visibleStrips: [StripFrame] {
+        allStrips.filter { s in
+            let r = toTimeline(s.rect)
+            return r.maxY > page.minY && r.minY < page.maxY
+        }.sorted { $0.rect.minY < $1.rect.minY }
+    }
+
+    /// True when a place in the content of the page is in the visible area or near it.
+    /// The margin is one page height above and below, so a strip changes its size before it comes into view.
+    func isNearView(_ r: CGRect) -> Bool {
+        r.maxY > scroll - page.height && r.minY < scroll + 2 * page.height
+    }
+
+    /// The small photo at a point of the time line. A point outside the visible area has none.
+    func photo(at p: CGPoint) -> String? {
+        guard page.contains(p) else { return nil }
+        for (photo, strip) in strips {
+            guard let place = strip.places[photo] else { continue }
+            let s = toTimeline(strip.rect)
+            guard s.contains(p) else { continue }
+            if place.offsetBy(dx: s.minX - strip.offset, dy: s.minY).contains(p) { return photo }
+        }
+        return nil
+    }
+
+    /// The small photo under the pointer.
+    var photoUnderPointer: String? { pointer.flatMap(photo(at:)) }
+
+    /// The pinch point: the pointer in the visible area, or the middle of the visible area.
+    var pinchPoint: CGPoint {
+        pointer.flatMap { page.contains($0) ? $0 : nil } ?? CGPoint(x: page.midX, y: page.midY)
+    }
+
+    /// The small photo nearest to a point of the time line, with its place. A photo under the point has the distance 0.
+    func nearest(to p: CGPoint) -> (photo: String, frame: CGRect)? {
+        var near: (photo: String, frame: CGRect, d: CGFloat)?
+        for photo in strips.keys {
+            guard let r = frame(photo), r.width > 0, r.height > 0 else { continue }
+            let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+            if d < near?.d ?? .infinity { near = (photo, r, d) }
+        }
+        return near.map { ($0.photo, $0.frame) }
+    }
+
+    /// True when an album row is out of view: above the top margin or below the bottom margin of the visible area.
+    /// Gives nil for a row with no known place.
+    func isAway(row key: String, top: CGFloat = 40, bottom: CGFloat = 110) -> Bool? {
+        guard let row = rows[key] else { return nil }
+        let r = toTimeline(row)
+        return r.maxY < page.minY + top || r.minY > page.maxY - bottom
+    }
+}
+
+/// The photo that stays under the pinch point during a pinch.
+struct PinchAnchor {
+    let photo: String
+    /// The pinch point in the time line.
+    let point: CGPoint
+    /// The place of the point relative to the photo, in units of the photo. A point outside the photo keeps its distance this way.
+    let unit: CGPoint
+
+    /// The anchor at the photo nearest to the pinch point.
+    init?(at point: CGPoint, in frames: PhotoFrames) {
+        guard let n = frames.nearest(to: point) else { return nil }
+        photo = n.photo
+        self.point = point
+        unit = CGPoint(x: (point.x - n.frame.minX) / n.frame.width, y: (point.y - n.frame.minY) / n.frame.height)
+    }
+
+    /// The vertical distance of the photo from its place under the pinch point.
+    func drift(in frames: PhotoFrames) -> CGFloat? {
+        guard let r = frames.frame(photo), frames.page.height > 0 else { return nil }
+        return r.minY + unit.y * r.height - point.y
+    }
+}

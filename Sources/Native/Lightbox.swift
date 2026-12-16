@@ -7,39 +7,6 @@ let timelineSpace = "timeline"
 /// The small photos measure their places in it, so that a scroll of the page does not measure them again.
 let contentSpace = "content"
 
-/// The places of the small photos on the time line. The lightbox flies from and to them.
-/// The class is not observable: a change of a place does not draw the view again.
-final class PhotoFrames {
-    /// The strip of each small photo. The layout of a strip writes it.
-    /// The small photos do not measure their own places, because such a measure runs for each photo on each scroll of the page.
-    var strips: [String: StripFrame] = [:]
-    /// The top left corner of the content of the page in the time line. It changes when the page scrolls.
-    var origin: CGPoint = .zero
-    /// The places of the album rows in the content of the page.
-    var rows: [String: CGRect] = [:]
-
-    /// Changes a place in the content of the page to a place in the time line.
-    func toTimeline(_ r: CGRect) -> CGRect { r.offsetBy(dx: origin.x, dy: origin.y) }
-
-    /// The place of a small photo in the time line.
-    func frame(_ photo: String) -> CGRect? {
-        guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
-        return toTimeline(p.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY))
-    }
-
-    /// The size of a small photo, as the layout of its strip gives it.
-    func size(_ photo: String) -> CGSize? { strips[photo]?.places[photo]?.size }
-    /// The visible area of the page, under the top bar.
-    var page: CGRect = .zero
-    /// The place of the pointer in the time line, or nil when the pointer is outside the window.
-    var pointer: CGPoint?
-    /// The small photos that show whole. The other small photos show their middle part a little larger.
-    var whole: Set<String> = []
-
-    /// The zoom of the small photo: 1 when it shows whole, else 1.25.
-    func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : 1.25 }
-}
-
 /// The final zoom of a small photo when the lightbox closes.
 struct Settle: Equatable {
     let photo: String
