@@ -47,6 +47,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Kuvalajittelija</string>
+  <key>CFBundleDevelopmentRegion</key><string>fi</string>
   <key>CFBundleDisplayName</key><string>Kuvalajittelija</string>
   <key>CFBundleIdentifier</key><string>local.kuvalajittelija</string>
   <key>CFBundleExecutable</key><string>Kuvalajittelija</string>

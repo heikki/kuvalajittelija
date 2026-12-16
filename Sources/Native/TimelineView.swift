@@ -49,7 +49,17 @@ final class TimelineState {
     /// The photo that stays under the pinch point.
     @ObservationIgnored var anchor: PinchAnchor?
     /// The filter of the albums by name and topic. The top bar sets it.
+    /// The filter is a state of the view. It is not a change of the user, so undo does not go back through it.
     var filter = AlbumFilter()
+    /// True while the search field has the focus. The search field keeps this value the same as its focus.
+    var searching = false
+
+    /// Removes the focus from the search field.
+    /// Then ⌘Z and ⇧⌘Z go to the undo manager of the window, not to the text of the field.
+    /// Call this before each change of the user outside the field.
+    func endSearch() {
+        if searching { searching = false }
+    }
 
     /// The decades of the page: the albums that the filter shows and all loose photos.
     func timeline(_ store: Store) -> [Decade] {
@@ -105,12 +115,14 @@ final class TimelineState {
 
     /// Starts the drag of an album.
     func startAlbumDrag(_ key: String) {
+        endSearch()
         drag.begin(.album(key))
         watchRelease()
     }
 
     /// Starts the drag of a photo.
     func startDrag(_ photo: String) {
+        endSearch()
         drag.begin(.photo(photo))
         // A drag that goes on no target can also end without a call. The watch then ends it.
         watchRelease()
@@ -135,6 +147,7 @@ final class TimelineState {
 
     /// Ends the drag after a drop.
     func endDrag() {
+        endSearch()
         cancelPreview()
         drag.drop()
         stopWatch()
@@ -198,6 +211,7 @@ final class TimelineState {
     func show(_ photo: String) {
         // Read the zoom now. The small photo can lose the pointer and change its zoom before the flight starts.
         openZoom = frames.zoom(photo)
+        endSearch()
         lightbox = photo
     }
 
@@ -369,6 +383,8 @@ struct TimelineView: View {
                         ui.updateHover()
                     }
                 }
+                // A click on the page takes the focus from the search field. The click still goes to its target.
+                .simultaneousGesture(TapGesture().onEnded { ui.endSearch() })
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear {
                     ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
@@ -712,6 +728,8 @@ struct AlbumFilterBar: View {
                     .textFieldStyle(.plain)
                     .focused($searching)
                     .onExitCommand { clear() }
+                    .onChange(of: searching) { _, now in ui.searching = now }
+                    .onChange(of: ui.searching) { _, now in if !now { searching = false } }
                 if !ui.filter.text.isEmpty {
                     Button { clear() } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
@@ -995,21 +1013,22 @@ struct YearField: View {
     }
 }
 
-/// The actions of an album.
+/// The actions of an album. Each action first takes the focus from the search field, so that ⌘Z undoes the action.
 struct AlbumMenu: View {
     let key: String
     let store: Store
     let ui: TimelineState
 
     var body: some View {
-        Button("Nimeä uudelleen") { ui.rename(key) }
+        Button("Nimeä uudelleen") { ui.endSearch(); ui.rename(key) }
         Menu("Yhdistä albumiin") {
             ForEach(otherAlbums(), id: \.key) { a in
-                Button(a.name) { ui.join(key, into: a.key, store) }
+                Button(a.name) { ui.endSearch(); ui.join(key, into: a.key, store) }
             }
         }
         Divider()
         Button("Poista albumi", role: .destructive) {
+            ui.endSearch()
             store.delete(album: key)
         }
     }
@@ -1022,7 +1041,7 @@ struct AlbumMenu: View {
     }
 }
 
-/// The actions of one photo.
+/// The actions of one photo. Each action first takes the focus from the search field, so that ⌘Z undoes the action.
 struct PhotoMenu: View {
     let photo: String
     let store: Store
@@ -1030,20 +1049,21 @@ struct PhotoMenu: View {
 
     var body: some View {
         if store.sorting.place(of: photo) != loosePlace {
-            Button("Poista albumista") { store.removeFromAlbum(photo) }
+            Button("Poista albumista") { ui.endSearch(); store.removeFromAlbum(photo) }
         }
         Menu("Siirrä albumiin") {
             ForEach(targets(), id: \.key) { a in
-                Button(a.name) { store.add(photo, to: a.key) }
+                Button(a.name) { ui.endSearch(); store.add(photo, to: a.key) }
             }
         }
         // A decade with no albums is not on the page. This menu reaches it too.
         Menu("Siirrä vuosikymmenelle") {
             ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
-                Button(String(d) + "-luku") { store.move(photo, toDecade: d) }
+                Button(String(d) + "-luku") { ui.endSearch(); store.move(photo, toDecade: d) }
             }
         }
         Button("Tee uusi albumi tästä kuvasta") {
+            ui.endSearch()
             ui.rename(store.newAlbum([photo]))
         }
     }
