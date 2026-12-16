@@ -36,9 +36,8 @@ final class TimelineState {
     /// The photo that the drag picture flies to after a drop. The photo shows when the drag picture arrives.
     var landing: String?
 
-    /// The open album and the open loose photo block. One of each can be open at a time.
+    /// The open album. One album can be open at a time.
     var openAlbum: String?
-    var openLoose: Int?
     /// The album whose name field gets the focus.
     var renaming: String?
     /// The photo in the lightbox.
@@ -66,11 +65,34 @@ final class TimelineState {
         if searching { searching = false }
     }
 
-    /// The decades of the page: the albums that the filter shows and all loose photos.
+    /// The decades of the page: the albums that the filter shows. The loose photos are in the side bar.
     func timeline(_ store: Store) -> [Decade] {
         let sorting = store.sorting
-        return filter.apply(to: store.timeline) { sorting.name(of: $0) }
+        return filter.apply(to: store.timeline) { sorting.name(of: $0) }.albumsOnly
     }
+
+    /// The filter of the loose photos in the side bar. The menu of the side bar sets it.
+    var looseFilter = LooseFilter()
+
+    /// The loose photos that the side bar shows, by decade.
+    func looseSections(_ store: Store) -> [LooseFilter.Section] {
+        looseFilter.sections(store.timeline, store.sorting)
+    }
+
+    /// The shown loose photos of the decade of a photo, in the order of the side bar. The lightbox moves a photo in this list.
+    func looseGroup(of photo: String, _ store: Store) -> [String] {
+        let d = Sorting.decade(store.sorting.estimate(photo))
+        return looseSections(store).first { $0.decade == d }?.photos ?? [photo]
+    }
+
+    /// Puts a loose photo into a decade with the shown photos of the decade in the given order. The hidden photos keep their places.
+    func putLoose(_ photo: String, decade: Int, shown order: [String], _ store: Store) {
+        let all = store.photos(in: .loose(decade: decade))
+        store.put(photo, in: .loose(decade: decade), order: LooseFilter.merge(all, shown: order))
+    }
+
+    /// Scrolls the side bar to a view id with an anchor. The side bar sets it.
+    @ObservationIgnored var scrollSidebar: (String, UnitPoint) -> Void = { _, _ in }
 
     /// Scrolls the page to a content offset. The time line sets it.
     @ObservationIgnored var scrollPageTo: (CGFloat) -> Void = { _ in }
@@ -255,19 +277,19 @@ final class TimelineState {
         lightbox = photo
     }
 
-    /// The albums and the loose photo blocks in the order of the page, with their photos.
+    /// The albums in the order of the page, then the decades of the side bar, with their photos.
     func blocks(_ store: Store) -> [[String]] {
-        timeline(store).flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } + (d.loose.isEmpty ? [] : [d.loose]) }
+        timeline(store).flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } } + looseSections(store).map(\.photos)
     }
 
-    /// The photos that the arrow keys go through: the album of the photo, or the loose photos of its decade.
+    /// The photos that the arrow keys go through: the album of the photo, or all loose photos that the side bar shows.
     func sequence(of photo: String, _ store: Store) -> [String] {
         if basketView, basket.contains(photo) { return basket }
         let sorting = store.sorting
         let place = sorting.place(of: photo)
         if place != loosePlace { return sorting.albums.first { $0.key == place }?.photos ?? [photo] }
-        let d = Sorting.decade(sorting.estimate(photo))
-        return store.timeline.first { $0.decade == d }?.loose ?? [photo]
+        let shown = looseSections(store).flatMap(\.photos)
+        return shown.contains(photo) ? shown : [photo]
     }
 
     // MARK: Basket
@@ -315,27 +337,7 @@ final class TimelineState {
     }
 
     func toggle(album key: String) {
-        openAway = false
         withAnimation(.snappy(duration: 0.3)) { openAlbum = openAlbum == key ? nil : key }
-    }
-
-    /// True when the open album is out of view. The bottom of the page then shows it as a drop target.
-    var openAway = false
-
-    /// Shows the open album at the bottom of the page when its row is out of view.
-    /// The page calls this when it scrolls, and the row calls it when its place changes.
-    func updateOpenAway() {
-        guard let key = openAlbum, let away = frames.isAway(row: key) else { return }
-        if openAway != away { withAnimation(.snappy(duration: 0.25)) { openAway = away } }
-    }
-
-    /// Scrolls the page to an album and puts it in the middle.
-    func scrollTo(album key: String) {
-        withAnimation(.snappy(duration: 0.35)) { scrollPage(key, .center) }
-    }
-
-    func toggle(loose decade: Int) {
-        withAnimation(.snappy(duration: 0.3)) { openLoose = openLoose == decade ? nil : decade }
     }
 
     /// Opens an album and puts its name in edit.
@@ -392,6 +394,8 @@ struct TimelineView: View {
         VStack(spacing: 0) {
             TopBar(store: store, ui: ui)
             Divider()
+            // The time line of the albums on the left, the loose photos in the side bar on the right.
+            HStack(spacing: 0) {
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -408,21 +412,17 @@ struct TimelineView: View {
                             ForEach(decade.years) { row in
                                 YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize, headers: headers)
                             }
-                            if !decade.loose.isEmpty {
-                                LooseView(decade: decade, store: store, ui: ui, images: images, size: thumbSize)
-                            }
                         }
                     }
                     .padding(.horizontal, 24)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background { PageScroller(ui: ui) }
                     // The basket at the bottom does not cover the last photos.
-                    .padding(.bottom, ui.basket.isEmpty && !ui.openAway ? 60 : 140)
+                    .padding(.bottom, ui.basket.isEmpty ? 60 : 140)
                     // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
                     .coordinateSpace(.named(contentSpace))
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(timelineSpace)).origin } action: { o in
                         ui.frames.origin = o
-                        ui.updateOpenAway()
                         ui.updateHover()
                     }
                 }
@@ -451,16 +451,14 @@ struct TimelineView: View {
                     .allowsHitTesting(false)
                 }
                 .overlay(alignment: .bottom) {
-                    HStack(alignment: .bottom, spacing: 12) {
-                        OpenAlbumDock(store: store, ui: ui, images: images)
-                        BasketDock(store: store, ui: ui, images: images)
-                    }
-                    .padding(.bottom, 20)
+                    BasketDock(store: store, ui: ui, images: images).padding(.bottom, 20)
                 }
                 // Show an album that opens from a menu, for example a new album.
                 .onChange(of: ui.renaming) { _, key in
                     if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
+                LooseSidebar(store: store, ui: ui, images: images)
+            }
         }
         .background(Color.page)
         .overlay {
@@ -590,43 +588,6 @@ struct BasketDock: View {
     }
 }
 
-/// The open album at the bottom of the page, when the album itself is out of view.
-/// A photo that comes on it goes to the end of the album. A click shows the album. The × closes it.
-struct OpenAlbumDock: View {
-    @Environment(\.textScale) private var scale
-    let store: Store
-    let ui: TimelineState
-    let images: PhotoImages
-
-    var body: some View {
-        if ui.openAway, let key = ui.openAlbum, let album = store.sorting.albums.first(where: { $0.key == key }) {
-            HStack(spacing: 12) {
-                PhotoStack(photos: Array(album.photos.suffix(5)), images: images)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.sorting.name(of: key)).font(.scaled(15, .bold, scale))
-                    Text("\(YearField.label(album, store.sorting)) · \(photoCount(album.photos.count))")
-                        .font(.scaled(12, .regular, scale))
-                        .foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                Spacer(minLength: 8)
-                Button { ui.toggle(album: key) } label: {
-                    Image(systemName: "xmark.circle.fill").imageScale(.large).foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Sulje albumi")
-            }
-            .dockBox(border: Color.primary.opacity(0.5), targeted: ui.drag.isHighlighted("open"), bright: Color.primary.opacity(0.9))
-            .onTapGesture { ui.scrollTo(album: key) }
-            .help("Näytä albumi")
-            .dockDrop(ui: ui, images: images, key: "open") { photo in
-                store.add(photo, to: key)
-            } accepts: { store.sorting.place(of: $0) != key }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        }
-    }
-}
-
 /// The last photos of a list as a stack of squares.
 struct PhotoStack: View {
     let photos: [String]
@@ -733,6 +694,7 @@ struct TopBar: View {
                     ui.addToBasket(photo)
                 } accepts: { !ui.basket.contains($0) })
             AlbumFilterBar(names: albums.map { sorting.name(of: $0.key) }, ui: ui)
+            LooseSidebarButton(ui: ui)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 10)
@@ -952,11 +914,6 @@ struct AlbumRow: View {
         .opacity(ui.drag.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui.toggle(album: album.key) }
-        // The bottom of the page shows the open album when it is out of view.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(contentSpace)) } action: { r in
-            ui.frames.rows[album.key] = r
-            if ui.openAlbum == album.key { ui.updateOpenAway() }
-        }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
         .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { photo, atStart in
@@ -1117,60 +1074,6 @@ struct PhotoMenu: View {
     }
 }
 
-/// The loose photos of a decade, after the albums of the decade. A photo that comes here leaves its album.
-struct LooseView: View {
-    @Environment(\.textScale) private var scale
-    let decade: Decade
-    let store: Store
-    let ui: TimelineState
-    let images: PhotoImages
-    let size: Double
-
-    /// The left edge of the strip in the row. A drop left of it puts the photo first.
-    @State private var stripX: CGFloat = 200
-
-    var isOpen: Bool { ui.openLoose == decade.decade }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text((decade.years.isEmpty ? "" : "Muut ") + "\(decade.decade)-luvun kuvat")
-                    .font(.scaled(16, .semibold, scale))
-                    .foregroundStyle(.secondary)
-                Text(photoCount(decade.loose.count))
-                    .font(.scaled(14, .regular, scale))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
-            .padding(.vertical, 12)
-            PhotoStrip(photos: decade.loose, place: loosePlace, decade: decade.decade, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
-        }
-        // The padding is the same as the padding of an album, so that the texts are in one line.
-        .padding(.horizontal, 12)
-        // The background changes quickly, also when the album opens with a slower animation.
-        .background {
-            Rectangle().fill(isOpen ? Color.primary.opacity(0.05) : .clear)
-                .animation(.easeOut(duration: 0.12), value: isOpen)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { ui.toggle(loose: decade.decade) }
-        // As in an album, the side of the title puts the photo first, and the right side puts it last.
-        // A photo that comes from another decade gets the middle year of this decade.
-        .coordinateSpace(.named(albumRowSpace))
-        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: PhotoStrip.edgeID(loosePlace, decade.decade), stripX: stripX) { photo, atStart in
-            var order = decade.loose.filter { $0 != photo }
-            order.insert(photo, at: atStart ? 0 : order.count)
-            store.put(photo, in: .loose(decade: decade.decade), order: order)
-        })
-        // Put the block under the albums: the line (20) + the gap (12) + the year (64 × text scale) + the gap (12).
-        .padding(.leading, 20 + 12 + 64 * scale + 12)
-        .background(alignment: .leading) {
-            Rectangle().fill(.separator).frame(width: 3).offset(x: 20 - 1.5)
-        }
-    }
-}
-
 /// Finds the scroll view of a strip, so that a pinch can scroll the strip at once, as the page does.
 struct StripScroller: NSViewRepresentable {
     let strip: StripFrame
@@ -1203,6 +1106,13 @@ struct PhotoStrip: View {
     let isOpen: Bool
     /// The free band above and below the photos. It is a part of the drop target of the strip.
     var inset: CGFloat = 12
+    /// True for a decade of the loose photos in the side bar. A pinch does not change its photos.
+    var inSidebar = false
+
+    /// The scale of a pinch for this strip.
+    var scale: CGFloat { inSidebar ? 1 : ui.pinchScale }
+    /// The name of the strip in the drop previews and at the row edges. The loose photo strips of the decades share one place, so their names have the decade.
+    var key: String { place == loosePlace ? "loose:\(decade ?? 0)" : place }
 
     @State private var width: CGFloat = 600
     @State private var position = ScrollPosition(edge: .leading)
@@ -1219,7 +1129,7 @@ struct PhotoStrip: View {
         // Thus the photos move to their new places, and no photo loads again.
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         ScrollView(.horizontal) {
-            StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size) { thumbnails }
+            StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size, pinches: !inSidebar) { thumbnails }
                 .background { StripScroller(strip: frame) }
         }
         .scrollPosition($position)
@@ -1230,7 +1140,9 @@ struct PhotoStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
         .onDisappear { for (p, s) in ui.frames.strips where s === frame { ui.frames.strips[p] = nil } }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(contentSpace)) } action: { r in
+        // A strip of the side bar measures its place in the time line, because the side bar is not in the content of the page.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(inSidebar ? timelineSpace : contentSpace)) } action: { r in
+            frame.inSidebar = inSidebar
             frame.rect = r
             // During a pinch, the strip of the anchor photo keeps the photo under the pinch point.
             if let a = ui.anchor, frame.places[a.photo] != nil { ui.keepAnchor() }
@@ -1256,23 +1168,24 @@ struct PhotoStrip: View {
     /// Scrolls the strip and the page so that the small photo is in view.
     func bringIntoView(_ f: TimelineState.Follow) {
         guard photos.contains(f.photo), let p = ui.frames.frame(f.photo) else { return }
-        let strip = ui.frames.toTimeline(frame.rect)
+        let strip = ui.frames.place(of: frame)
         let animation: Animation? = f.animated ? .smooth(duration: 0.3) : nil
         // A closed strip scrolls sideways and puts the photo in its middle.
         if !isOpen, p.minX < strip.minX || p.maxX > strip.maxX {
             let x = min(max(0, frame.offset + p.midX - strip.midX), frame.maxOffset)
             withAnimation(animation) { position.scrollTo(x: x) }
         }
-        // The page scrolls and puts the photo in the middle of the free page area.
+        // The page or the side bar scrolls and puts the photo in the middle of the free area.
         // The sticky decade title covers the top 70 points of the page.
-        let page = ui.frames.page, top = page.minY + 70
+        let page = ui.frames.area(of: frame), top = page.minY + (inSidebar ? 0 : 70)
         guard p.minY < top || p.maxY > page.maxY - 20 else { return }
         guard abs(page.height - strip.height) > 1 else { return }
         // The anchor puts the point y of the strip at the point y of the page.
         // Find the anchor that puts the middle of the photo at the middle of the free area.
         let y = (top + page.maxY) / 2 - (p.midY - strip.minY) - page.minY
         let anchor = UnitPoint(x: 0, y: y / (page.height - strip.height))
-        withAnimation(animation) { ui.scrollPage(pageID, anchor) }
+        let scroll = inSidebar ? ui.scrollSidebar : ui.scrollPage
+        withAnimation(animation) { scroll(pageID, anchor) }
     }
 
     var thumbnails: some View {
@@ -1297,13 +1210,8 @@ struct PhotoStrip: View {
     }
 
     /// The order when the pointer is on the edge of the album row: the dragged photo first or last.
-    /// The id of the row edge of a strip. The loose photo strips of the decades share one place, so their ids have the decade.
-    static func edgeID(_ place: String, _ decade: Int?) -> String {
-        place == loosePlace ? "loose:\(decade ?? 0)" : place
-    }
-
     var edgeOrder: [String]? {
-        guard let e = ui.drag.edge, e.album == Self.edgeID(place, decade), let d = ui.drag.photo else { return nil }
+        guard let e = ui.drag.edge, e.album == key, let d = ui.drag.photo else { return nil }
         let others = photos.filter { $0 != d }
         return e.atStart ? [d] + others : others + [d]
     }
@@ -1319,7 +1227,7 @@ struct PhotoStrip: View {
     /// The free place has the shape of the cached image. A photo without a cached image gets a square.
     func photoSize(_ photo: String) -> CGSize {
         if photos.contains(photo), let s = ui.frames.size(photo) { return s }
-        let side = size * ui.pinchScale
+        let side = size * scale
         if let image = images.cached(photo, points: size) { return Thumbnail.fit(image.size, in: side) }
         return ui.frames.size(photo) ?? CGSize(width: side, height: side)
     }
@@ -1332,15 +1240,17 @@ struct PhotoStrip: View {
         let arrangement = StripArrangement(sizes: shownNow.map(photoSize), width: isOpen ? width : .infinity)
         // The point is in the visible part of the strip. A closed strip adds its scroll. The band above the photos is no part of the strip.
         let p = CGPoint(x: point.x + (isOpen ? 0 : frame.offset), y: point.y - inset)
-        return arrangement.order(shownNow, dropping: photo, at: p, height: size * ui.pinchScale)
+        return arrangement.order(shownNow, dropping: photo, at: p, height: size * scale)
     }
 
-    /// The place of the strip in the model.
-    var target: Place { place == loosePlace ? .loose(decade: decade ?? 0) : .album(place) }
-
     /// Puts the dropped photo into the album or the loose photos, at the place of the preview.
+    /// The side bar can hide some loose photos of the decade. They keep their places.
     func drop(_ photo: String, order: [String]) {
-        store.put(photo, in: target, order: order)
+        if place == loosePlace {
+            ui.putLoose(photo, decade: decade ?? 0, shown: order, store)
+        } else {
+            store.put(photo, in: .album(place), order: order)
+        }
     }
 }
 
@@ -1352,10 +1262,12 @@ struct StripLayout<Content: View>: View {
     let isOpen: Bool
     let width: CGFloat
     let size: Double
+    /// False when a pinch does not change the photos of the strip.
+    var pinches = true
     @ViewBuilder let content: Content
 
     var body: some View {
-        let live = ui.pinchScale
+        let live = pinches ? ui.pinchScale : 1
         // During a pinch, only the strips near the visible part of the page change their size.
         // The other strips change at the end of the pinch. A new layout of all strips on each frame is too slow.
         let scale = live == 1 || ui.frames.isNearView(strip.rect) ? live : 1
@@ -1509,7 +1421,7 @@ struct ReorderDrop: DropDelegate {
 
     func dropExited(info: DropInfo) {
         if albumDrag != nil { strip.ui.leave("merge:" + strip.place); return }
-        strip.ui.cancelPreview(of: strip.place)
+        strip.ui.cancelPreview(of: strip.key)
         strip.ui.leave()
         withAnimation(Self.curve) { preview = nil }
     }
@@ -1522,7 +1434,7 @@ struct ReorderDrop: DropDelegate {
         }
         guard let photo = strip.ui.drag.photo else { return false }
         // A change that still waits is the place of the drop.
-        let waiting = strip.ui.previewOwner == strip.place
+        let waiting = strip.ui.previewOwner == strip.key
         strip.ui.cancelPreview()
         let order = waiting ? strip.order(at: info.location, with: photo) : preview ?? strip.order(at: info.location, with: photo)
         strip.ui.endDrag()
@@ -1561,7 +1473,7 @@ struct ReorderDrop: DropDelegate {
                 do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 apply()
             }
-            ui.previewOwner = strip.place
+            ui.previewOwner = strip.key
         }
     }
 }

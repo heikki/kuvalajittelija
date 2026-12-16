@@ -477,7 +477,6 @@ func sampleData() -> PhotoData {
         s.offset = 30
         s.places = ["a": CGRect(x: 0, y: 0, width: 50, height: 40), "b": CGRect(x: 54, y: 0, width: 50, height: 40)]
         f.strips = ["a": s, "b": s]
-        f.rows = ["near": CGRect(x: 0, y: 200, width: 800, height: 60), "above": CGRect(x: 0, y: 0, width: 800, height: 60)]
         return f
     }
 
@@ -518,15 +517,33 @@ func sampleData() -> PhotoData {
         #expect(f.pinchPoint == CGPoint(x: 400, y: 250))
     }
 
-    @Test func viewAndRows() {
+    @Test func nearView() {
         let f = frames()
         #expect(f.isNearView(CGRect(x: 0, y: 890, width: 10, height: 10)))
         #expect(!f.isNearView(CGRect(x: 0, y: 900, width: 10, height: 10)))
-        #expect(f.isAway(row: "near") == false)
-        #expect(f.isAway(row: "above") == true)
-        #expect(f.isAway(row: "none") == nil)
         #expect(f.visibleStrips.count == 1)
         #expect(f.allStrips.count == 1)
+    }
+
+    /// A side bar right of the page with one strip. The strip has its place in the time line, so the scroll of the page does not move it.
+    @Test func stripOfTheSidebar() {
+        let f = frames()
+        f.sidebar = CGRect(x: 800, y: 50, width: 300, height: 400)
+        let s = StripFrame()
+        s.inSidebar = true
+        s.rect = CGRect(x: 810, y: 100, width: 280, height: 40)
+        s.places = ["l": CGRect(x: 10, y: 0, width: 40, height: 40)]
+        f.strips["l"] = s
+        #expect(f.frame("l") == CGRect(x: 820, y: 100, width: 40, height: 40))
+        f.origin.y -= 100
+        #expect(f.frame("l") == CGRect(x: 820, y: 100, width: 40, height: 40))
+        #expect(f.photo(at: CGPoint(x: 830, y: 110)) == "l")
+        // The pinch anchor and the strips of the page do not include the side bar.
+        #expect(f.nearest(to: CGPoint(x: 830, y: 110))?.photo != "l")
+        #expect(f.visibleStrips.allSatisfy { !$0.inSidebar })
+        // A closed side bar has no photos at a point.
+        f.sidebar = .zero
+        #expect(f.photo(at: CGPoint(x: 830, y: 110)) == nil)
     }
 }
 

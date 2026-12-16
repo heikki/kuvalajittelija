@@ -3,8 +3,10 @@ import Foundation
 
 /// The place and the scroll of a strip. A plain class, so that a scroll does not draw the strip again.
 final class StripFrame {
-    /// The place of the strip in the content of the page.
+    /// The place of the strip in the content of the page. A strip of the side bar has its place in the time line.
     var rect: CGRect = .zero
+    /// True for a strip of the loose photos in the side bar. The side bar scrolls alone, and a pinch does not change its photos.
+    var inSidebar = false
     /// The places of the photos in the scroll content of the strip, from its layout.
     var places: [String: CGRect] = [:]
     var offset: CGFloat = 0
@@ -44,10 +46,10 @@ final class PhotoFrames {
     var strips: [String: StripFrame] = [:]
     /// The top left corner of the content of the page in the time line. It changes when the page scrolls.
     var origin: CGPoint = .zero
-    /// The places of the album rows in the content of the page.
-    var rows: [String: CGRect] = [:]
     /// The visible area of the page, under the top bar.
     var page: CGRect = .zero
+    /// The visible area of the side bar of the loose photos. It is empty when the side bar is closed.
+    var sidebar: CGRect = .zero
     /// The place of the pointer in the time line, or nil when the pointer is outside the window.
     var pointer: CGPoint?
     /// The small photos that show whole. The other small photos show their middle part a little larger.
@@ -58,19 +60,29 @@ final class PhotoFrames {
     /// Changes a place in the content of the page to a place in the time line.
     func toTimeline(_ r: CGRect) -> CGRect { r.offsetBy(dx: origin.x, dy: origin.y) }
 
+    /// The place of a strip in the time line.
+    func place(of strip: StripFrame) -> CGRect { strip.inSidebar ? strip.rect : toTimeline(strip.rect) }
+
+    /// The visible area of a strip: the page or the side bar.
+    func area(of strip: StripFrame) -> CGRect { strip.inSidebar ? sidebar : page }
+
     /// The vertical scroll of the page: the content offset at the top of the visible area.
     var scroll: CGFloat { page.minY - origin.y }
 
     /// The place of a small photo in the time line.
     func frame(_ photo: String) -> CGRect? {
         guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
-        return toTimeline(p.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY))
+        let s = place(of: strip)
+        return p.offsetBy(dx: s.minX - strip.offset, dy: s.minY)
     }
 
     /// The free place of a drop in the time line, when a strip shows one.
     func slotFrame() -> CGRect? {
         for strip in allStrips {
-            if let s = strip.slot { return toTimeline(s.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY)) }
+            if let slot = strip.slot {
+                let s = place(of: strip)
+                return slot.offsetBy(dx: s.minX - strip.offset, dy: s.minY)
+            }
         }
         return nil
     }
@@ -87,9 +99,10 @@ final class PhotoFrames {
         return strips.values.filter { seen.insert(ObjectIdentifier($0)).inserted }
     }
 
-    /// The strips in the visible area, from the top.
+    /// The strips of the page in the visible area, from the top.
     var visibleStrips: [StripFrame] {
         allStrips.filter { s in
+            guard !s.inSidebar else { return false }
             let r = toTimeline(s.rect)
             return r.maxY > page.minY && r.minY < page.maxY
         }.sorted { $0.rect.minY < $1.rect.minY }
@@ -101,12 +114,12 @@ final class PhotoFrames {
         r.maxY > scroll - page.height && r.minY < scroll + 2 * page.height
     }
 
-    /// The small photo at a point of the time line. A point outside the visible area has none.
+    /// The small photo at a point of the time line. A point outside the visible area of the page and of the side bar has none.
     func photo(at p: CGPoint) -> String? {
-        guard page.contains(p) else { return nil }
+        guard page.contains(p) || sidebar.contains(p) else { return nil }
         for (photo, strip) in strips {
-            guard let place = strip.places[photo] else { continue }
-            let s = toTimeline(strip.rect)
+            guard let place = strip.places[photo], area(of: strip).contains(p) else { continue }
+            let s = self.place(of: strip)
             guard s.contains(p) else { continue }
             if place.offsetBy(dx: s.minX - strip.offset, dy: s.minY).contains(p) { return photo }
         }
@@ -121,23 +134,16 @@ final class PhotoFrames {
         pointer.flatMap { page.contains($0) ? $0 : nil } ?? CGPoint(x: page.midX, y: page.midY)
     }
 
-    /// The small photo nearest to a point of the time line, with its place. A photo under the point has the distance 0.
+    /// The small photo of the page nearest to a point of the time line, with its place. A photo under the point has the distance 0.
+    /// The photos of the side bar are not included, because a pinch does not change them.
     func nearest(to p: CGPoint) -> (photo: String, frame: CGRect)? {
         var near: (photo: String, frame: CGRect, d: CGFloat)?
-        for photo in strips.keys {
+        for (photo, strip) in strips where !strip.inSidebar {
             guard let r = frame(photo), r.width > 0, r.height > 0 else { continue }
             let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
             if d < near?.d ?? .infinity { near = (photo, r, d) }
         }
         return near.map { ($0.photo, $0.frame) }
-    }
-
-    /// True when an album row is out of view: above the top margin or below the bottom margin of the visible area.
-    /// Gives nil for a row with no known place.
-    func isAway(row key: String, top: CGFloat = 40, bottom: CGFloat = 110) -> Bool? {
-        guard let row = rows[key] else { return nil }
-        let r = toTimeline(row)
-        return r.maxY < page.minY + top || r.minY > page.maxY - bottom
     }
 }
 
