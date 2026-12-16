@@ -14,11 +14,11 @@ enum PerfProbe {
     /// Tells a small photo to zoom as if the pointer comes on it (true) or leaves it (false).
     static let hover = PassthroughSubject<(String, Bool), Never>()
     /// The places of the small photos. The time line sets it.
-    nonisolated(unsafe) static weak var frames: PhotoFrames?
+    static weak var frames: PhotoFrames?
     /// Sets the size of the small photos as a pinch does. Nil ends the pinch and keeps the stored size.
     static let pinch = PassthroughSubject<Double?, Never>()
     /// Gives the distance of the anchor photo of a pinch from its place under the pinch point. The time line sets it.
-    nonisolated(unsafe) static var drift: (() -> CGFloat?)?
+    static var drift: (() -> CGFloat?)?
 }
 
 extension View {
@@ -285,7 +285,8 @@ extension App {
     /// Runs the measure and quits. The page gets some seconds for the photos first.
     func runPerf() {
         let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
             let finish: (String) -> Void = { text in
                 FileHandle.standardError.write(text.data(using: .utf8)!)
                 NSApp.terminate(nil)

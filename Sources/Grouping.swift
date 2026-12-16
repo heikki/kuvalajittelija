@@ -1,11 +1,11 @@
 import CoreGraphics
 import Foundation
-import Vision
+@preconcurrency import Vision
 
 /// Groups scanned photos that probably come from the same shooting session.
 /// The method comes from tools/photo-groups.swift in the Skanneri repo.
 /// It compares Vision feature prints, the print size, the corner type and the colour cast, and joins the photos with average linkage.
-struct Features {
+nonisolated struct Features: Sendable {
     let print: VNFeaturePrintObservation
     let widthMM: Double
     let heightMM: Double
@@ -21,7 +21,7 @@ struct Features {
     }
 }
 
-enum Grouping {
+nonisolated enum Grouping {
     /// The scans say 1200 dpi. Photos does not give the resolution of the file, so use it for the print size.
     static let dpi = 1200.0
 
@@ -95,13 +95,20 @@ enum Grouping {
 
     /// Joins the two nearest groups until the nearest pair is farther apart than the threshold.
     /// Gives the groups of two or more photos, largest first, and the photos without a group.
-    static func groups(_ f: [Features], threshold: Double = 0.9) -> ([[Int]], [Int]) {
+    @concurrent static func groups(_ f: [Features], threshold: Double = 0.9) async -> ([[Int]], [Int]) {
         let n = f.count
-        var d = [[Double]](repeating: [Double](repeating: 0, count: n), count: n)
-        DispatchQueue.concurrentPerform(iterations: n) { i in
-            var row = [Double](repeating: 0, count: n)
-            for j in 0..<n where j != i { row[j] = distance(f[i], f[j]) }
-            d[i] = row
+        // Each task finds one row of the distances. The rows come back in any order.
+        let d = await withTaskGroup(of: (Int, [Double]).self) { tasks in
+            for i in 0..<n {
+                tasks.addTask {
+                    var row = [Double](repeating: 0, count: n)
+                    for j in 0..<n where j != i { row[j] = distance(f[i], f[j]) }
+                    return (i, row)
+                }
+            }
+            var d = [[Double]](repeating: [], count: n)
+            for await (i, row) in tasks { d[i] = row }
+            return d
         }
         var groups: [[Int]] = (0..<n).map { [$0] }
         while true {

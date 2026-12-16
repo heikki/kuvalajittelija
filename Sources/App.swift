@@ -78,54 +78,50 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     @MainActor func startSync() async {
         guard !busy, await Library.requestAccess() else { return }
         busy = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let changed = self.runSync()
-            DispatchQueue.main.async {
-                self.busy = false; self.window.subtitle = ""
-                if changed { self.web.reload(); self.store.reload() }
-                // Load the photos that did not come at the start.
-                self.images.accessChanged()
-            }
-        }
+        let changed = await runSync()
+        busy = false; window.subtitle = ""
+        if changed { web.reload(); store.reload() }
+        // Load the photos that did not come at the start.
+        images.accessChanged()
     }
 
     /// Writes a picture of the page after some seconds. KL_SNAP=<file> starts it, and KL_JS=<code> runs code first.
     func snap(to path: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 4)) {
-            if self.showsNative { self.snapNative(to: path); return }
-            let check = ProcessInfo.processInfo.environment["KL_CHECK"] != nil
-            let js = check ? "exportPlan()" : ProcessInfo.processInfo.environment["KL_JS"] ?? "document.title"
-            self.web.evaluateJavaScript(js) { r, e in
-                if check { self.comparePlan(page: r as? String); NSApp.terminate(nil); return }
-                FileHandle.standardError.write("js: \(String(describing: r)) \(String(describing: e))\n".data(using: .utf8)!)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                  // KL_JS2=<code> runs after the first code and its animations.
-                  self.web.evaluateJavaScript(ProcessInfo.processInfo.environment["KL_JS2"] ?? "0") { r2, _ in
-                    if ProcessInfo.processInfo.environment["KL_JS2"] != nil {
-                        FileHandle.standardError.write("js2: \(String(describing: r2))\n".data(using: .utf8)!)
-                    }
-                    self.web.takeSnapshot(with: nil) { img, _ in
-                        if let img, let t = img.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
-                            try? b.write(to: URL(fileURLWithPath: path))
-                        }
-                        NSApp.terminate(nil)
-                    }
-                  }
+        let env = ProcessInfo.processInfo.environment
+        Task {
+            try? await Task.sleep(for: .seconds(Double(env["KL_WAIT"] ?? "") ?? 4))
+            defer { NSApp.terminate(nil) }
+            if showsNative {
+                // The native view gets 2 more seconds for the photos.
+                try? await Task.sleep(for: .seconds(2))
+                let v = nativeView
+                if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
                 }
+                return
+            }
+            if env["KL_CHECK"] != nil {
+                comparePlan(page: await evaluate("exportPlan()").value as? String)
+                return
+            }
+            let (r, e) = await evaluate(env["KL_JS"] ?? "document.title")
+            FileHandle.standardError.write("js: \(String(describing: r)) \(String(describing: e))\n".data(using: .utf8)!)
+            // KL_JS2=<code> runs after the first code and its animations.
+            try? await Task.sleep(for: .seconds(1.5))
+            if let js2 = env["KL_JS2"] {
+                FileHandle.standardError.write("js2: \(String(describing: await evaluate(js2).value))\n".data(using: .utf8)!)
+            }
+            if let img = try? await web.takeSnapshot(configuration: nil), let t = img.tiffRepresentation,
+               let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
+                try? b.write(to: URL(fileURLWithPath: path))
             }
         }
     }
 
-    /// Writes a picture of the native view. The view gets 2 more seconds for the photos.
-    func snapNative(to path: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            let v = self.nativeView
-            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
-                v.cacheDisplay(in: v.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-            }
-            NSApp.terminate(nil)
-        }
+    /// Runs code in the page. Gives the result or the error.
+    func evaluate(_ js: String) async -> (value: Any?, error: (any Error)?) {
+        do { return (try await web.evaluateJavaScript(js, in: nil, contentWorld: .page), nil) } catch { return (nil, error) }
     }
 
     /// Compares the export plan of the page with the plan of the Swift model and writes the differences.
@@ -215,7 +211,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             store.reload()
             window.contentView = nativeView
             // The window gives the focus to its first text field. The search field gets it only from the user.
-            DispatchQueue.main.async { self.window.makeFirstResponder(self.nativeView) }
+            Task { window.makeFirstResponder(nativeView) }
         } else {
             web.reload()
             window.contentView = web
@@ -223,7 +219,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     }
 
     func status(_ text: String) {
-        DispatchQueue.main.async { self.window.subtitle = text }
+        window.subtitle = text
     }
 
     func alert(_ title: String, _ text: String) {
@@ -265,21 +261,20 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             let chosen = zip(albums, boxes).filter { $0.1.state == .on }.map { $0.0 }
             guard !chosen.isEmpty else { return }
             busy = true
-            DispatchQueue.global(qos: .userInitiated).async {
-                self.runImport(chosen)
-                DispatchQueue.main.async { self.busy = false; self.window.subtitle = ""; self.web.reload(); self.store.reload() }
-            }
+            await runImport(chosen)
+            busy = false; window.subtitle = ""; web.reload(); store.reload()
         }
     }
 
-    func runImport(_ albums: [Library.Album]) {
+    /// Reads the chosen albums and groups their photos. Starts a new project.
+    @concurrent nonisolated func runImport(_ albums: [Library.Album]) async {
         var assets: [PHAsset] = []
         var names: [String] = []
         var source: [String: [String]] = [:]
         var captions: [String: String] = [:]
         var seen = Set<String>()
         for album in albums {
-            status("Luetaan albumia \(album.title)…")
+            await status("Luetaan albumia \(album.title)…")
             let (title, list) = Library.assets(inAlbum: album.id)
             for a in list {
                 let n = Library.name(of: a)
@@ -290,11 +285,11 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         // The page gets the photos from the library, so the copies of an earlier import are not necessary.
         try? FileManager.default.removeItem(at: project.thumbs)
         try? FileManager.default.removeItem(at: project.bigs)
-        let (features, tags, caps) = read(assets, names: names, all: true)
+        let (features, tags, caps) = await read(assets)
         for (i, c) in caps.enumerated() { if let c { captions[names[i]] = c } }
-        status("Ryhmitellään…")
+        await status("Ryhmitellään…")
         let ok = features.indices.filter { features[$0] != nil }
-        let (groups, single) = Grouping.groups(ok.map { features[$0]! })
+        let (groups, single) = await Grouping.groups(ok.map { features[$0]! })
         let byName = { (list: [Int]) in list.map { names[ok[$0]] }.sorted() }
         var type: [String: Any] = [:], tagMap: [String: Any] = [:]
         for i in ok {
@@ -315,33 +310,29 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         project.reset(data: data, ids: ids)
     }
 
-    static func type(_ f: Features) -> [Any] {
+    nonisolated static func type(_ f: Features) -> [Any] {
         let corner = f.cornerType.map { $0 == 1 ? "pyöreät kulmat" : "suorat kulmat" } ?? ""
         return [Int(f.widthMM.rounded()), Int(f.heightMM.rounded()), f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corner]
     }
 
-    /// Reads the features, the tags and the caption of each photo. With images, it also writes the thumbnails.
-    func read(_ assets: [PHAsset], names: [String], images: [Bool]? = nil, all: Bool = false) -> ([Features?], [[String]], [String?]) {
+    /// Reads the features, the tags and the caption of each photo.
+    /// A few photos at a time are read, one for each processor core.
+    @concurrent nonisolated func read(_ assets: [PHAsset]) async -> ([Features?], [[String]], [String?]) {
         var features = [Features?](repeating: nil, count: assets.count)
         var tags = [[String]](repeating: [], count: assets.count)
         var caps = [String?](repeating: nil, count: assets.count)
-        let lock = NSLock()
-        var done = 0
-        DispatchQueue.concurrentPerform(iterations: assets.count) { i in
-            let a = assets[i]
+        let all = await Parallel.map(assets, width: ProcessInfo.processInfo.activeProcessorCount, progress: { done in
+            if done % 10 == 0 { await self.status("Luetaan kuvia: \(done) / \(assets.count)") }
+        }) { a in
             var f: Features?
             var t: [String] = []
-            if all || images?[i] == true, let img = Library.image(a, size: 512) {
+            if let img = await Library.image(a, size: 512) {
                 f = Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight)
                 t = Tags.of(img)
             }
-            let c = Library.caption(a)
-            lock.lock()
-            features[i] = f; tags[i] = t; caps[i] = c; done += 1
-            let d = done
-            lock.unlock()
-            if d % 10 == 0 { status("Luetaan kuvia: \(d) / \(assets.count)") }
+            return (f, t, await Library.caption(a))
         }
+        for (i, r) in all.enumerated() { (features[i], tags[i], caps[i]) = r }
         return (features, tags, caps)
     }
 
@@ -350,7 +341,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
     /// and reads the captions of all photos again, because the user can change a caption in Photos at any time.
     /// The changes of the user stay. Gives true when the page must load again.
-    func runSync() -> Bool {
+    @concurrent nonisolated func runSync() async -> Bool {
         let start = Date()
         guard var data = project.data() else { return false }
         var sources = data["sources"] as? [String] ?? []
@@ -360,7 +351,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             sources = Library.albums().filter { titles.contains($0.title) }.map(\.id)
         }
         guard !sources.isEmpty else { return false }
-        status("Tarkistetaan albumeja…")
+        await status("Tarkistetaan albumeja…")
         var assets: [PHAsset] = [], names: [String] = [], source: [String: [String]] = [:], seen = Set<String>()
         for id in sources {
             let (title, list) = Library.assets(inAlbum: id)
@@ -375,7 +366,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         var single = data["single"] as? [String] ?? []
         let known = Set(groups.flatMap { $0 } + single)
         let fresh = assets.indices.filter { !known.contains(names[$0]) }
-        let (features, tags, caps) = read(fresh.map { assets[$0] }, names: fresh.map { names[$0] }, all: true)
+        let (features, tags, caps) = await read(fresh.map { assets[$0] })
         var type = data["type"] as? [String: Any] ?? [:]
         var tagMap = data["tags"] as? [String: Any] ?? [:]
         var cap = data["cap"] as? [String: String] ?? [:]
@@ -403,11 +394,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
                 fileCheck.append(i)
             }
         }
-        var fileCaps = [String?](repeating: nil, count: fileCheck.count)
-        let lock = NSLock()
-        DispatchQueue.concurrentPerform(iterations: fileCheck.count) { k in
-            let c = Library.fileCaption(assets[fileCheck[k]])
-            lock.lock(); fileCaps[k] = c; lock.unlock()
+        let fileCaps = await Parallel.map(fileCheck.map { assets[$0] }, width: ProcessInfo.processInfo.activeProcessorCount) { a in
+            await Library.fileCaption(a)
         }
         for (k, i) in fileCheck.enumerated() where cap[names[i]] != fileCaps[k] {
             cap[names[i]] = fileCaps[k]; captionChanges += 1
@@ -437,8 +425,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     @objc func exportAlbums() {
         guard !busy, project.exists else { return }
         // End an edit on the page first, so that the name or the year in the edit is in the files.
-        web.evaluateJavaScript("document.activeElement && document.activeElement.blur()") { _, _ in
-            DispatchQueue.main.async { self.confirmExport(self.sorting().exportPlan()) }
+        Task {
+            _ = await evaluate("document.activeElement && document.activeElement.blur()")
+            confirmExport(sorting().exportPlan())
         }
     }
 
@@ -459,15 +448,13 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         Task {
             do {
                 let r = try await Library.make(plans, folder: folder)
-                await MainActor.run {
-                    var text = "Kansioon ”\(folder)” tuli \(r.made) albumia."
-                    if !r.updated.isEmpty { text += " \(r.updated.count) albumia oli jo olemassa, ja niiden kuvat ja järjestys päivitettiin." }
-                    self.alert("Albumit luotu", text)
-                }
+                var text = "Kansioon ”\(folder)” tuli \(r.made) albumia."
+                if !r.updated.isEmpty { text += " \(r.updated.count) albumia oli jo olemassa, ja niiden kuvat ja järjestys päivitettiin." }
+                alert("Albumit luotu", text)
             } catch {
-                await MainActor.run { self.alert("Albumien luonti epäonnistui", error.localizedDescription) }
+                alert("Albumien luonti epäonnistui", error.localizedDescription)
             }
-            await MainActor.run { self.busy = false; self.window.subtitle = "" }
+            busy = false; window.subtitle = ""
         }
     }
 
@@ -479,44 +466,39 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         project.put(path: path, value: val)
     }
 
-    private var stopped = Set<ObjectIdentifier>()
-    /// Gets at most 6 photos at a time. Many requests at once block many threads and some requests fail.
-    private let loader = DispatchQueue(label: "loader", qos: .userInitiated, attributes: .concurrent)
-    private let slots = DispatchSemaphore(value: 6)
-    private let cache: NSCache<NSString, NSData> = { let c = NSCache<NSString, NSData>(); c.totalCostLimit = 300_000_000; return c }()
-    private let stopLock = NSLock()
+    /// The running loads of the page, by the request. A stopped request cancels its load.
+    private var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Gets at most 6 photos at a time. Many requests at once make some requests fail.
+    private let slots = Gate(6)
+    private let cache = DataCache(limit: 300_000_000)
 
-    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let path = url.path.removingPercentEncoding ?? url.path
         let id = ObjectIdentifier(task)
-        loader.async {
-            let data = self.file(path)
-            DispatchQueue.main.async {
-                self.stopLock.lock()
-                let gone = self.stopped.remove(id) != nil
-                self.stopLock.unlock()
-                if gone { return }
-                guard let data else {
-                    task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
-                    task.didFinish()
-                    return
-                }
-                let type = UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                                                headerFields: ["Content-Type": type, "Cache-Control": "no-store"])!)
-                task.didReceive(data)
+        loads[id] = Task {
+            let data = await file(path)
+            // The page stopped the request. The task must not answer it.
+            guard loads.removeValue(forKey: id) != nil else { return }
+            guard let data else {
+                task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
                 task.didFinish()
+                return
             }
+            let type = UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                            headerFields: ["Content-Type": type, "Cache-Control": "no-store"])!)
+            task.didReceive(data)
+            task.didFinish()
         }
     }
 
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
-        stopLock.lock(); stopped.insert(ObjectIdentifier(task)); stopLock.unlock()
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        loads.removeValue(forKey: ObjectIdentifier(task))?.cancel()
     }
 
     /// Gives the file of a page path. Makes the large image of a photo at the first request.
-    func file(_ path: String) -> Data? {
+    @concurrent nonisolated func file(_ path: String) async -> Data? {
         let p = path.hasPrefix("/") ? String(path.dropFirst()) : path
         switch p {
         case "data.json": return try? Data(contentsOf: project.dataURL)
@@ -529,14 +511,18 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         if p.hasPrefix("thumb/") || p.hasPrefix("big/") {
             let small = p.hasPrefix("thumb/")
             let n = String(p.dropFirst(small ? 6 : 4).dropLast(4))
-            let key = p as NSString
-            if let d = cache.object(forKey: key) { return d as Data }
-            slots.wait()
-            defer { slots.signal() }
-            if [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)), let id = project.ids[n], let a = Library.asset(id),
-               let img = Library.image(a, size: small ? 480 : 2000), let d = Library.jpegData(img, quality: small ? 0.8 : 0.88) {
-                cache.setObject(d as NSData, forKey: key, cost: d.count)
-                return d
+            if let d = cache[p] { return d }
+            await slots.enter()
+            var made: Data?
+            if !Task.isCancelled, [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
+               let id = project.ids[n], let a = Library.asset(id),
+               let img = await Library.image(a, size: small ? 480 : 2000) {
+                made = Library.jpegData(img, quality: small ? 0.8 : 0.88)
+            }
+            await slots.leave()
+            if let made {
+                cache[p] = made
+                return made
             }
             return try? Data(contentsOf: small ? project.thumb(n) : project.big(n))
         }
@@ -550,7 +536,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
 /// Finds simple subject tags of a photo from the Vision scene labels. The page filters the loose photos by them.
-enum Tags {
+nonisolated enum Tags {
     static let table: [(String, [String], Float)] = [
         ("lapset", ["child", "baby"], 0.5),
         ("talvi", ["snow", "frozen", "winter_sport"], 0.3),

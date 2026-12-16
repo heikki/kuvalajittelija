@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The coordinate space of the time line. The flight of the lightbox uses it.
-let timelineSpace = "timeline"
+nonisolated let timelineSpace = "timeline"
 /// The coordinate space of the content of the page. It moves with the vertical scroll of the page.
 /// The small photos measure their places in it, so that a scroll of the page does not measure them again.
-let contentSpace = "content"
+nonisolated let contentSpace = "content"
 
 /// The final zoom of a small photo when the lightbox closes.
 struct Settle: Equatable {
@@ -189,7 +189,7 @@ struct Lightbox: View {
                 focused = true
                 waiting = true
                 // Let the layout measure the free area first. Then fly.
-                DispatchQueue.main.async { flyIn() }
+                Task { flyIn() }
                 watchScroll()
             }
             .onDisappear { stopScroll() }
@@ -303,7 +303,10 @@ struct Lightbox: View {
                 zoom = 1
                 pan = .zero
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { if ui.lightbox == photo { flyOut(photo) } }
+            Task {
+                try? await Task.sleep(for: .seconds(0.16))
+                if ui.lightbox == photo { flyOut(photo) }
+            }
         } else {
             flyOut(photo)
         }
@@ -313,7 +316,7 @@ struct Lightbox: View {
     func flyOut(_ photo: String) {
         reveal(photo)
         // The scroll moves the small copy. Its new place is known after the next layout.
-        DispatchQueue.main.async {
+        Task {
             // The small copy gets its final zoom now, from the place of the pointer. The flight lands on that zoom,
             // and the small copy does not zoom again after the landing.
             let whole = ui.frames.pointer.map { ui.frames.frame(photo)?.contains($0) ?? false } ?? false
