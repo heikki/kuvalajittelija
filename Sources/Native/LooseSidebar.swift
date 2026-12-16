@@ -16,8 +16,15 @@ struct LooseSidebar: View {
     @AppStorage(LooseSidebar.openKey) private var open = true
 
     static let openKey = "looseOpen"
-    /// The width of the open side bar.
-    static let width: CGFloat = 320
+    /// The width of the open side bar. The user changes it with a drag of the left edge. The app keeps it between the starts.
+    @AppStorage(LooseSidebar.widthKey) private var width: Double = LooseSidebar.defaultWidth
+    /// The width at the start of a drag of the edge.
+    @State private var dragStart: Double?
+
+    static let widthKey = "looseWidth"
+    static let defaultWidth: Double = 320
+    /// The widths that a drag of the edge can give. One photo of the largest size fits at the smallest width.
+    static let widths: ClosedRange<Double> = 220...560
     /// The side of a photo in the side bar. A pinch over the side bar changes it. The time line has its own size.
     @AppStorage(LooseSidebar.sizeKey) private var photoSize: Double = LooseSidebar.defaultSize
 
@@ -94,8 +101,28 @@ struct LooseSidebar: View {
             }
         }
         .padding([.top, .horizontal], 14)
-        .frame(width: Self.width)
+        .frame(width: Self.widths.clamp(width))
+        .overlay(alignment: .leading) { edge }
         .transition(.move(edge: .trailing))
+    }
+
+    /// The left edge of the open side bar. A drag of the edge changes the width. A double click gives the default width.
+    var edge: some View {
+        Color.clear
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .offset(x: -4)
+            .pointerStyle(.frameResize(position: .leading))
+            // The global space does not move with the edge, so the drag does not shake.
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in
+                    let start = dragStart ?? Self.widths.clamp(width)
+                    dragStart = start
+                    width = Self.widths.clamp(start - g.translation.width)
+                }
+                .onEnded { _ in dragStart = nil })
+            .onTapGesture(count: 2) { width = Self.defaultWidth }
+            .help("Muuta irtokuvien leveyttä vetämällä")
     }
 
     /// The narrow strip at the right edge: the button, the name and the count. A click opens the side bar.
@@ -157,4 +184,9 @@ struct SidebarScroller: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+extension ClosedRange where Bound == Double {
+    /// The value, moved into the range.
+    func clamp(_ value: Double) -> Double { Swift.min(Swift.max(value, lowerBound), upperBound) }
 }
