@@ -798,7 +798,7 @@ func sampleData() -> PhotoData {
     @Test func undoOfAnImportBringsBackTheWork() throws {
         let (store, undo) = try Undo().store()
         let project = store.project
-        store.rename(album: "a1", to: "Juhannus")
+        Undo().act(undo) { store.rename(album: "a1", to: "Juhannus") }
         let beforeFiles = project.files()
         let beforeState = store.state
         let data = try JSONSerialization.data(withJSONObject: [
