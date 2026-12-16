@@ -6,7 +6,7 @@ import Vision
 import WebKit
 
 @main
-final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
+final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScriptMessageHandler, WKURLSchemeHandler {
     static func main() {
         let app = NSApplication.shared
         let delegate = App()
@@ -27,9 +27,13 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         v.sizingOptions = []
         return v
     }()
-    let nativeItem = NSMenuItem(title: "Natiivinäkymä", action: #selector(toggleNative), keyEquivalent: "1")
-    /// True when the window shows the native view. KL_NATIVE=1 starts with it.
-    var showsNative = ProcessInfo.processInfo.environment["KL_NATIVE"] != nil || UserDefaults.standard.bool(forKey: "native")
+    let nativeItem = NSMenuItem(title: "Verkkosivunäkymä", action: #selector(toggleNative), keyEquivalent: "1")
+    let looseItem = NSMenuItem(title: "Irtokuvat", action: #selector(toggleLoose), keyEquivalent: "s")
+    /// True when the window shows the native view. The app starts with the native view, unless the user chose the review page.
+    /// A check from the command line (KL_SNAP) starts with the review page. KL_NATIVE=1 starts it with the native view.
+    var showsNative = ProcessInfo.processInfo.environment["KL_SNAP"] != nil
+        ? ProcessInfo.processInfo.environment["KL_NATIVE"] != nil
+        : UserDefaults.standard.string(forKey: "view") != "web"
     /// The running measure of KL_PERF.
     var perf: NSObject?
 
@@ -177,7 +181,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         let smaller = NSMenuItem(title: "Pienennä tekstiä", action: #selector(textSmaller), keyEquivalent: "-")
         let normal = NSMenuItem(title: "Todellinen koko", action: #selector(textNormal), keyEquivalent: "0")
         for i in [bigger, smaller, normal] { i.target = self }
-        menu("Näytä", [nativeItem, .separator(), bigger, smaller, normal])
+        looseItem.target = self
+        looseItem.keyEquivalentModifierMask = [.command, .control]
+        menu("Näytä", [looseItem, .separator(), bigger, smaller, normal, .separator(), nativeItem])
         menu("Ikkuna", [item("Pienennä", #selector(NSWindow.miniaturize(_:)), "m"), item("Sulje", #selector(NSWindow.performClose(_:)), "w")])
         NSApp.mainMenu = main
     }
@@ -198,14 +204,31 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     /// Changes the view from the menu. The app keeps the choice for the next start.
     @objc func toggleNative() {
         showNative(!showsNative)
-        UserDefaults.standard.set(showsNative, forKey: "native")
+        UserDefaults.standard.set(showsNative ? "native" : "web", forKey: "view")
+    }
+
+    /// Opens or minimizes the side bar of the loose photos. The native view reads the state from the user defaults.
+    @objc func toggleLoose() {
+        let key = LooseSidebar.openKey
+        let open = UserDefaults.standard.object(forKey: key) as? Bool ?? true
+        UserDefaults.standard.set(!open, forKey: key)
+    }
+
+    /// Shows the state of the view items. The side bar item works only in the native view.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item === looseItem {
+            item.state = UserDefaults.standard.object(forKey: LooseSidebar.openKey) as? Bool ?? true ? .on : .off
+            return showsNative
+        }
+        if item === nativeItem { item.state = showsNative ? .off : .on }
+        return true
     }
 
     /// Shows the native view or the review page in the window.
     /// The native view reads the project files again, because the page can have changed them.
     func showNative(_ on: Bool) {
         showsNative = on
-        nativeItem.state = on ? .on : .off
+        nativeItem.state = on ? .off : .on
         if on {
             store.undoManager = window.undoManager
             store.reload()
