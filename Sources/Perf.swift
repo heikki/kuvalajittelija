@@ -17,6 +17,10 @@ enum PerfProbe {
     static let pinch = PassthroughSubject<Double?, Never>()
     /// Gives the distance of the anchor photo of a pinch from its place under the pinch point. The time line sets it.
     static var drift: (() -> CGFloat?)?
+    /// True when the pinch of the measure is over the side bar of the loose photos. KL_PERF_SIDEBAR=1 sets it.
+    static let sidebar = ProcessInfo.processInfo.environment["KL_PERF_SIDEBAR"] != nil
+    /// The key of the stored size that the pinch of the measure changes.
+    static var sizeKey: String { sidebar ? "looseThumbSize" : "thumbSize" }
 }
 
 extension View {
@@ -161,13 +165,13 @@ final class NativePerf: NSObject {
             if pinchRounds > 1, t >= 2 { pinchRounds -= 1; pinchStart = now; t = 0 }
             if t >= 2 { measureStrips() }
             // The last frame of the pinch has the stored size again. Thus the end of the pinch shows only the jump of the last layout.
-            if t >= 2, !pinchBack { pinchBack = true; PerfProbe.pinch.send(UserDefaults.standard.object(forKey: "thumbSize") as? Double ?? 64); return }
+            if t >= 2, !pinchBack { pinchBack = true; PerfProbe.pinch.send(UserDefaults.standard.object(forKey: PerfProbe.sizeKey) as? Double ?? 64); return }
             if t >= 2 { PerfProbe.pinch.send(nil); phase = 4; return }
             let f = t < 1 ? t : 2 - t
             measureStrips()
             // The pinch starts at the stored size, so that its first frame does not jump. KL_PERF_TO sets the other size.
             // KL_PERF_FROM starts at another size. Then the first frame jumps, and the end of the pinch jumps back.
-            let base = Double(ProcessInfo.processInfo.environment["KL_PERF_FROM"] ?? "") ?? UserDefaults.standard.object(forKey: "thumbSize") as? Double ?? 64
+            let base = Double(ProcessInfo.processInfo.environment["KL_PERF_FROM"] ?? "") ?? UserDefaults.standard.object(forKey: PerfProbe.sizeKey) as? Double ?? 64
             let to = Double(ProcessInfo.processInfo.environment["KL_PERF_TO"] ?? "") ?? (base < 110 ? 140 : 64)
             PerfProbe.pinch.send(base + (to - base) * f)
             if watches.isEmpty { measureStrips() }
@@ -204,6 +208,7 @@ final class NativePerf: NSObject {
         let fx = Double(ProcessInfo.processInfo.environment["KL_PERF_X"] ?? "") ?? 0.5
         focusX = frames.page.minX + fx * frames.page.width
         frames.pointer = CGPoint(x: focusX, y: frames.page.midY)
+        if PerfProbe.sidebar { frames.pointer = CGPoint(x: frames.sidebar.midX, y: frames.sidebar.midY) }
         guard ProcessInfo.processInfo.environment["KL_PERF_STRIPS"] != nil else { return }
         var seen = Set<ObjectIdentifier>()
         var i = 0

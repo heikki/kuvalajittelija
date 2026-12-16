@@ -541,6 +541,18 @@ func sampleData() -> PhotoData {
         // The pinch anchor and the strips of the page do not include the side bar.
         #expect(f.nearest(to: CGPoint(x: 830, y: 110))?.photo != "l")
         #expect(f.visibleStrips.allSatisfy { !$0.inSidebar })
+        // A pinch over the side bar has its anchor in the side bar.
+        #expect(!f.pointerInSidebar)
+        #expect(f.sidebarPinchPoint == CGPoint(x: 950, y: 250))
+        f.pointer = CGPoint(x: 840, y: 110)
+        #expect(f.pointerInSidebar)
+        let a = PinchAnchor(at: f.sidebarPinchPoint, in: f, inSidebar: true)
+        #expect(a?.photo == "l")
+        #expect(a?.inSidebar == true)
+        #expect(f.isNearView(s))
+        s.rect.origin.y = 900
+        #expect(!f.isNearView(s))
+        s.rect.origin.y = 100
         // A closed side bar has no photos at a point.
         f.sidebar = .zero
         #expect(f.photo(at: CGPoint(x: 830, y: 110)) == nil)
