@@ -23,7 +23,11 @@ nonisolated final class Project: @unchecked Sendable {
     }
 
     /// The one project of this version. A later version can keep many projects.
-    static func current() -> Project { Project(folder: root.appendingPathComponent("projekti", isDirectory: true)) }
+    /// KL_PROJECT=<folder> uses another folder. Use it for tests with a copy of the project.
+    static func current() -> Project {
+        if let path = ProcessInfo.processInfo.environment["KL_PROJECT"] { return Project(folder: URL(fileURLWithPath: path, isDirectory: true)) }
+        return Project(folder: root.appendingPathComponent("projekti", isDirectory: true))
+    }
 
     init(folder: URL) {
         self.folder = folder
