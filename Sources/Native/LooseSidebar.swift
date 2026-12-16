@@ -38,8 +38,8 @@ struct LooseSidebar: View {
         .background(Color.primary.opacity(ui.drag.isHighlighted("loose") ? 0.1 : 0.03))
         .overlay(alignment: .leading) { Divider() }
         // A photo of an album that comes on the side bar becomes a loose photo. A decade strip takes a drop to its place itself.
-        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose") { photo in
-            store.removeFromAlbum(photo)
+        .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose") { group in
+            store.removeFromAlbum(group)
         } accepts: { store.sorting.place(of: $0) != loosePlace })
     }
 
