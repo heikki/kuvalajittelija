@@ -9,6 +9,8 @@ final class StripFrame {
     var places: [String: CGRect] = [:]
     var offset: CGFloat = 0
     var maxOffset: CGFloat = 0
+    /// The free place where a drop puts the dragged photo, in the scroll content of the strip. Nil when the strip shows none.
+    var slot: CGRect?
     /// The width of the scroll content of the strip.
     var contentWidth: CGFloat = 0
     /// The place of the visible left edge of the strip at the start of a pinch, as a part of the content width.
@@ -63,6 +65,14 @@ final class PhotoFrames {
     func frame(_ photo: String) -> CGRect? {
         guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
         return toTimeline(p.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY))
+    }
+
+    /// The free place of a drop in the time line, when a strip shows one.
+    func slotFrame() -> CGRect? {
+        for strip in allStrips {
+            if let s = strip.slot { return toTimeline(s.offsetBy(dx: strip.rect.minX - strip.offset, dy: strip.rect.minY)) }
+        }
+        return nil
     }
 
     /// The size of a small photo, as the layout of its strip gives it.
