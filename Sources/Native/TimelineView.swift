@@ -904,36 +904,85 @@ struct AlbumRow: View {
 /// The prefix of the drag text of an album.
 let albumDragPrefix = "album:"
 
-/// The name of an open album in a field. Return or a click outside keeps the name. Escape cancels the edit.
+/// The name of an open album. The name is a text, so that a right-click shows the menu of the album.
+/// A click on the name or the menu item "Nimeä uudelleen" puts the name in edit.
+/// Return, or a click outside the field, keeps the name. Escape cancels the edit.
 struct NameField: View {
     @Environment(\.textScale) private var scale
     let key: String
     let store: Store
     let ui: TimelineState
+    @State private var editing = false
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("Albumin nimi", text: $text)
-            .textFieldStyle(.plain)
-            .font(.scaled(16, .semibold, scale))
-            .focused($focused)
-            .onAppear {
-                text = store.sorting.name(of: key)
-                if ui.renaming == key { focused = true; ui.renaming = nil }
+        Group {
+            if editing {
+                // The edit has the look of a text field with a focus ring, so that it differs from the plain name.
+                TextField("Albumin nimi", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                    .onAppear { focused = true }
+                    .onSubmit(save)
+                    .onChange(of: focused) { _, now in if !now { save() } }
+                    .onExitCommand { editing = false }
+                    .endEditOnOutsideClick { focused = false }
+            } else {
+                Text(store.sorting.name(of: key))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: edit)
             }
-            .onChange(of: ui.renaming) { _, k in
-                if k == key { focused = true; ui.renaming = nil }
-            }
-            .onSubmit(save)
-            .onChange(of: focused) { _, now in if !now { save() } }
-            .onExitCommand { text = store.sorting.name(of: key); focused = false }
+        }
+        .font(.scaled(16, .semibold, scale))
+        .onAppear { if ui.renaming == key { ui.renaming = nil; edit() } }
+        .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; edit() } }
+    }
+
+    func edit() {
+        text = store.sorting.name(of: key)
+        editing = true
     }
 
     func save() {
+        guard editing else { return }
+        editing = false
         let n = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n != store.sorting.name(of: key) else { text = store.sorting.name(of: key); return }
+        guard !n.isEmpty, n != store.sorting.name(of: key) else { return }
         store.rename(album: key, to: n)
+    }
+}
+
+extension View {
+    /// Calls `end` when a mouse click lands outside the text field in edit.
+    /// AppKit keeps the focus in a text field after a click on a plain area, so the edit does not end by itself.
+    func endEditOnOutsideClick(_ end: @escaping () -> Void) -> some View {
+        modifier(OutsideClick(end: end))
+    }
+}
+
+/// Watches the clicks of the window while a text field is in edit.
+private struct OutsideClick: ViewModifier {
+    let end: () -> Void
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+                    guard let window = event.window, let editor = window.firstResponder as? NSTextView,
+                          let field = editor.delegate as? NSView, let root = window.contentView else { return event }
+                    let hit = root.hitTest(root.convert(event.locationInWindow, from: nil))
+                    if let hit, hit.isDescendant(of: field) || hit.isDescendant(of: editor) { return event }
+                    end()
+                    return event
+                }
+            }
+            .onDisappear {
+                if let m = monitor { NSEvent.removeMonitor(m) }
+                monitor = nil
+            }
     }
 }
 
@@ -962,6 +1011,7 @@ struct YearField: View {
                 .onSubmit { save() }
                 .onChange(of: focused) { _, now in if !now { save() } }
                 .onExitCommand { editing = false }
+                .endEditOnOutsideClick { focused = false }
         } else {
             Button(Self.label(album, store.sorting)) {
                 if let info = store.state.albums[album.key], info.userYear != nil {
