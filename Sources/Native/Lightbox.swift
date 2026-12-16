@@ -98,8 +98,10 @@ struct Lightbox: View {
                 DispatchQueue.main.async { flyIn() }
             }
             .onChange(of: box) { flyIn() }
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .escape]) { press in
-                key(press, photo) ? .handled : .ignored
+            // A held key repeats the step. The closure reads the photo from the state, because a repeat can come before the next body.
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
+                guard let now = ui.lightbox else { return .ignored }
+                return key(press, now) ? .handled : .ignored
             }
             .task(id: "\(images.generation)/\(photo)") {
                 big = nil
@@ -204,7 +206,11 @@ struct Lightbox: View {
 
     /// Arrow: one photo. Shift and arrow: ten photos. Home and End: the first and the last photo.
     /// Up and down: the album above or below. Option and arrow: move the photo one place in its album. Escape: close.
+    /// A held arrow key repeats its step. The page behind follows only when the repeat stops.
+    /// Escape and Option with an arrow do not repeat, so that a held key does not move the photo far by accident.
     func key(_ press: KeyPress, _ photo: String) -> Bool {
+        let repeated = press.phase == .repeat
+        if repeated, press.key == .escape || press.modifiers.contains(.option) { return true }
         if press.key == .escape {
             if moving { moving = false } else { close() }
             return true
@@ -215,7 +221,7 @@ struct Lightbox: View {
             let blocks = ui.blocks(store)
             guard let b = blocks.firstIndex(where: { $0.contains(photo) }) else { return true }
             let t = b + (press.key == .downArrow ? 1 : -1)
-            if t >= 0, t < blocks.count, let first = blocks[t].first { ui.go(to: first) }
+            if t >= 0, t < blocks.count, let first = blocks[t].first { ui.go(to: first, repeated: repeated) }
             return true
         }
         let seq = ui.sequence(of: photo, store)
@@ -244,7 +250,7 @@ struct Lightbox: View {
         case .end: j = seq.count - 1
         default: return false
         }
-        if j != i { ui.go(to: seq[j]) }
+        if j != i { ui.go(to: seq[j], repeated: repeated) }
         return true
     }
 }

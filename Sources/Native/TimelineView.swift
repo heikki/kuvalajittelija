@@ -202,10 +202,16 @@ final class TimelineState {
     }
 
     /// Shows another photo in the lightbox. The page behind follows it, so that the close flight lands in view.
-    func go(to photo: String) {
+    /// During the repeat of a held key, the page follows only after the last step. Each scroll of the page costs time.
+    func go(to photo: String, repeated: Bool = false) {
         lightbox = photo
-        follow(photo, animated: true)
+        followLater?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.follow(photo, animated: true) }
+        followLater = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (repeated ? 0.15 : 0), execute: work)
     }
+    /// The follow of the page that waits for the end of a key repeat.
+    @ObservationIgnored private var followLater: DispatchWorkItem?
 
     /// Opens the lightbox. The photo flies from its small copy.
     func show(_ photo: String) {
