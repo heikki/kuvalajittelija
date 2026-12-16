@@ -81,6 +81,7 @@ final class TimelineHost: NSHostingView<TimelineView> {
                 // AppKit removed its picture before the page showed the photo, so the place was empty for a moment.
                 if let ui, let photo, let target, let start,
                    let from = ui.picture(at: host.convert(info.draggingLocation, from: nil), size: start.size) {
+                    hide(info, at: view.convert(from, from: host), in: view)
                     ui.flyDrop(photo, from: from, to: target)
                 } else if let target {
                     fly(info, to: view.convert(target, from: host), in: view)
@@ -94,6 +95,17 @@ final class TimelineHost: NSHostingView<TimelineView> {
 
     /// The drop of SwiftUI before the app added its step.
     private static var originalDrop: IMP?
+
+    /// Removes the drag picture of AppKit at once. Without this, the picture stays at the drop point and fades out slowly
+    /// on top of the flight of the page. The place is the place of the picture now, in the space of the view.
+    /// The picture gets an image that draws nothing, so the step of AppKit to the place shows nothing.
+    static func hide(_ info: NSDraggingInfo, at place: CGRect, in view: NSView) {
+        info.animatesToDestination = true
+        let empty = NSImage(size: NSSize(width: 1, height: 1), flipped: false) { _ in true }
+        info.enumerateDraggingItems(options: [], for: view, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
+            item.setDraggingFrame(place, contents: empty)
+        }
+    }
 
     /// Moves the drag picture to a place in a view, in the size of the place.
     static func fly(_ info: NSDraggingInfo, to place: CGRect, in view: NSView) {
