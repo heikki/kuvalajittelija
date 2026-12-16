@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// Puts the views in rows from left to right. A view that does not fit starts a new row.
-/// The views of a row are centred on the middle line of the row.
+/// Puts the views at the places of a StripArrangement: in rows from left to right, centred on the middle line of each row.
 /// The layout writes the places of the small photos to the frame of the strip. Thus the photos need no measure of their own.
 struct FlowLayout: Layout {
-    var spacing: CGFloat = 4
+    var spacing: CGFloat = StripArrangement.gap
     /// True when all views are in one row.
     var oneRow = false
     /// The scale of the photos during a pinch. Each view gets its ideal size times the scale.
@@ -20,7 +19,7 @@ struct FlowLayout: Layout {
         /// The last arrangement and its width.
         var width: CGFloat = -1
         var scale: CGFloat = 0
-        var arranged: (frames: [CGRect], size: CGSize) = ([], .zero)
+        var arranged = StripArrangement(sizes: [], width: 0)
     }
 
     func makeCache(subviews: Subviews) -> Cache {
@@ -53,36 +52,13 @@ struct FlowLayout: Layout {
         }
     }
 
-    private func arrange(width: CGFloat, _ cache: inout Cache) -> (frames: [CGRect], size: CGSize) {
+    private func arrange(width: CGFloat, _ cache: inout Cache) -> StripArrangement {
         if cache.width == width, cache.scale == scale { return cache.arranged }
-        let a = arrange(width: width, cache.sizes)
+        let a = StripArrangement(sizes: cache.sizes, width: width, spacing: spacing, scale: scale)
         cache.width = width
         cache.scale = scale
         cache.arranged = a
         return a
-    }
-
-    private func arrange(width: CGFloat, _ sizes: [CGSize]) -> (frames: [CGRect], size: CGSize) {
-        var frames: [CGRect] = []
-        var row: [Int] = []
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
-        func endRow() {
-            for i in row { frames[i].origin.y = y + (rowHeight - frames[i].height) / 2 }
-            y += rowHeight + spacing
-            row = []; x = 0; rowHeight = 0
-        }
-        for (i, base) in sizes.enumerated() {
-            var size = base
-            if scale != 1 { size = CGSize(width: size.width * scale, height: size.height * scale) }
-            if x > 0, x + size.width > width { endRow() }
-            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
-            row.append(i)
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            widest = max(widest, x - spacing)
-        }
-        if !row.isEmpty { endRow() }
-        return (frames, CGSize(width: widest, height: max(0, y - spacing)))
     }
 }
 

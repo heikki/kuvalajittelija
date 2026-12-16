@@ -1350,56 +1350,20 @@ struct PhotoStrip: View {
     /// The free place has the shape of the cached image. A photo without a cached image gets a square.
     func photoSize(_ photo: String) -> CGSize {
         if photos.contains(photo), let s = ui.frames.size(photo) { return s }
-        if let image = images.cached(photo, points: size) { return Thumbnail.fit(image.size, in: size) }
-        return ui.frames.size(photo) ?? CGSize(width: size, height: size)
+        let side = size * ui.pinchScale
+        if let image = images.cached(photo, points: size) { return Thumbnail.fit(image.size, in: side) }
+        return ui.frames.size(photo) ?? CGSize(width: side, height: side)
     }
 
     /// The order that a drop at the point gives.
-    /// The test uses the places of the photos as the strip shows them now, with the empty place of the dragged photo.
-    /// The empty place moves past a photo when the pointer goes past the middle of that photo on the screen.
-    /// After the move, the photo is on the other side of the pointer, so the place does not jump back.
+    /// The test uses the places of the photos as the strip shows them now, with the free place of the dragged photo.
+    /// The arrangement is the arrangement of the layout of the strip: one row in a closed strip, rows in an open strip.
     func order(at point: CGPoint, with photo: String) -> [String] {
         let shownNow = shown
-        let others = shownNow.filter { $0 != photo }
-        guard !others.isEmpty else { return [photo] }
-        let gap: CGFloat = 4
-        // The point is in the visible part of the strip. A closed strip adds its scroll.
-        let x = point.x + (isOpen ? 0 : frame.offset)
-        // The place of each shown photo, its row, and the bottom of each row. The layout is the layout of the strip:
-        // one row in a closed strip, the rows of FlowLayout in an open strip.
-        var places: [(photo: String, x: CGFloat, w: CGFloat, row: Int)] = []
-        var bottoms: [CGFloat] = []
-        var px: CGFloat = 0, top: CGFloat = 0, rowHeight: CGFloat = 0
-        for p in shownNow {
-            let s = photoSize(p)
-            if isOpen, px > 0, px + s.width > width {
-                bottoms.append(top + rowHeight)
-                top += rowHeight + gap
-                px = 0; rowHeight = 0
-            }
-            places.append((p, px, s.width, bottoms.count))
-            px += s.width + gap
-            rowHeight = max(rowHeight, s.height)
-        }
-        bottoms.append(top + rowHeight)
-        // The strip is at least as high as a small photo and centers lower rows vertically.
-        // Remove the free space above the rows from the point.
-        let y = point.y - inset - max(0, (size - (top + rowHeight)) / 2)
-        // Find the row under the pointer. A point in a gap goes to the row above it.
-        let r = bottoms.firstIndex { y < $0 + gap / 2 } ?? bottoms.count - 1
-        // Put the photo before the first other photo of the row whose middle is right of the pointer.
-        let inRow = places.filter { $0.row == r && $0.photo != photo }
-        // A row with only the empty place keeps the order. Without this test, the photo goes to the end of the strip.
-        if inRow.isEmpty, shownNow.contains(photo) { return shownNow }
-        var i = others.count
-        if let next = inRow.first(where: { x < $0.x + $0.w / 2 }) {
-            i = others.firstIndex(of: next.photo) ?? i
-        } else if let last = inRow.last {
-            i = (others.firstIndex(of: last.photo) ?? i - 1) + 1
-        }
-        var order = others
-        order.insert(photo, at: min(i, order.count))
-        return order
+        let arrangement = StripArrangement(sizes: shownNow.map(photoSize), width: isOpen ? width : .infinity)
+        // The point is in the visible part of the strip. A closed strip adds its scroll. The band above the photos is no part of the strip.
+        let p = CGPoint(x: point.x + (isOpen ? 0 : frame.offset), y: point.y - inset)
+        return arrangement.order(shownNow, dropping: photo, at: p, height: size * ui.pinchScale)
     }
 
     /// The place of the strip in the model.
@@ -1428,7 +1392,7 @@ struct StripLayout<Content: View>: View {
         let scale = live == 1 || ui.isNearView(strip.rect) ? live : 1
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // The same layout type in both states keeps the views of the photos. An equal layout value makes no new layout.
-        FlowLayout(spacing: 4, oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }
+        FlowLayout(oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }
             // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
             // also an album with only wide photos.
             .frame(width: isOpen ? width : nil, alignment: .leading)
