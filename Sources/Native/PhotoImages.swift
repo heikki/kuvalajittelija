@@ -10,7 +10,9 @@ final class PhotoImages {
     @ObservationIgnored let project: Project
     /// The image manager. The app makes it only after it has access to the Photos library.
     /// A manager that the app made before the access can stay without images until the app quits.
-    @ObservationIgnored private var manager: PHCachingImageManager?
+    /// Thus the view uses its own manager, not the shared one, and makes it again when the access changes.
+    /// The view asks for each image when the image comes into view, so the caching manager without preheating gives nothing more.
+    @ObservationIgnored private var manager: PHImageManager?
     @ObservationIgnored private let cache = NSCache<NSString, NSImage>()
     /// A number that changes when the access to the Photos library changes.
     /// The small photos load again when it changes, so that photos that were empty at the start show.
@@ -133,7 +135,7 @@ final class PhotoImages {
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = true
         let size = CGSize(width: pixels, height: pixels)
-        let manager = self.manager ?? PHCachingImageManager()
+        let manager = self.manager ?? PHImageManager()
         self.manager = manager
         return await withCheckedContinuation { done in
             manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFit, options: options) { image, _ in
