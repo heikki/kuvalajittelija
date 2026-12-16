@@ -889,7 +889,8 @@ struct AlbumRow: View {
         }
         .opacity(ui.drag.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
-        .onTapGesture { ui.toggle(album: album.key) }
+        // A click that starts, ends or moves in an edit of the name or the year does not close the album.
+        .onTapGesture { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
         .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { photo, atStart in
@@ -914,6 +915,8 @@ struct NameField: View {
     let ui: TimelineState
     @State private var editing = false
     @State private var text = ""
+    /// The place of the click that started the edit, on the screen. The caret goes to that place.
+    @State private var click: NSPoint?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -923,7 +926,7 @@ struct NameField: View {
                 TextField("Albumin nimi", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($focused)
-                    .onAppear { focused = true }
+                    .onAppear { focused = true; FieldEdit.placeCaret(at: click) }
                     .onSubmit(save)
                     .onChange(of: focused) { _, now in if !now { save() } }
                     .onExitCommand { editing = false }
@@ -932,12 +935,12 @@ struct NameField: View {
                 Text(store.sorting.name(of: key))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture(perform: edit)
+                    .onTapGesture { click = NSEvent.mouseLocation; edit() }
             }
         }
         .font(.scaled(16, .semibold, scale))
-        .onAppear { if ui.renaming == key { ui.renaming = nil; edit() } }
-        .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; edit() } }
+        .onAppear { if ui.renaming == key { ui.renaming = nil; click = nil; edit() } }
+        .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; click = nil; edit() } }
     }
 
     func edit() {
@@ -962,6 +965,32 @@ extension View {
     }
 }
 
+/// The state of the edit of an album name or year.
+enum FieldEdit {
+    /// True while a name or a year is in edit.
+    static var active = false
+    /// The time of the end of the last edit.
+    static var ended = Date.distantPast
+
+    /// True while a click must not open or close an album: during an edit, and just after a click ends an edit.
+    static var blocksTap: Bool { active || Date().timeIntervalSince(ended) < 0.4 }
+
+    /// Puts the caret of the field in edit at a place on the screen. Without a place, the caret goes to the end of the text.
+    /// The field editor exists only after the field gets the focus, so the step waits a moment.
+    static func placeCaret(at screen: NSPoint?) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(30))
+            guard let window = NSApp.keyWindow, let editor = window.firstResponder as? NSTextView else { return }
+            let length = (editor.string as NSString).length
+            var index = length
+            if let screen {
+                index = min(length, max(0, editor.characterIndexForInsertion(at: editor.convert(window.convertPoint(fromScreen: screen), from: nil))))
+            }
+            editor.setSelectedRange(NSRange(location: index, length: 0))
+        }
+    }
+}
+
 /// Watches the clicks of the window while a text field is in edit.
 private struct OutsideClick: ViewModifier {
     let end: () -> Void
@@ -972,16 +1001,19 @@ private struct OutsideClick: ViewModifier {
             .onAppear {
                 monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
                     guard let window = event.window, let editor = window.firstResponder as? NSTextView,
-                          let field = editor.delegate as? NSView, let root = window.contentView else { return event }
-                    let hit = root.hitTest(root.convert(event.locationInWindow, from: nil))
-                    if let hit, hit.isDescendant(of: field) || hit.isDescendant(of: editor) { return event }
-                    end()
+                          let field = editor.delegate as? NSView else { return event }
+                    // A click in the field moves the caret. Compare the place with the frame of the field, because the hit view of SwiftUI can be the window view.
+                    let inside = [field, editor].contains { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }
+                    if !inside { end() }
                     return event
                 }
+                FieldEdit.active = true
             }
             .onDisappear {
                 if let m = monitor { NSEvent.removeMonitor(m) }
                 monitor = nil
+                FieldEdit.active = false
+                FieldEdit.ended = Date()
             }
     }
 }
@@ -993,6 +1025,7 @@ struct YearField: View {
     let store: Store
     @State private var editing = false
     @State private var text = ""
+    @State private var click: NSPoint?
     @FocusState private var focused: Bool
 
     /// The year text of an album, or the estimate when the user gave no year.
@@ -1007,13 +1040,14 @@ struct YearField: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 150)
                 .focused($focused)
-                .onAppear { focused = true }
+                .onAppear { focused = true; FieldEdit.placeCaret(at: click) }
                 .onSubmit { save() }
                 .onChange(of: focused) { _, now in if !now { save() } }
                 .onExitCommand { editing = false }
                 .endEditOnOutsideClick { focused = false }
         } else {
             Button(Self.label(album, store.sorting)) {
+                click = NSEvent.mouseLocation
                 if let info = store.state.albums[album.key], info.userYear != nil {
                     text = (info.approx ? "n. " : "") + (info.date.isEmpty ? info.year : info.date)
                 } else {
