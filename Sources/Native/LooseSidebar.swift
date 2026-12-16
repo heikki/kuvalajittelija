@@ -36,7 +36,8 @@ struct LooseSidebar: View {
             }
         }
         .background(Color.primary.opacity(ui.drag.isHighlighted("loose") ? 0.1 : 0.03))
-        .overlay(alignment: .leading) { Divider() }
+        // The line goes up under the title bar, as the background does.
+        .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
         // A photo of an album that comes on the side bar becomes a loose photo. A decade strip takes a drop to its place itself.
         .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose") { group in
             store.removeFromAlbum(group)
