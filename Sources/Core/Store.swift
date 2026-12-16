@@ -44,7 +44,7 @@ final class Store {
 
     // MARK: Undo
 
-    /// Makes a change that the user can undo. The name shows in the Edit menu, for example "Kumoa siirto".
+    /// Makes a change that the user can undo. The name shows in the Edit menu, for example Peru ”Siirto albumiin”.
     /// Undo writes the earlier state back to the files. Redo writes the changed state again.
     /// The actions below call this once. The steps inside an action do not call it.
     private func perform<T>(_ name: String, _ change: () -> T) -> T {
