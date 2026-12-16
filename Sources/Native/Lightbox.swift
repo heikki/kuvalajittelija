@@ -54,20 +54,40 @@ struct Lightbox: View {
                     // The free area for the photo. The photo itself flies in the layer above.
                     Color.clear
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { box = $0 }
-                    Text(title(photo))
-                        .font(.scaled(15, .regular, scale))
-                        .foregroundStyle(.white)
-                    Text(caption(photo))
-                        .font(.scaled(17, .regular, scale).italic())
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 700 * scale)
+                    // One line: the album and the place of the photo in it, then the year in a dimmer color.
+                    // A long name is cut, so that the year stays in view.
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(title(photo))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(year(photo))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .font(.scaled(15, .regular, scale))
+                    .frame(maxWidth: 900 * scale)
+                    // A button with no size gives the key M. The move is also in the menu of the photo.
+                    .background {
+                        Button("Siirrä albumiin…") { moving = true }
+                            .keyboardShortcut("m", modifiers: [])
+                            .frame(width: 0, height: 0)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                            .disabled(moving)
+                    }
+                    if let text = photoCaption(photo) {
+                        Text(text)
+                            .font(.scaled(15, .regular, scale).italic())
+                            .foregroundStyle(.white.opacity(0.8))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 700 * scale)
+                    }
                     if moving {
                         MovePicker(photo: photo, store: store) { moving = false; close() }
                             .frame(width: 480 * scale)
-                    } else {
-                        Button("Siirrä albumiin…") { moving = true }
-                            .keyboardShortcut("m", modifiers: [])
                     }
                 }
                 .padding(24)
@@ -87,6 +107,8 @@ struct Lightbox: View {
                 .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
                 .position(x: r.midX, y: r.midY)
                 .onTapGesture { if !moving { close() } }
+                // The same menu as on the small photo. The lightbox stays on the photo after a move.
+                .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui, close: close) }
             }
             .focusable()
             .focused($focused)
@@ -183,23 +205,25 @@ struct Lightbox: View {
         return t
     }
 
-    /// The year and the caption. An album gives its year. A loose photo gives the year of the user, of its caption, or an estimate.
-    func caption(_ photo: String) -> String {
+    /// The year of the photo. An album gives its year. A loose photo gives the year of the user, of its caption, or an estimate.
+    func year(_ photo: String) -> String {
         let sorting = store.sorting
         let place = sorting.place(of: photo)
-        let year: String
         if place != loosePlace, let album = sorting.albums.first(where: { $0.key == place }) {
             let t = sorting.yearText(of: place, photos: album.photos)
-            year = t.isEmpty ? "n. \(sorting.estimate(album: place, photos: album.photos))" : t
+            return t.isEmpty ? "n. \(sorting.estimate(album: place, photos: album.photos))" : t
         } else if let y = store.state.years[photo] {
-            year = String(y)
+            return String(y)
         } else if let d = sorting.captionDate(of: photo) {
-            year = d.text
-        } else {
-            year = "n. \(sorting.estimate(photo))"
+            return d.text
         }
+        return "n. \(sorting.estimate(photo))"
+    }
+
+    /// The caption of the photo in quotes, or nil when it has none or when it is only the year.
+    func photoCaption(_ photo: String) -> String? {
         let cap = (store.data.captions[photo] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return cap.isEmpty || cap == year ? year : "\(year) · “\(cap)”"
+        return cap.isEmpty || cap == year(photo) ? nil : "“\(cap)”"
     }
 
     // MARK: Keys

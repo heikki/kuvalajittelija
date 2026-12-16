@@ -1052,6 +1052,8 @@ struct PhotoMenu: View {
     let photo: String
     let store: Store
     let ui: TimelineState
+    /// Closes the lightbox before a new album opens on the page. The small photo has none.
+    var close: (() -> Void)? = nil
 
     var body: some View {
         if store.sorting.place(of: photo) != loosePlace {
@@ -1070,6 +1072,7 @@ struct PhotoMenu: View {
         }
         Button("Tee uusi albumi tästä kuvasta") {
             ui.endSearch()
+            close?()
             ui.rename(store.newAlbum([photo]))
         }
     }
