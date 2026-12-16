@@ -529,3 +529,70 @@ func sampleData() -> PhotoData {
         #expect(f.allStrips.count == 1)
     }
 }
+
+@Suite struct LooseFilters {
+    /// Four loose photos: two black and white from the 1950s, two colour photos from the 1980s. Two photos have tags.
+    func sorting(_ state: UserState = UserState()) -> Sorting {
+        Sorting(data: PhotoData(json: [
+            "groups": [["a1", "a2"]],
+            "single": ["m1", "m2", "v1", "v2"],
+            "type": [
+                "m1": [60, 60, "mustavalkoinen", ""], "m2": [60, 60, "mustavalkoinen", ""],
+                "v1": [125, 88, "värikuva", ""], "v2": [125, 88, "värikuva", ""],
+            ],
+            "tags": ["m1": ["talvi"], "v2": ["talvi", "lapset"]],
+        ]), state: state)
+    }
+
+    @Test func choicesWithCounts() {
+        let s = sorting()
+        #expect(LooseFilter.all(s).count == 4)
+        let groups = LooseFilter().groups(s)
+        #expect(groups.map(\.title) == ["Väri", "Aika", "Aihe"])
+        #expect(groups[0].choices.map(\.count) == [2, 2])
+        #expect(groups[1].choices.map(\.id) == ["d1950", "d1980"])
+        // Only the topics with photos show, in the order of the review page.
+        #expect(groups[2].choices.map(\.title) == ["Lapset ja vauvat", "Talvi ja lumi"])
+        #expect(groups[2].choices.map(\.count) == [1, 2])
+    }
+
+    @Test func selectedChoiceStaysWithNoPhotos() {
+        let groups = LooseFilter(selection: "tautot").groups(sorting())
+        #expect(groups[2].choices.contains { $0.id == "tautot" && $0.count == 0 })
+    }
+
+    @Test func sectionsByDecade() {
+        let s = sorting()
+        let t = s.timeline()
+        #expect(LooseFilter().sections(t, s).map(\.title) == ["1950-luku", "1980-luku"])
+        #expect(LooseFilter(selection: "ttalvi").sections(t, s).map(\.photos) == [["m1"], ["v2"]])
+        #expect(LooseFilter(selection: "col").sections(t, s).map(\.decade) == [1980])
+        #expect(LooseFilter(selection: "d1950").sections(t, s).map(\.photos) == [["m1", "m2"]])
+    }
+
+    @Test func sectionsKeepTheOrderOfTheUser() {
+        var state = UserState()
+        state.albums[looseOrderKey] = AlbumInfo()
+        state.albums[looseOrderKey]!.order = ["m2", "m1"]
+        let s = sorting(state)
+        #expect(LooseFilter().sections(s.timeline(), s).first?.photos == ["m2", "m1"])
+    }
+
+    @Test func mergeKeepsHiddenPhotosInPlace() {
+        // b and d are hidden. The shown photos a, c and e change their order.
+        #expect(LooseFilter.merge(["a", "b", "c", "d", "e"], shown: ["e", "a", "c"]) == ["e", "b", "a", "d", "c"])
+        // The new photo x comes after c.
+        #expect(LooseFilter.merge(["a", "b", "c", "d"], shown: ["a", "c", "x"]) == ["a", "b", "c", "x", "d"])
+        // A new first photo comes before the first shown photo.
+        #expect(LooseFilter.merge(["b", "a"], shown: ["x", "a"]) == ["b", "x", "a"])
+        #expect(LooseFilter.merge([], shown: ["x"]) == ["x"])
+    }
+
+    @Test func timelineWithoutLoosePhotos() {
+        let s = sorting()
+        let t = s.timeline()
+        #expect(t.count == 3)
+        #expect(t.albumsOnly.map(\.decade) == [Sorting.decade(s.estimate(album: "a1", photos: ["a1", "a2"]))])
+        #expect(t.albumsOnly.allSatisfy { $0.loose.isEmpty })
+    }
+}
