@@ -327,8 +327,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
             var f: Features?
             var t: [String] = []
             if let img = await Library.image(a, size: 512) {
-                f = Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight)
-                t = Tags.of(img)
+                f = await Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight)
+                t = await Tags.of(img)
             }
             return (f, t, await Library.caption(a))
         }
@@ -549,11 +549,9 @@ nonisolated enum Tags {
         ("joukko", ["crowd"], 0.4),
     ]
 
-    static func of(_ img: CGImage) -> [String] {
-        let req = VNClassifyImageRequest()
-        try? VNImageRequestHandler(cgImage: img).perform([req])
+    static func of(_ img: CGImage) async -> [String] {
         var c: [String: Float] = [:]
-        for o in req.results ?? [] { c[o.identifier] = o.confidence }
+        for o in (try? await ClassifyImageRequest().perform(on: img)) ?? [] { c[o.identifier] = o.confidence }
         return table.filter { t in t.1.contains { (c[$0] ?? 0) >= t.2 } }.map(\.0)
     }
 }
