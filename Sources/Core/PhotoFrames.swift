@@ -110,14 +110,23 @@ final class PhotoFrames {
 
     /// True when a place in the content of the page is in the visible area or near it.
     /// The margin is one page height above and below, so a strip changes its size before it comes into view.
-    func isNearView(_ r: CGRect) -> Bool {
-        r.maxY > scroll - page.height && r.minY < scroll + 2 * page.height
+    func isNearView(_ r: CGRect, scale: CGFloat = 1) -> Bool {
+        let m = Self.margin(page.height, scale: scale)
+        return r.maxY > scroll - m && r.minY < scroll + page.height + m
     }
 
-    /// True when a strip is in the visible area of the page or of the side bar, or near it. The margin is one height of the area.
-    func isNearView(_ strip: StripFrame) -> Bool {
-        guard strip.inSidebar else { return isNearView(strip.rect) }
-        return strip.rect.maxY > sidebar.minY - sidebar.height && strip.rect.minY < sidebar.maxY + sidebar.height
+    /// True when a strip is in the visible area of the page or of the side bar, or near it.
+    /// The scale is the scale of the pinch. A smaller scale brings more strips into view, so the margin is larger.
+    func isNearView(_ strip: StripFrame, scale: CGFloat = 1) -> Bool {
+        guard strip.inSidebar else { return isNearView(strip.rect, scale: scale) }
+        let m = Self.margin(sidebar.height, scale: scale)
+        return strip.rect.maxY > sidebar.minY - m && strip.rect.minY < sidebar.maxY + m
+    }
+
+    /// The margin above and below the visible area where the strips follow a pinch.
+    /// At the scale 1 it is a quarter of the area. At a smaller scale, the same area of the page shows more strips.
+    static func margin(_ height: CGFloat, scale: CGFloat) -> CGFloat {
+        height * (0.25 + max(0, 1 / max(scale, 0.1) - 1))
     }
 
     /// The small photo at a point of the time line. A point outside the visible area of the page and of the side bar has none.

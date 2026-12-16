@@ -625,8 +625,13 @@ func sampleData() -> PhotoData {
 
     @Test func nearView() {
         let f = frames()
-        #expect(f.isNearView(CGRect(x: 0, y: 890, width: 10, height: 10)))
-        #expect(!f.isNearView(CGRect(x: 0, y: 900, width: 10, height: 10)))
+        // The visible area is 400 points high from the scroll 100. At the scale 1, the margin is a quarter of it.
+        #expect(f.isNearView(CGRect(x: 0, y: 590, width: 10, height: 10)))
+        #expect(!f.isNearView(CGRect(x: 0, y: 600, width: 10, height: 10)))
+        #expect(!f.isNearView(CGRect(x: 0, y: -10, width: 10, height: 10)))
+        // At the scale 0.5, the page shows twice as much. The margin grows by one height of the area.
+        #expect(f.isNearView(CGRect(x: 0, y: 990, width: 10, height: 10), scale: 0.5))
+        #expect(!f.isNearView(CGRect(x: 0, y: 1000, width: 10, height: 10), scale: 0.5))
         #expect(f.visibleStrips.count == 1)
         #expect(f.allStrips.count == 1)
     }
