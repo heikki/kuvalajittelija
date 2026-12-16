@@ -89,8 +89,65 @@ final class TimelineState {
 
     /// Puts a loose photo into a decade with the shown photos of the decade in the given order. The hidden photos keep their places.
     func putLoose(_ photo: String, decade: Int, shown order: [String], _ store: Store) {
+        putLoose([photo], decade: decade, shown: order, store)
+    }
+
+    /// Puts some loose photos into a decade in one action, as putLoose of one photo.
+    func putLoose(_ group: [String], decade: Int, shown order: [String], _ store: Store) {
         let all = store.photos(in: .loose(decade: decade))
-        store.put(photo, in: .loose(decade: decade), order: LooseFilter.merge(all, shown: order))
+        store.put(group, in: .loose(decade: decade), order: LooseFilter.merge(all, shown: order))
+    }
+
+    // MARK: Selection
+
+    /// The selected small photos. The selection is not observed: each small photo gets the changes as events,
+    /// so a click redraws only the photos whose mark changes.
+    @ObservationIgnored private(set) var selection = PhotoSelection()
+    /// The photos whose selection mark changes.
+    @ObservationIgnored let selectionEvents = PassthroughSubject<Set<String>, Never>()
+    /// The albums of the page and the loose photos of the side bar, in the order of the page. The time line sets it.
+    @ObservationIgnored var pageBlocks: () -> [[String]] = { [] }
+    @ObservationIgnored private var escape: Any?
+
+    /// Changes the selection and tells the photos whose mark changes.
+    func select(_ change: (inout PhotoSelection) -> Void) {
+        let old = selection.photos
+        change(&selection)
+        let changed = old.symmetricDifference(selection.photos)
+        if !changed.isEmpty { selectionEvents.send(changed) }
+    }
+
+    /// A click on a small photo. ⌘-click adds or removes the photo. ⇧-click adds the photos from the last clicked photo in the same strip.
+    /// A plain click clears a selection. Without a selection, a plain click opens the lightbox.
+    func click(_ photo: String) {
+        endSearch()
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            select { $0.toggle(photo) }
+        } else if flags.contains(.shift) {
+            let group = pageBlocks().first { $0.contains(photo) } ?? [photo]
+            select { $0.extend(to: photo, in: group) }
+        } else if !selection.isEmpty {
+            select { $0.clear() }
+        } else {
+            show(photo)
+        }
+    }
+
+    /// The photos that a drag or the menu of a photo moves: the selection in the order of the page, or only the photo.
+    func group(of photo: String) -> [String] {
+        selection.group(of: photo, in: pageBlocks())
+    }
+
+    /// Esc clears the selection. A text field and the lightbox keep their own Esc.
+    func watchEscape() {
+        guard escape == nil else { return }
+        escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 53, !self.selection.isEmpty, self.lightbox == nil, !self.drag.isActive,
+                  !(event.window?.firstResponder is NSText) else { return event }
+            self.select { $0.clear() }
+            return nil
+        }
     }
 
     /// Scrolls the side bar to a view id with an anchor. The side bar sets it.
@@ -161,7 +218,7 @@ final class TimelineState {
         returning = nil
         returnsItself = false
         grab = nil
-        drag.begin(.photo(photo))
+        drag.begin(.photo(photo), group: group(of: photo))
         TimelineAnchor.shown?.watchDrops()
         // A photo drag that ends without a drop flies back to the photo (flyBack).
         // The watch of the mouse button stays for a drag that AppKit returns itself.
@@ -496,6 +553,8 @@ struct TimelineView: View {
                 .onAppear {
                     TimelineState.current = ui
                     ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
+                    ui.pageBlocks = { [ui, store] in ui.blocks(store) }
+                    ui.watchEscape()
                     if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.anchorDrift() } }
                 }
                 // The title of the decade at the top of the page stays in view.
@@ -654,6 +713,25 @@ struct AlbumDragPreview: View {
         }
         .padding(8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// The picture of a drag of some selected photos: a stack of the first photos and the count of the photos.
+struct GroupDragPreview: View {
+    let photos: [String]
+    let images: PhotoImages
+
+    var body: some View {
+        PhotoStack(photos: Array(photos.prefix(3)), images: images)
+            .padding(6)
+            .overlay(alignment: .topTrailing) {
+                Text(verbatim: "\(photos.count)")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(Capsule().fill(Color.accentColor))
+            }
     }
 }
 
@@ -924,10 +1002,8 @@ struct AlbumRow: View {
         .onTapGesture { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
-        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { photo, atStart in
-            var order = album.photos.filter { $0 != photo }
-            order.insert(photo, at: atStart ? 0 : order.count)
-            store.put(photo, in: .album(album.key), order: order)
+        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { group, atStart in
+            store.put(group, in: .album(album.key), order: GroupMove.order(album.photos, group: group, atStart: atStart))
         }, merge: { source in ui.join(source, into: album.key, store) }))
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
@@ -1135,30 +1211,37 @@ struct PhotoMenu: View {
     var close: (() -> Void)? = nil
 
     var body: some View {
-        if store.sorting.place(of: photo) != loosePlace {
-            Button("Poista albumista") { ui.endSearch(); store.removeFromAlbum(photo) }
+        // The menu of a selected small photo acts on the whole selection. The lightbox acts on its own photo.
+        let group = close == nil ? ui.group(of: photo) : [photo]
+        let n = group.count
+        let sorting = store.sorting
+        let inAlbums = group.filter { sorting.place(of: $0) != loosePlace }.count
+        if inAlbums > 0 {
+            Button(n > 1 ? "Poista albumista (\(inAlbums) kuvaa)" : "Poista albumista") { ui.endSearch(); store.removeFromAlbum(group) }
         }
-        Menu("Siirrä albumiin") {
-            ForEach(targets(), id: \.key) { a in
-                Button(a.name) { ui.endSearch(); store.add(photo, to: a.key) }
+        Menu(n > 1 ? "Siirrä \(n) kuvaa albumiin" : "Siirrä albumiin") {
+            ForEach(targets(group), id: \.key) { a in
+                Button(a.name) { ui.endSearch(); store.add(group, to: a.key) }
             }
         }
         // A decade with no albums is not on the page. This menu reaches it too.
-        Menu("Siirrä vuosikymmenelle") {
+        Menu(n > 1 ? "Siirrä \(n) kuvaa vuosikymmenelle" : "Siirrä vuosikymmenelle") {
             ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
-                Button(String(d) + "-luku") { ui.endSearch(); store.move(photo, toDecade: d) }
+                Button(String(d) + "-luku") { ui.endSearch(); store.move(group, toDecade: d) }
             }
         }
-        Button("Tee uusi albumi tästä kuvasta") {
+        Button(n > 1 ? "Tee uusi albumi näistä \(n) kuvasta" : "Tee uusi albumi tästä kuvasta") {
             ui.endSearch()
             close?()
-            ui.rename(store.newAlbum([photo]))
+            ui.rename(store.newAlbum(group))
         }
     }
 
-    func targets() -> [(key: String, name: String)] {
+    /// The albums that the photos can go to. An album that has all the photos already is not in the list.
+    func targets(_ group: [String]) -> [(key: String, name: String)] {
         let sorting = store.sorting
-        let now = sorting.place(of: photo)
+        let places = Set(group.map { sorting.place(of: $0) })
+        let now = places.count == 1 ? places.first : nil
         return sorting.albums.filter { !$0.photos.isEmpty && $0.key != now }
             .map { (key: $0.key, name: sorting.name(of: $0.key)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -1336,11 +1419,11 @@ struct PhotoStrip: View {
 
     /// Puts the dropped photo into the album or the loose photos, at the place of the preview.
     /// The side bar can hide some loose photos of the decade. They keep their places.
-    func drop(_ photo: String, order: [String]) {
+    func drop(_ group: [String], order: [String]) {
         if place == loosePlace {
-            ui.putLoose(photo, decade: decade ?? 0, shown: order, store)
+            ui.putLoose(group, decade: decade ?? 0, shown: order, store)
         } else {
-            store.put(photo, in: .album(place), order: order)
+            store.put(group, in: .album(place), order: order)
         }
     }
 }
@@ -1380,7 +1463,8 @@ struct EdgeDrop: DropDelegate {
     let ui: TimelineState
     let album: String
     let stripX: CGFloat
-    let action: (String, Bool) -> Void
+    /// Puts the dragged photos at the start (true) or at the end of the album.
+    let action: ([String], Bool) -> Void
     /// Joins a dragged album to this album. A loose photo row has none.
     var merge: ((String) -> Void)? = nil
 
@@ -1412,12 +1496,13 @@ struct EdgeDrop: DropDelegate {
             merge(source)
             return true
         }
-        guard let photo = ui.drag.photo else { return false }
+        guard ui.drag.photo != nil else { return false }
+        let group = ui.drag.group
         let atStart = info.location.x < stripX
         ui.endDrag()
         var t = Transaction()
         t.disablesAnimations = true
-        withTransaction(t) { action(photo, atStart) }
+        withTransaction(t) { action(group, atStart) }
         return true
     }
 
@@ -1433,10 +1518,12 @@ struct PhotoDrop: DropDelegate {
     let ui: TimelineState
     /// The key of the highlight of the target.
     let key: String
-    let action: (String) -> Void
+    /// Takes the dragged photos: the selection or one photo.
+    let action: ([String]) -> Void
+    /// True when the target takes one of the dragged photos.
     var accepts: (String) -> Bool = { _ in true }
 
-    func validateDrop(info: DropInfo) -> Bool { ui.drag.photo.map(accepts) ?? false }
+    func validateDrop(info: DropInfo) -> Bool { ui.drag.photo != nil && ui.drag.group.contains(where: accepts) }
 
     /// A target that refuses the photo shows no highlight.
     /// The dragged photo does not change during a drag, so the exit call makes the same choice.
@@ -1453,9 +1540,10 @@ struct PhotoDrop: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard let photo = ui.drag.photo else { return false }
+        guard ui.drag.photo != nil else { return false }
+        let group = ui.drag.group
         ui.endDrag()
-        action(photo)
+        action(group)
         return true
     }
 }
@@ -1528,12 +1616,13 @@ struct ReorderDrop: DropDelegate {
         let waiting = strip.ui.previewOwner == strip.key
         strip.ui.cancelPreview()
         let order = waiting ? strip.order(at: info.location, with: photo) : preview ?? strip.order(at: info.location, with: photo)
+        let group = strip.ui.drag.group
         strip.ui.endDrag()
         // The new order of the album is the order of the preview, so the photos do not move again.
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            strip.drop(photo, order: order)
+            strip.drop(group, order: GroupMove.order(order, lead: photo, group: group))
             preview = nil
         }
         return true
@@ -1583,6 +1672,10 @@ struct Thumbnail: View {
     @State private var hover: Task<Void, Never>?
     /// True while the pointer is on the photo.
     @State private var hovering = false
+    /// True when the photo is in the selection.
+    @State private var selected = false
+    /// The selection events of a photo without a time line. They never come.
+    static let noSelection = PassthroughSubject<Set<String>, Never>()
 
     /// The hover events of a photo without a time line, as in a drag preview. They never come.
     static let noHover = PassthroughSubject<(String, Bool), Never>()
@@ -1596,6 +1689,7 @@ struct Thumbnail: View {
         self.images = images
         self.size = size
         self.ui = ui
+        _selected = State(initialValue: ui?.selection.contains(photo) ?? false)
         // A photo in the cache shows at once, without an empty frame.
         let cached = images.cached(photo, points: size)
         _image = State(initialValue: cached)
@@ -1622,9 +1716,20 @@ struct Thumbnail: View {
         // with the same shape. A pinch does this, so that the view of the photo does not change.
         .frame(minWidth: 0, idealWidth: fit.width, maxWidth: .infinity, minHeight: 0, idealHeight: fit.height, maxHeight: .infinity)
         // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
-        .opacity(ui?.lightbox == photo || ui?.drag.liftedPhoto == photo || ui?.landing == photo ? 0 : 1)
+        // A selected photo has a ring in the accent colour, as in Photos.
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
+                    .overlay(RoundedRectangle(cornerRadius: 3).inset(by: 3).strokeBorder(Color.page.opacity(0.8), lineWidth: 1))
+            }
+        }
+        .opacity(ui?.lightbox == photo || ui?.drag.isLifted(photo) == true || ui?.landing == photo ? 0 : 1)
         .contentShape(Rectangle())
-        .onTapGesture { ui?.show(photo) }
+        .onTapGesture { ui?.click(photo) }
+        .onReceive(ui?.selectionEvents ?? Self.noSelection) { changed in
+            guard changed.contains(photo), let ui else { return }
+            selected = ui.selection.contains(photo)
+        }
         // Keep the zoom of the photo for the flight of the lightbox. The layout of the strip keeps the place of the photo.
         .onChange(of: whole, initial: true) { _, w in
             if w { ui?.frames.whole.insert(photo) } else { ui?.frames.whole.remove(photo) }
@@ -1662,8 +1767,13 @@ struct Thumbnail: View {
             ui?.startDrag(photo)
             return NSItemProvider.insideApp(photo)
         } preview: {
-            // The preview gets no size from a layout, so it keeps its ideal size.
-            Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
+            // A selected photo drags the whole selection: a stack with the count.
+            if selected, let ui, ui.selection.count > 1 {
+                GroupDragPreview(photos: ui.group(of: photo), images: images)
+            } else {
+                // The preview gets no size from a layout, so it keeps its ideal size.
+                Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
+            }
         }
         // The end of the drag shows the photo again when no drop came.
         // The start gives the place of the pointer in the photo. SwiftUI changes the place of the session only over a drop target,

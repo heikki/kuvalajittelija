@@ -32,6 +32,10 @@ final class DragSession {
     private(set) var edge: DropEdge?
     /// The time of the last change of a drag preview.
     @ObservationIgnored private var previewTime: TimeInterval = -.infinity
+    /// The photos that a photo drag moves, in the order of the page. The dragged photo is one of them.
+    /// A drag of a selected photo moves the whole selection.
+    @ObservationIgnored private(set) var group: [String] = []
+    @ObservationIgnored private var groupSet: Set<String> = []
 
     init() {}
 
@@ -41,6 +45,11 @@ final class DragSession {
     var album: String? { if case .album(let a) = item { return a }; return nil }
     /// The photo whose old place looks empty.
     var liftedPhoto: String? { if case .photo(let p) = lifted { return p }; return nil }
+    /// True when the photo is one of the photos of the photo drag that goes on. Its old place looks empty.
+    func isLifted(_ photo: String) -> Bool {
+        guard case .photo(let p) = lifted else { return false }
+        return p == photo || groupSet.contains(photo)
+    }
     /// The album that looks faint.
     var liftedAlbum: String? { if case .album(let a) = lifted { return a }; return nil }
     /// True while a drag goes on.
@@ -48,7 +57,10 @@ final class DragSession {
 
     func isHighlighted(_ key: String) -> Bool { (highlights[key] ?? 0) > 0 }
 
-    func begin(_ item: Item) {
+    /// Starts a drag. A photo drag moves the group, or only the photo when the group is empty.
+    func begin(_ item: Item, group: [String] = []) {
+        if case .photo(let p) = item { self.group = group.contains(p) ? group : [p] } else { self.group = [] }
+        groupSet = Set(self.group)
         self.item = item
         lifted = item
         highlights = [:]

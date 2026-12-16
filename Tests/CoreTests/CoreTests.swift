@@ -286,6 +286,112 @@ func sampleData() -> PhotoData {
     }
 }
 
+@Suite struct Groups {
+    @Test func selectionByClicks() {
+        var s = PhotoSelection()
+        s.toggle("a2")
+        s.toggle("b1")
+        #expect(s.photos == ["a2", "b1"])
+        s.toggle("a2")
+        #expect(s.photos == ["b1"])
+        // A ⇧-click adds the range from the anchor in the same strip.
+        s.toggle("a1")
+        s.extend(to: "a3", in: ["a1", "a2", "a3", "a4"])
+        #expect(s.photos == ["b1", "a1", "a2", "a3"])
+        // A ⇧-click in another strip adds only the photo and moves the anchor.
+        s.extend(to: "s2", in: ["s1", "s2"])
+        #expect(s.photos == ["b1", "a1", "a2", "a3", "s2"])
+        #expect(s.anchor == "s2")
+        s.extend(to: "s1", in: ["s1", "s2"])
+        #expect(s.contains("s1"))
+        s.clear()
+        #expect(s.isEmpty)
+        #expect(s.anchor == nil)
+    }
+
+    @Test func groupInTheOrderOfThePage() {
+        var s = PhotoSelection()
+        for p in ["s1", "b2", "a3", "x"] { s.toggle(p) }
+        let blocks = [["a1", "a2", "a3"], ["b1", "b2"], ["s1", "s2"]]
+        #expect(s.ordered(in: blocks) == ["a3", "b2", "s1", "x"])
+        #expect(s.group(of: "b2", in: blocks) == ["a3", "b2", "s1", "x"])
+        // A photo outside the selection moves alone.
+        #expect(s.group(of: "a1", in: blocks) == ["a1"])
+    }
+
+    @Test func groupOrderAtTheDropPlace() {
+        // The order of the drop has the dragged photo b2 between a1 and a2. The group goes there.
+        #expect(GroupMove.order(["a1", "b2", "a2", "a3"], lead: "b2", group: ["a3", "b2", "s1"]) == ["a1", "a3", "b2", "s1", "a2"])
+        #expect(GroupMove.order(["a1", "a2"], lead: "a2", group: ["a2"]) == ["a1", "a2"])
+        #expect(GroupMove.order(["a1", "a2", "a3"], group: ["s1", "a2"], atStart: true) == ["s1", "a2", "a1", "a3"])
+        #expect(GroupMove.order(["a1", "a2", "a3"], group: ["s1", "a2"], atStart: false) == ["a1", "a3", "s1", "a2"])
+        #expect(GroupMove.name("Siirto albumiin", count: 3) == "Siirto albumiin (3 kuvaa)")
+        #expect(GroupMove.name("Siirto albumiin", count: 1) == "Siirto albumiin")
+    }
+
+    @Test func dragOfAGroup() {
+        let d = DragSession()
+        d.begin(.photo("b2"), group: ["a3", "b2"])
+        #expect(d.group == ["a3", "b2"])
+        #expect(d.isLifted("a3") && d.isLifted("b2") && !d.isLifted("a1"))
+        d.release()
+        #expect(!d.isLifted("a3"))
+        // A group without the dragged photo is no group.
+        d.begin(.photo("a1"), group: ["a3"])
+        #expect(d.group == ["a1"])
+    }
+
+    @Test func dropOfAGroupIsOneUndo() throws {
+        let (store, undo) = try Undo().store()
+        let before = store.state
+        let group = ["a3", "b2", "s1"]
+        let order = GroupMove.order(["b1", "b2"], lead: "b2", group: group)
+        Undo().act(undo) { store.put(group, in: .album("b1"), order: order) }
+        #expect(store.photos(in: .album("b1")) == ["b1", "a3", "b2", "s1"])
+        #expect(store.photos(in: .album("a1")) == ["a1", "a2"])
+        #expect(undo.undoActionName == "Siirto albumiin (3 kuvaa)")
+        undo.undo()
+        #expect(store.state == before)
+        #expect(Store(project: Project(folder: store.project.folder)).state == before)
+    }
+
+    @Test func groupToTheLoosePhotos() throws {
+        let (store, undo) = try Undo().store()
+        // b1 is from 1953, the loose photos from 1975.
+        Undo().act(undo) { store.put(["a2", "b1"], in: .loose(decade: 1970), order: ["s1", "a2", "b1", "s2"]) }
+        #expect(store.photos(in: .loose(decade: 1970)) == ["s1", "a2", "b1", "s2"])
+        #expect(store.sorting.place(of: "b1") == loosePlace)
+        #expect(undo.undoActionName == "Siirto irtokuviin (2 kuvaa)")
+    }
+
+    @Test func menuActionsOnAGroup() throws {
+        let (store, undo) = try Undo().store()
+        let actions: [(String, () -> Void)] = [
+            ("Siirto albumiin (2 kuvaa)", { store.add(["s1", "s2"], to: "a1") }),
+            ("Poisto albumista (3 kuvaa)", { store.removeFromAlbum(["a2", "b2", "s1"]) }),
+            ("Siirto vuosikymmenelle (2 kuvaa)", { store.move(["a3", "b1"], toDecade: 1920) }),
+            ("Uusi albumi", { store.newAlbum(["a1", "b2"]) }),
+        ]
+        for (name, action) in actions {
+            let before = store.state
+            Undo().act(undo, action)
+            #expect(undo.undoActionName == name)
+            undo.undo()
+            #expect(store.state == before, "\(name)")
+            undo.redo()
+        }
+    }
+
+    @Test func addKeepsTheOrderOfTheGroup() throws {
+        let store = try Stores().store()
+        store.add(["s2", "b2", "a1"], to: "a1")
+        #expect(store.photos(in: .album("a1")) == ["a1", "a2", "a3", "s2", "b2"])
+        store.move(["a2", "b1"], toDecade: 1950)
+        #expect(store.sorting.estimate("b1") == 1953)
+        #expect(store.sorting.place(of: "a2") == loosePlace)
+    }
+}
+
 @Suite struct Filter {
     @Test func topicMatchesWithoutCase() {
         let f = AlbumFilter(topic: "hää|vihki")
