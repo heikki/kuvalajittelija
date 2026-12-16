@@ -109,6 +109,23 @@ final class PhotoImages {
         return image
     }
 
+    /// The full size image of one photo. Only the last one stays, because the full size images are large.
+    @ObservationIgnored private var lastFull: (photo: String, image: NSImage)?
+
+    /// Gives the full size image of a photo, for the zoom of the lightbox.
+    /// The size has a limit, so that a very large photo does not use too much memory.
+    func full(_ photo: String) async -> NSImage? {
+        if let f = lastFull, f.photo == photo { return f.image }
+        var image: NSImage?
+        if canReadLibrary, let id = project.ids[photo], let asset = Library.asset(id) {
+            image = await request(asset, pixels: 8000)
+        }
+        if image == nil { image = NSImage(contentsOf: project.big(photo)) }
+        if image == nil, PerfProbe.on { image = Self.testImage(photo, pixels: 8000) }
+        if let image { lastFull = (photo, image) }
+        return image
+    }
+
     private func request(_ asset: PHAsset, pixels: CGFloat) async -> NSImage? {
         let options = PHImageRequestOptions()
         // The high quality mode calls the handler one time only.

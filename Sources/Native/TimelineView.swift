@@ -435,6 +435,8 @@ struct TimelineView: View {
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { v in
+                    // A pinch in the lightbox zooms the big photo, not the small photos.
+                    guard ui.lightbox == nil else { return }
                     pinch(to: thumbSize * v.magnification)
                 }
                 .onEnded { _ in endPinch(keep: true) }
