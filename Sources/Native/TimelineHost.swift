@@ -26,6 +26,22 @@ final class TimelineHost: NSHostingView<TimelineView> {
 
     private static var watching = false
 
+    /// AppKit moves the picture of a cancelled drag back to its start and then fades it out. The photo shows only after the fade,
+    /// so the photo seems to fade out and in again. For a photo drag, the app turns off this return and flies the picture back itself
+    /// (TimelineState.flyBack). SwiftUI starts the session in its own code, so the app adds its step where AppKit sets the start of a session.
+    static func takeReturns() {
+        guard !takesReturns else { return }
+        takesReturns = true
+        guard let m = class_getInstanceMethod(NSDraggingSession.self, NSSelectorFromString("setStartLocation:")),
+              let k = class_getInstanceMethod(NSDraggingSession.self, #selector(NSDraggingSession.kl_setStartLocation(_:))) else { return }
+        method_exchangeImplementations(m, k)
+    }
+
+    private static var takesReturns = false
+
+    /// The time line in a window.
+    static var shown: TimelineHost? { NSApp.windows.lazy.compactMap { $0.contentView as? TimelineHost }.first }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -78,5 +94,16 @@ extension NSView {
         var v: NSView? = self
         while let x = v { if let h = x as? TimelineHost { return h }; v = x.superview }
         return nil
+    }
+}
+
+extension NSDraggingSession {
+    /// Sets the start of the session. A photo drag in the time line gets no return of AppKit.
+    /// After the exchange of the methods, this name calls the original method of AppKit.
+    @objc func kl_setStartLocation(_ point: NSPoint) {
+        kl_setStartLocation(point)
+        guard let ui = TimelineState.current, ui.drag.liftedPhoto != nil, !ui.returnsItself else { return }
+        animatesToStartingPositionsOnCancelOrFail = false
+        ui.returnsItself = true
     }
 }

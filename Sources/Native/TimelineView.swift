@@ -142,16 +142,68 @@ final class TimelineState {
     func startAlbumDrag(_ key: String) {
         endSearch()
         drag.begin(.album(key))
-        (NSApp.keyWindow?.contentView as? TimelineHost)?.watchDrops()
+        TimelineHost.shown?.watchDrops()
         watchRelease()
     }
 
     /// Starts the drag of a photo.
     func startDrag(_ photo: String) {
         endSearch()
+        returning = nil
+        returnsItself = false
+        grab = nil
         drag.begin(.photo(photo))
-        (NSApp.keyWindow?.contentView as? TimelineHost)?.watchDrops()
+        TimelineHost.shown?.watchDrops()
+        // A photo drag that ends without a drop flies back to the photo (flyBack).
+        // The watch of the mouse button stays for a drag that AppKit returns itself.
+        TimelineHost.takeReturns()
         watchRelease()
+    }
+
+    // MARK: Return of a cancelled drag
+
+    /// True when AppKit does not return the picture of the photo drag. The app then flies it back itself.
+    @ObservationIgnored var returnsItself = false
+    /// The place of the pointer in the dragged photo at the start of the drag.
+    @ObservationIgnored var grab: CGPoint?
+
+    /// The picture of a cancelled photo drag on its flight back to the photo.
+    struct Return: Equatable {
+        let photo: String
+        var rect: CGRect
+        let whole: Bool
+    }
+    var returning: Return?
+
+    /// Flies the drag picture from the pointer back to the photo. The photo shows, without animation, exactly when the picture arrives.
+    /// Without the place of the picture or of the photo, the photo shows at once.
+    /// The picture starts at the place of the photo and follows the pointer. So its place at the end is the place of the photo,
+    /// moved as far as the pointer moved in the photo.
+    private func flyBack(pointer: CGPoint) {
+        guard let photo = drag.liftedPhoto, let grab, let to = frames.frame(photo) else { release(); return }
+        stopWatch()
+        cancelPreview()
+        let from = to.offsetBy(dx: pointer.x - grab.x, dy: pointer.y - grab.y)
+        returning = Return(photo: photo, rect: from, whole: frames.whole.contains(photo))
+        let distance = hypot(to.midX - from.midX, to.midY - from.midY)
+        let duration = min(0.45, max(0.25, Double(distance) / 1500))
+        Task {
+            // The picture first shows at the pointer. The flight starts in the next frame.
+            try? await Task.sleep(for: .milliseconds(20))
+            guard returning?.photo == photo else { return }
+            withAnimation(Lightbox.curve(duration)) {
+                returning?.rect = to
+            } completion: {
+                guard self.returning?.photo == photo else { return }
+                // The photo shows in the same frame as the picture goes away, without a fade.
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    self.returning = nil
+                    self.release()
+                }
+            }
+        }
     }
 
     /// Shows the highlight of a drop target that the pointer enters.
@@ -180,13 +232,14 @@ final class TimelineState {
 
     /// Shows the dragged photo again when the drag ended and no drop came, for example after Esc or a release outside a target.
     /// The source of the drag calls this at the end of each drag. After a drop, the drag is already over.
+    /// A photo drag gives the place of the pointer in the photo. The picture of the drag then flies back to the photo.
     /// The call waits for one turn of the main actor, because the drop call can come after the end of the session.
-    /// The end comes only after the system moved the drag picture back to the photo. The watch of the mouse button is quicker after a release.
-    func dragEnded() {
+    /// For an album drag, the end comes only after the system moved the drag picture back. The watch of the mouse button is quicker after a release.
+    func dragEnded(at pointer: CGPoint? = nil) {
         landing = nil
         Task {
             guard drag.isActive else { return }
-            release()
+            if returnsItself, let pointer { flyBack(pointer: pointer) } else { release() }
         }
     }
 
@@ -216,6 +269,8 @@ final class TimelineState {
             guard NSEvent.pressedMouseButtons == 0 else { return }
             MainActor.assumeIsolated {
                 guard let self, self.drag.isActive else { self?.stopWatch(); return }
+                // The photo of a drag that the app returns shows at the end of the flight back.
+                guard !self.returnsItself else { return }
                 self.release()
             }
         }
@@ -403,6 +458,7 @@ struct TimelineView: View {
             }
         }
         .background(Color.page)
+        .overlay { ReturnFlight(ui: ui, images: images) }
         .overlay {
             Lightbox(store: store, ui: ui, images: images) { ui.follow($0, animated: false) }
         }
@@ -485,6 +541,29 @@ struct StickyDecade: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
                 .clipped()
+        }
+    }
+}
+
+/// The picture of a cancelled photo drag on its flight back to the photo. It has the look of the small photo.
+struct ReturnFlight: View {
+    let ui: TimelineState
+    let images: PhotoImages
+
+    var body: some View {
+        if let r = ui.returning {
+            Group {
+                if let image = images.anyCached(r.photo) {
+                    Image(nsImage: image).resizable().interpolation(.high).scaleEffect(r.whole ? 1 : 1.25)
+                } else {
+                    Rectangle().fill(.quaternary)
+                }
+            }
+            .frame(width: r.rect.width, height: r.rect.height)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .position(x: r.rect.midX, y: r.rect.midY)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .allowsHitTesting(false)
         }
     }
 }
@@ -1450,9 +1529,13 @@ struct Thumbnail: View {
             // The preview gets no size from a layout, so it keeps its ideal size.
             Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
         }
-        // The end of the drag shows the photo again when no drop came.
+        // The end of the drag shows the photo again when no drop came. The places are in the space of the photo.
         .onDragSessionUpdated { session in
-            if case .ended = session.phase { ui?.dragEnded() }
+            switch session.phase {
+            case .initial: ui?.grab = session.location
+            case .ended: ui?.dragEnded(at: session.location)
+            default: break
+            }
         }
     }
 
