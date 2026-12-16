@@ -97,7 +97,7 @@ final class TimelineState {
         guard abs(dy) > 0.25 else { return }
         scrollPageTo(frames.scroll + dy)
     }
-    /// Looks for the release of the mouse button. A cancelled drag can end without an exit call.
+    /// Looks for the release of the mouse button during the drag.
     @ObservationIgnored private var watch: Timer?
 
     /// The change of a drag preview that waits for its turn, and the album strip of the change.
@@ -124,14 +124,12 @@ final class TimelineState {
     func startDrag(_ photo: String) {
         endSearch()
         drag.begin(.photo(photo))
-        // A drag that goes on no target can also end without a call. The watch then ends it.
         watchRelease()
     }
 
     /// Shows the highlight of a drop target that the pointer enters.
     func enter(_ key: String? = nil) {
         if let key { withAnimation(ReorderDrop.curve) { drag.enter(key) } }
-        watchRelease()
     }
 
     /// Removes the highlight of a drop target that the pointer leaves.
@@ -153,17 +151,34 @@ final class TimelineState {
         stopWatch()
     }
 
+    /// Shows the dragged photo again when the drag ended and no drop came, for example after Esc or a release outside a target.
+    /// The source of the drag calls this at the end of each drag. After a drop, the drag is already over.
+    /// The call waits for one turn of the main actor, because the drop call can come after the end of the session.
+    /// The end comes only after the system moved the drag picture back to the photo. The watch of the mouse button is quicker after a release.
+    func dragEnded() {
+        Task {
+            guard drag.isActive else { return }
+            release()
+        }
+    }
+
+    /// Shows the dragged photo again.
+    private func release() {
+        stopWatch()
+        cancelPreview()
+        drag.release()
+    }
+
     /// Shows the dragged photo again when the mouse button is up and no drop came.
+    /// The photo then shows while the system moves the drag picture back to it.
     /// The timer runs in the common modes, because the drag runs the event loop in the tracking mode.
     private func watchRelease() {
         guard watch == nil else { return }
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             guard NSEvent.pressedMouseButtons == 0 else { return }
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.stopWatch()
-                self.cancelPreview()
-                self.drag.release()
+                guard let self, self.drag.isActive else { self?.stopWatch(); return }
+                self.release()
             }
         }
         watch = timer
@@ -883,9 +898,12 @@ struct AlbumRow: View {
                     }
                     .onDrag {
                         ui.startAlbumDrag(album.key)
-                        return NSItemProvider(object: (albumDragPrefix + album.key) as NSString)
+                        return NSItemProvider.insideApp(albumDragPrefix + album.key)
                     } preview: {
                         AlbumDragPreview(name: sorting.name(of: album.key), photos: album.photos, images: images)
+                    }
+                    .onDragSessionUpdated { session in
+                        if case .ended = session.phase { ui.dragEnded() }
                     }
                 }
             }
@@ -1624,10 +1642,14 @@ struct Thumbnail: View {
         // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.
         .onDrag {
             ui?.startDrag(photo)
-            return NSItemProvider(object: photo as NSString)
+            return NSItemProvider.insideApp(photo)
         } preview: {
             // The preview gets no size from a layout, so it keeps its ideal size.
             Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
+        }
+        // The end of the drag shows the photo again when no drop came.
+        .onDragSessionUpdated { session in
+            if case .ended = session.phase { ui?.dragEnded() }
         }
     }
 
@@ -1650,5 +1672,19 @@ struct Thumbnail: View {
         guard s.width > 0, s.height > 0 else { return CGSize(width: side, height: side) }
         let k = side / max(s.width, s.height)
         return CGSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
+    }
+}
+
+extension NSItemProvider {
+    /// The data of a drag on the page: the name of a photo or an album as text.
+    /// Only this app sees the text. A drop on the desktop or in another app thus finds no data and does nothing.
+    /// Without this, Finder makes a text clipping from the name.
+    static func insideApp(_ text: String) -> NSItemProvider {
+        let p = NSItemProvider()
+        p.registerDataRepresentation(for: .plainText, visibility: .ownProcess) { done in
+            done(Data(text.utf8), nil)
+            return nil
+        }
+        return p
     }
 }
