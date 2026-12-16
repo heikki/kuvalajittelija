@@ -3,61 +3,111 @@ import SwiftUI
 import Photos
 import Vision
 
+/// The app: one window with the time line, and the menus of the app.
 @main
-final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    static func main() {
-        let app = NSApplication.shared
-        let delegate = App()
-        app.delegate = delegate
-        app.setActivationPolicy(.regular)
-        app.run()
+struct Kuvalajittelija: SwiftUI.App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window("Kuvalajittelija", id: "main") {
+            RootView(model: model)
+        }
+        .defaultSize(width: 1280, height: 860)
+        .commands { AppCommands(model: model) }
     }
+}
 
-    var window: NSWindow!
+/// The content of the window. The status of a sync or an import shows below the title.
+struct RootView: View {
+    let model: AppModel
+
+    var body: some View {
+        // The geometry reader gives no size of the time line to the window.
+        // Without this, each change in the view measures the whole view again for the size of the window.
+        GeometryReader { _ in
+            TimelineView(store: model.store, images: model.images)
+        }
+        .frame(minWidth: 700, minHeight: 450)
+        .navigationSubtitle(model.statusText)
+        .task { model.start() }
+    }
+}
+
+/// The menu items of the app. SwiftUI makes the standard menus, for example the edit menu with undo and redo.
+struct AppCommands: Commands {
+    let model: AppModel
+    @AppStorage(LooseSidebar.openKey) private var looseOpen = true
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Tuo albumit Kuvista…") { model.importAlbums() }.keyboardShortcut("i")
+            Button("Luo albumit Kuviin…") { model.exportAlbums() }.keyboardShortcut("e")
+            Divider()
+            Button("Näytä projektikansio") { NSWorkspace.shared.open(model.project.folder) }
+            Button("Lue projekti uudelleen") { model.store.reload() }.keyboardShortcut("r")
+        }
+        // The side bar item of SwiftUI has the same shortcut ⌃⌘S, so the item of the loose photos replaces it.
+        CommandGroup(replacing: .sidebar) {
+            Toggle("Irtokuvat", isOn: $looseOpen).keyboardShortcut("s", modifiers: [.command, .control])
+        }
+        CommandGroup(after: .sidebar) {
+            Divider()
+            Button("Suurenna tekstiä") { AppModel.scaleText(0.1) }.keyboardShortcut("+")
+            Button("Pienennä tekstiä") { AppModel.scaleText(-0.1) }.keyboardShortcut("-")
+            Button("Todellinen koko") { AppModel.scaleText(nil) }.keyboardShortcut("0")
+        }
+        // The app has no help book.
+        CommandGroup(replacing: .help) {}
+    }
+}
+
+/// The project, the photos and the work with the Photos library: import, sync and export.
+@Observable
+final class AppModel {
     let project = Project.current()
-    var busy = false
-    lazy var store = Store(project: project)
-    lazy var images = PhotoImages(project: project)
-    /// The time line in the window. It gives no size to the window: without the size, a change in the view does not measure the whole view again.
-    lazy var nativeView: TimelineHost = {
-        let v = TimelineHost(rootView: TimelineView(store: store, images: images))
-        v.sizingOptions = []
-        return v
-    }()
-    let looseItem = NSMenuItem(title: "Irtokuvat", action: #selector(toggleLoose), keyEquivalent: "s")
+    let store: Store
+    let images: PhotoImages
+    /// The status of the work, below the title of the window.
+    var statusText = ""
+    @ObservationIgnored var busy = false
+    @ObservationIgnored private var started = false
     /// The running measure of KL_PERF.
-    var perf: NSObject?
+    @ObservationIgnored var perf: NSObject?
 
-    func applicationDidFinishLaunching(_ note: Notification) {
+    init() {
         // Remove the settings of old versions: the basket and the choice between the web page and the native view.
         UserDefaults.standard.removeObject(forKey: "basket")
         UserDefaults.standard.removeObject(forKey: "view")
-        buildMenu()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Kuvalajittelija"
-        window.contentView = nativeView
-        store.undoManager = window.undoManager
-        window.setFrameAutosaveName("main")
-        if !window.setFrameUsingName("main") { window.center() }
-        window.makeKeyAndOrderFront(nil)
-        // The window gives the focus to its first text field. The search field gets it only from the user.
-        Task { window.makeFirstResponder(nativeView) }
-        NSApp.activate()
-        // The measure and the picture do not ask for the Photos library. The photos come from the library only when the access is already given.
-        if PerfProbe.on { runPerf(); return }
-        if let path = ProcessInfo.processInfo.environment["KL_SNAP"] { snap(to: path); return }
+        store = Store(project: project)
+        images = PhotoImages(project: project)
+    }
+
+    /// The window of the time line.
+    var window: NSWindow? { TimelineAnchor.shown?.window }
+
+    /// Starts the work of the window: the undo manager, the access to Photos and the sync.
+    func start() {
+        guard !started else { return }
+        started = true
         Task { @MainActor in
+            // Wait for the window, then connect its undo manager to the store.
+            while window == nil { try? await Task.sleep(for: .milliseconds(20)) }
+            store.undoManager = window?.undoManager
+            // The window gives the focus to its first text field. The search field gets it only from the user.
+            window?.makeFirstResponder(window?.contentView)
+            // The measure and the picture do not ask for the Photos library. The photos come from the library only when the access is already given.
+            if PerfProbe.on { runPerf(); return }
+            if let path = ProcessInfo.processInfo.environment["KL_SNAP"] { snap(to: path); return }
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
-            if project.exists { await self.startSync() }
+            if project.exists { await startSync() }
         }
     }
 
-    @MainActor func startSync() async {
+    func startSync() async {
         guard !busy, await Library.requestAccess() else { return }
         busy = true
         let changed = await runSync()
-        busy = false; window.subtitle = ""
+        busy = false; statusText = ""
         if changed { store.reload() }
         // Load the photos that did not come at the start.
         images.accessChanged()
@@ -68,8 +118,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
         Task {
             try? await Task.sleep(for: .seconds(wait))
-            let v = nativeView
-            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            if let v = window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
@@ -77,74 +126,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
-
-    // MARK: Menus
-
-    func buildMenu() {
-        let main = NSMenu()
-        func menu(_ title: String, _ items: [NSMenuItem]) {
-            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            let m = NSMenu(title: title)
-            items.forEach(m.addItem)
-            top.submenu = m
-            main.addItem(top)
-        }
-        func item(_ t: String, _ a: Selector?, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
-            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
-            i.keyEquivalentModifierMask = mods
-            return i
-        }
-        menu("Kuvalajittelija", [item("Kätke Kuvalajittelija", #selector(NSApplication.hide(_:)), "h"), .separator(),
-                                 item("Lopeta Kuvalajittelija", #selector(NSApplication.terminate(_:)), "q")])
-        menu("Arkisto", [item("Tuo albumit Kuvista…", #selector(importAlbums), "i"),
-                         item("Luo albumit Kuviin…", #selector(exportAlbums), "e"), .separator(),
-                         item("Näytä projektikansio", #selector(showFolder)),
-                         item("Lue projekti uudelleen", #selector(reload), "r")])
-        menu("Muokkaa", [item("Kumoa", Selector(("undo:")), "z"), item("Tee uudelleen", Selector(("redo:")), "z", [.command, .shift]), .separator(),
-                         item("Leikkaa", #selector(NSText.cut(_:)), "x"), item("Kopioi", #selector(NSText.copy(_:)), "c"),
-                         item("Sijoita", #selector(NSText.paste(_:)), "v"), item("Valitse kaikki", #selector(NSText.selectAll(_:)), "a")])
-        let bigger = NSMenuItem(title: "Suurenna tekstiä", action: #selector(textBigger), keyEquivalent: "+")
-        let smaller = NSMenuItem(title: "Pienennä tekstiä", action: #selector(textSmaller), keyEquivalent: "-")
-        let normal = NSMenuItem(title: "Todellinen koko", action: #selector(textNormal), keyEquivalent: "0")
-        for i in [bigger, smaller, normal] { i.target = self }
-        looseItem.target = self
-        looseItem.keyEquivalentModifierMask = [.command, .control]
-        menu("Näytä", [looseItem, .separator(), bigger, smaller, normal])
-        menu("Ikkuna", [item("Pienennä", #selector(NSWindow.miniaturize(_:)), "m"), item("Sulje", #selector(NSWindow.performClose(_:)), "w")])
-        NSApp.mainMenu = main
-    }
-
-    @objc func showFolder() { NSWorkspace.shared.open(project.folder) }
-    @objc func reload() { store.reload() }
-
     /// Changes the text size of the view in steps of 10 %. The view reads the size from the user defaults.
-    func scaleText(_ change: Double?) {
+    static func scaleText(_ change: Double?) {
         let now = UserDefaults.standard.object(forKey: "textScale") as? Double ?? 1
         let next = change.map { min(2, max(0.8, ((now + $0) * 10).rounded() / 10)) } ?? 1
         UserDefaults.standard.set(next, forKey: "textScale")
     }
-    @objc func textBigger() { scaleText(0.1) }
-    @objc func textSmaller() { scaleText(-0.1) }
-    @objc func textNormal() { scaleText(nil) }
-
-    /// Opens or minimizes the side bar of the loose photos. The view reads the state from the user defaults.
-    @objc func toggleLoose() {
-        let key = LooseSidebar.openKey
-        let open = UserDefaults.standard.object(forKey: key) as? Bool ?? true
-        UserDefaults.standard.set(!open, forKey: key)
-    }
-
-    /// Shows the state of the side bar item.
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item === looseItem {
-            item.state = UserDefaults.standard.object(forKey: LooseSidebar.openKey) as? Bool ?? true ? .on : .off
-        }
-        return true
-    }
 
     func status(_ text: String) {
-        window.subtitle = text
+        statusText = text
     }
 
     func alert(_ title: String, _ text: String) {
@@ -156,7 +146,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Import
 
-    @objc func importAlbums() {
+    func importAlbums() {
         guard !busy else { return }
         Task { @MainActor in
             guard await Library.requestAccess() else {
@@ -187,7 +177,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard !chosen.isEmpty else { return }
             busy = true
             await runImport(chosen)
-            busy = false; window.subtitle = ""; store.reload()
+            busy = false; statusText = ""; store.reload()
         }
     }
 
@@ -218,7 +208,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let byName = { (list: [Int]) in list.map { names[ok[$0]] }.sorted() }
         var type: [String: Any] = [:], tagMap: [String: Any] = [:]
         for i in ok {
-            type[names[i]] = App.type(features[i]!)
+            type[names[i]] = AppModel.type(features[i]!)
             if !tags[i].isEmpty { tagMap[names[i]] = tags[i] }
         }
         let gs = groups.map(byName)
@@ -299,7 +289,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for (k, i) in fresh.enumerated() {
             let n = names[i]
             single.append(n); changed = true
-            if let f = features[k] { type[n] = App.type(f) }
+            if let f = features[k] { type[n] = AppModel.type(f) }
             if !tags[k].isEmpty { tagMap[n] = tags[k] }
             if let c = caps[k] { cap[n] = c }
         }
@@ -342,10 +332,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Export
 
-    @objc func exportAlbums() {
+    func exportAlbums() {
         guard !busy, project.exists else { return }
         // End an edit first. The name or the year in the edit then goes to the store.
-        window.makeFirstResponder(nativeView)
+        window?.makeFirstResponder(window?.contentView)
         Task {
             try? await Task.sleep(for: .milliseconds(50))
             confirmExport(store.sorting.exportPlan())
@@ -375,7 +365,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             } catch {
                 alert("Albumien luonti epäonnistui", error.localizedDescription)
             }
-            busy = false; window.subtitle = ""
+            busy = false; statusText = ""
         }
     }
 }

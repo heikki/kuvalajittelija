@@ -142,7 +142,7 @@ final class TimelineState {
     func startAlbumDrag(_ key: String) {
         endSearch()
         drag.begin(.album(key))
-        TimelineHost.shown?.watchDrops()
+        TimelineAnchor.shown?.watchDrops()
         watchRelease()
     }
 
@@ -153,10 +153,10 @@ final class TimelineState {
         returnsItself = false
         grab = nil
         drag.begin(.photo(photo))
-        TimelineHost.shown?.watchDrops()
+        TimelineAnchor.shown?.watchDrops()
         // A photo drag that ends without a drop flies back to the photo (flyBack).
         // The watch of the mouse button stays for a drag that AppKit returns itself.
-        TimelineHost.takeReturns()
+        TimelineAnchor.takeReturns()
         watchRelease()
     }
 
@@ -512,6 +512,8 @@ struct TimelineView: View {
             }
             ui.updateHover()
         }
+        // The drag steps of AppKit read the places of the time line from this view.
+        .background(TimelineAnchorView())
         .coordinateSpace(.named(timelineSpace))
     }
 }
@@ -1640,7 +1642,7 @@ struct Thumbnail: View {
         .onDragSessionUpdated { session in
             switch session.phase {
             case .initial: ui?.grab = session.location
-            case .ended: ui?.dragEnded(at: TimelineHost.shown?.pointer)
+            case .ended: ui?.dragEnded(at: TimelineAnchor.shown?.pointer)
             default: break
             }
         }

@@ -1,13 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// The view of the native time line in the window.
+/// An AppKit view behind the time line, in the same frame as the time line.
+/// The drag steps of AppKit use it: the places of the view are the places of the time line in its coordinate space.
 /// After a drop, the drag picture flies to the free place of the photo.
 /// The photo shows when the picture arrives. Without this, the photo shows at once at its new place,
 /// and the drag picture fades out slowly at the drop point.
-final class TimelineHost: NSHostingView<TimelineView> {
-    required init(rootView: TimelineView) {
-        super.init(rootView: rootView)
+final class TimelineAnchor: NSView {
+    override var isFlipped: Bool { true }
+
+    /// The view takes no clicks. The clicks go to the time line.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { Self.shown = self }
     }
 
     /// Adds the step of the app to the drops of SwiftUI. The drag calls this at its start, when the drop views exist.
@@ -18,7 +25,8 @@ final class TimelineHost: NSHostingView<TimelineView> {
             if found == nil, NSStringFromClass(type(of: v)).contains("PlatformDraggingDestinationView") { found = type(of: v) }
             v.subviews.forEach(walk)
         }
-        walk(self)
+        guard let root = window?.contentView else { return }
+        walk(root)
         guard let found else { return }
         Self.watching = true
         Self.watch(found)
@@ -39,18 +47,15 @@ final class TimelineHost: NSHostingView<TimelineView> {
 
     private static var takesReturns = false
 
-    /// The time line in a window.
-    static var shown: TimelineHost? { NSApp.windows.lazy.compactMap { $0.contentView as? TimelineHost }.first }
+    /// The view behind the time line in the window.
+    static weak var shown: TimelineAnchor?
 
     /// The place of the pointer in the time line. The place can be outside the window, for example at the end of a drag.
-    /// The time line fills the view, and the view is flipped, so the places of the view are the places of the time line.
+    /// The view has the frame of the time line and is flipped, so the places of the view are the places of the time line.
     var pointer: CGPoint? {
         guard let window else { return nil }
         return convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// SwiftUI takes each drop of onDrop in its own small AppKit view. The class is private, so the app adds its step to the drop of that class.
     /// The step hides the photo, calls the drop of SwiftUI and sends the drag picture to the place of the photo.
@@ -73,7 +78,7 @@ final class TimelineHost: NSHostingView<TimelineView> {
                 if let ui, let photo, target != nil { ui.land(photo) }
                 typealias Drop = @convention(c) (NSView, Selector, NSDraggingInfo) -> Bool
                 let done = originalDrop.map { unsafeBitCast($0, to: Drop.self)(view, sel, info) } ?? false
-                guard done, ui != nil, photo != nil, let host = view.timelineHost else {
+                guard done, ui != nil, photo != nil, let host = TimelineAnchor.shown, host.window === view.window else {
                     if ui?.landing != nil { ui?.landing = nil }
                     return done
                 }
@@ -116,13 +121,10 @@ final class TimelineHost: NSHostingView<TimelineView> {
     }
 }
 
-extension NSView {
-    /// The view of the time line that holds this view.
-    var timelineHost: TimelineHost? {
-        var v: NSView? = self
-        while let x = v { if let h = x as? TimelineHost { return h }; v = x.superview }
-        return nil
-    }
+/// Puts the AppKit view of the drag steps behind the time line.
+struct TimelineAnchorView: NSViewRepresentable {
+    func makeNSView(context: Context) -> TimelineAnchor { TimelineAnchor() }
+    func updateNSView(_ view: TimelineAnchor, context: Context) {}
 }
 
 extension NSDraggingSession {
