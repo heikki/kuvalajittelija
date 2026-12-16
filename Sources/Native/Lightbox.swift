@@ -35,10 +35,28 @@ struct Lightbox: View {
     /// The open flight starts from the zoom that the time line read at the click.
     @State private var restZoom: CGFloat?
     @FocusState private var focused: Bool
+    /// The zoom of the photo over its fit size. One is the fit size. A pinch changes it.
+    @State private var zoom: CGFloat = 1
+    /// The move of the middle of the zoomed photo from the middle of the free area, in points.
+    @State private var pan: CGSize = .zero
+    /// The zoom and the move at the start of a pinch or a drag, or nil when no pinch or drag runs.
+    @State private var pinchStart: (zoom: CGFloat, pan: CGSize)?
+    @State private var dragStart: CGSize?
+    /// The full size image of the photo. It loads when the zoom goes past the pixels of the big image.
+    @State private var sharp: NSImage?
+    /// The photo whose full size image the lightbox asked for. The lightbox asks only once for each photo.
+    @State private var sharpAsked: String?
+    /// The frame of the lightbox in the coordinate space of the time line. The pinch point and the pan limits use it.
+    @State private var area: CGRect = .zero
+    /// The monitor of the scroll events. A scroll with two fingers moves the zoomed photo.
+    @State private var scrollMonitor: Any?
+
+    /// The largest zoom.
+    static let maxZoom: CGFloat = 8
 
     var body: some View {
         if let photo = ui.lightbox {
-            let image = big ?? images.anyCached(photo)
+            let image = sharp ?? big ?? images.anyCached(photo)
             let size = image?.size ?? CGSize(width: 3, height: 2)
             let end = Self.fit(size, in: box)
             // A photo without a small copy on the page grows a little from the middle of the free area.
@@ -50,10 +68,43 @@ struct Lightbox: View {
                     .background(.ultraThinMaterial)
                     .opacity(open ? 1 : 0)
                     .onTapGesture { if moving { moving = false } else { close() } }
+                Group {
+                    if let image {
+                        // The zoom is the same as the zoom of the small copy, so the start and the end do not jump.
+                        Image(nsImage: image).resizable().interpolation(.high)
+                            .scaleEffect(open ? 1 : restZoom ?? ui.openZoom)
+                    } else {
+                        Rectangle().fill(.quaternary)
+                    }
+                }
+                .frame(width: r.width, height: r.height)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
+                // The zoom grows the photo around the middle of its fit frame. The pan then moves it.
+                .scaleEffect(zoom)
+                .offset(pan)
+                .position(x: r.midX, y: r.midY)
+                // A click on the photo closes the lightbox. A click on a zoomed photo does nothing, because it is often the start of a drag.
+                .onTapGesture { if !moving, zoom == 1 { close() } }
+                // A drag with the mouse moves the zoomed photo.
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { v in
+                            guard zoom > 1 else { return }
+                            let s = dragStart ?? pan
+                            dragStart = s
+                            pan = clamp(CGSize(width: s.width + v.translation.width, height: s.height + v.translation.height), zoom: zoom, fit: end)
+                        }
+                        .onEnded { _ in dragStart = nil }
+                )
+                // The same menu as on the small photo. The lightbox stays on the photo after a move.
+                .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui, close: close) }
                 VStack(spacing: 10) {
-                    // The free area for the photo. The photo itself flies in the layer above.
+                    // The free area for the photo. The photo itself flies in the layer below.
                     Color.clear
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { box = $0 }
+                    // The texts sit in a box over the photo. The zoomed photo moves under the box, and the box stays in its place.
+                    VStack(spacing: 6) {
                     // One line: the album and the place of the photo in it, then the year in a dimmer color.
                     // A long name is cut, so that the year stays in view.
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -67,7 +118,6 @@ struct Lightbox: View {
                             .fixedSize()
                     }
                     .font(.scaled(15, .regular, scale))
-                    .frame(maxWidth: 900 * scale)
                     // A button with no size gives the key M. The move is also in the menu of the photo.
                     .background {
                         Button("Siirrä albumiin…") { moving = true }
@@ -83,8 +133,16 @@ struct Lightbox: View {
                             .foregroundStyle(.white.opacity(0.8))
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
-                            .frame(maxWidth: 700 * scale)
                     }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.35))
+                    .background(.ultraThinMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .environment(\.colorScheme, .dark)
+                    // The box is as wide as its texts, up to a limit.
+                    .frame(maxWidth: 900 * scale)
                     if moving {
                         MovePicker(photo: photo, store: store) { moving = false; close() }
                             .frame(width: 480 * scale)
@@ -93,23 +151,37 @@ struct Lightbox: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(open ? 1 : 0)
-                Group {
-                    if let image {
-                        // The zoom is the same as the zoom of the small copy, so the start and the end do not jump.
-                        Image(nsImage: image).resizable().interpolation(.high)
-                            .scaleEffect(open ? 1 : restZoom ?? ui.openZoom)
-                    } else {
-                        Rectangle().fill(.quaternary)
-                    }
-                }
-                .frame(width: r.width, height: r.height)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
-                .position(x: r.midX, y: r.midY)
-                .onTapGesture { if !moving { close() } }
-                // The same menu as on the small photo. The lightbox stays on the photo after a move.
-                .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui, close: close) }
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { area = $0 }
+            // A pinch zooms the photo around the point between the fingers. A zoom under the fit size springs back at the end.
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { v in
+                        guard open, !moving else { return }
+                        let s = pinchStart ?? (zoom, pan)
+                        pinchStart = s
+                        let z = min(Self.maxZoom * 1.15, max(0.5, s.zoom * v.magnification))
+                        let q = CGPoint(x: v.startLocation.x + area.minX - end.midX, y: v.startLocation.y + area.minY - end.midY)
+                        // The point of the photo under the fingers stays under the fingers.
+                        zoom = z
+                        pan = CGSize(width: q.x - (q.x - s.pan.width) * z / s.zoom, height: q.y - (q.y - s.pan.height) * z / s.zoom)
+                        loadSharp(photo, shown: image, fit: end)
+                    }
+                    .onEnded { _ in
+                        pinchStart = nil
+                        withAnimation(.spring(duration: 0.3, bounce: 0)) {
+                            if zoom <= 1 {
+                                zoom = 1
+                                pan = .zero
+                            } else {
+                                let z = min(zoom, Self.maxZoom)
+                                // A zoom over the largest zoom springs back around the middle of the view.
+                                pan = clamp(CGSize(width: pan.width * z / zoom, height: pan.height * z / zoom), zoom: z, fit: end)
+                                zoom = z
+                            }
+                        }
+                    }
+            )
             .focusable()
             .focused($focused)
             .focusEffectDisabled()
@@ -118,7 +190,11 @@ struct Lightbox: View {
                 waiting = true
                 // Let the layout measure the free area first. Then fly.
                 DispatchQueue.main.async { flyIn() }
+                watchScroll()
             }
+            .onDisappear { stopScroll() }
+            // Another photo shows at the fit size.
+            .onChange(of: photo) { resetZoom() }
             .onChange(of: box) { flyIn() }
             // The page behind does not take the focus while the lightbox is open. Get the focus back when it goes away.
             .onChange(of: focused) { _, now in if !now && !moving { focused = true } }
@@ -133,6 +209,7 @@ struct Lightbox: View {
             }
             .task(id: "\(images.generation)/\(photo)") {
                 big = nil
+                sharp = nil
                 big = await images.image(photo, points: 1000)
             }
         }
@@ -145,6 +222,70 @@ struct Lightbox: View {
         withAnimation(Self.curve(0.32)) { open = true }
     }
 
+    // MARK: Zoom
+
+    /// The pan that keeps the zoomed photo in the lightbox. A photo that is larger than the lightbox covers it with no gaps.
+    /// A photo that is smaller than the lightbox stays in it.
+    func clamp(_ p: CGSize, zoom z: CGFloat, fit: CGRect) -> CGSize {
+        func limit(_ v: CGFloat, _ mid: CGFloat, _ length: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+            // The limits of the middle of the photo.
+            let a = lo + length / 2 - mid, b = hi - length / 2 - mid
+            return min(max(a, b), max(min(a, b), v))
+        }
+        return CGSize(width: limit(p.width, fit.midX, fit.width * z, area.minX, area.maxX),
+                      height: limit(p.height, fit.midY, fit.height * z, area.minY, area.maxY))
+    }
+
+    /// Shows the photo at the fit size at once.
+    func resetZoom() {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            zoom = 1
+            pan = .zero
+            pinchStart = nil
+            dragStart = nil
+        }
+    }
+
+    /// Loads the full size image when the zoomed photo needs more pixels than the shown image has.
+    /// The shown image stays until the full size image comes.
+    func loadSharp(_ photo: String, shown: NSImage?, fit: CGRect) {
+        guard sharp == nil, sharpAsked != photo, let shown else { return }
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let pixels = shown.representations.map { CGFloat($0.pixelsWide) }.max() ?? shown.size.width
+        guard fit.width * zoom * scale > pixels * 1.1 else { return }
+        sharpAsked = photo
+        Task {
+            let image = await images.full(photo)
+            // The user can go to another photo before the image comes.
+            if ui.lightbox == photo, let image { sharp = image }
+        }
+    }
+
+    /// Moves the zoomed photo with a scroll on the trackpad or with the wheel of the mouse.
+    /// A scroll that comes when the photo has the fit size goes on to the views as before.
+    func watchScroll() {
+        stopScroll()
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            guard ui.lightbox != nil, open, !moving, zoom > 1, pinchStart == nil else { return event }
+            // A wheel gives lines. A trackpad gives points.
+            let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
+            let fit = Self.fit((sharp ?? big ?? images.anyCached(ui.lightbox!))?.size ?? CGSize(width: 3, height: 2), in: box)
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) {
+                pan = clamp(CGSize(width: pan.width + event.scrollingDeltaX * k, height: pan.height + event.scrollingDeltaY * k), zoom: zoom, fit: fit)
+            }
+            return nil
+        }
+    }
+
+    func stopScroll() {
+        if let m = scrollMonitor { NSEvent.removeMonitor(m) }
+        scrollMonitor = nil
+    }
+
     /// Flies the photo back to its small copy and then closes the lightbox.
     func close() {
         guard let photo = ui.lightbox else { return }
@@ -154,6 +295,22 @@ struct Lightbox: View {
             finish()
             return
         }
+        if zoom != 1 || pan != .zero {
+            // Go back to the fit size first, quickly. The close flight then starts from the fit frame.
+            pinchStart = nil
+            dragStart = nil
+            withAnimation(.easeOut(duration: 0.15)) {
+                zoom = 1
+                pan = .zero
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { if ui.lightbox == photo { flyOut(photo) } }
+        } else {
+            flyOut(photo)
+        }
+    }
+
+    /// Flies the photo from the fit frame back to its small copy.
+    func flyOut(_ photo: String) {
         reveal(photo)
         // The scroll moves the small copy. Its new place is known after the next layout.
         DispatchQueue.main.async {
@@ -174,6 +331,10 @@ struct Lightbox: View {
         box = .zero
         big = nil
         restZoom = nil
+        sharp = nil
+        sharpAsked = nil
+        resetZoom()
+        stopScroll()
         ui.lightbox = nil
         ui.settle = nil
         ui.basketView = false
