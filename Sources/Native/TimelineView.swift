@@ -348,10 +348,10 @@ struct TimelineView: View {
                 let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
                 if d < near?.d ?? .infinity { near = (photo, r, d) }
             }
-            // Each strip keeps the photo under the pinch point in place, as far as its scroll can go.
+            // Each strip keeps the content at its visible left edge in place.
             var seen = Set<ObjectIdentifier>()
             for strip in f.strips.values where seen.insert(ObjectIdentifier(strip)).inserted {
-                strip.startPinch(at: p.x - f.toTimeline(strip.rect).minX)
+                strip.startPinch()
             }
             ui.anchor = near.map { n in
                 // A point outside the photo keeps its distance from the photo in units of the photo.
@@ -1151,31 +1151,21 @@ final class StripFrame {
     var maxOffset: CGFloat = 0
     /// The width of the scroll content of the strip.
     var contentWidth: CGFloat = 0
-    /// The photo under the pinch point at the start of a pinch, the relative place of the point in the photo,
-    /// and the place of the pinch point in the strip.
-    var pinchAnchor: (photo: String, unit: CGFloat, x: CGFloat)?
+    /// The place of the visible left edge of the strip at the start of a pinch, as a part of the content width.
+    var pinchPoint: CGFloat?
     /// Scrolls the strip to a horizontal offset at once. The strip sets it.
     var scrollTo: (CGFloat) -> Void = { _ in }
 
-    /// Finds the photo under the pinch point. The point is a horizontal place in the visible part of the strip.
-    /// A pinch point left or right of the strip uses the nearest edge of the strip.
-    /// A point in a gap or past the end of the photos uses the nearest photo.
-    func startPinch(at point: CGFloat) {
-        let x = min(max(point, 0), rect.width)
-        let c = min(offset + x, contentWidth)
-        var near: (photo: String, place: CGRect, d: CGFloat)?
-        for (photo, place) in places {
-            let d = max(place.minX - c, 0, c - place.maxX)
-            if d < near?.d ?? .infinity { near = (photo, place, d) }
-        }
-        pinchAnchor = near.map { n in (n.photo, (c - n.place.minX) / max(n.place.width, 1), x) }
+    /// Records the place of the visible left edge at the start of a pinch.
+    func startPinch() {
+        pinchPoint = contentWidth > 0 ? offset / contentWidth : 0
     }
 
-    /// Keeps the photo under the pinch point in place during a pinch. All strips use this one rule.
-    /// The scroll stays between the start and the end of the strip, so a photo near an end can move.
+    /// Keeps the content at the visible left edge in place during a pinch. All strips use this one rule.
+    /// The scroll stays between the start and the end of the strip.
     func keepScroll() {
-        guard let a = pinchAnchor, let place = places[a.photo] else { return }
-        let x = min(max(0, place.minX + a.unit * place.width - a.x), maxOffset)
+        guard let p = pinchPoint else { return }
+        let x = min(max(0, p * contentWidth), maxOffset)
         if abs(x - offset) > 0.25 { scrollTo(x) }
     }
 }

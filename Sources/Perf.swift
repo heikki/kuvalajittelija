@@ -183,7 +183,7 @@ final class NativePerf: NSObject {
         }
     }
 
-    /// The visible strips during the pinch: the photo under the pinch point at the start, and the measures.
+    /// The visible strips during the pinch: the photo at the visible left edge at the start, and the measures.
     struct StripWatch {
         let strip: StripFrame
         let photo: String
@@ -223,15 +223,21 @@ final class NativePerf: NSObject {
         }.sorted { $0.rect.minY < $1.rect.minY }
     }
 
-    /// Measures the distance of the photo under the pinch point from the pinch point in each visible strip.
+    /// Measures the distance of the photo at the visible left edge from the left edge in each visible strip.
     /// A strip at the start or the end of its scroll cannot keep the photo in place. The measure counts these frames apart.
     func measureStrips() {
         guard let frames = PerfProbe.frames else { return }
         if watches.isEmpty {
             for s in visibleStrips(frames) {
-                guard let a = s.pinchAnchor, frames.frame(a.photo) != nil else { continue }
+                // The photo at the visible left edge, or the nearest photo.
+                var near: (photo: String, place: CGRect, d: CGFloat)?
+                for (photo, place) in s.places {
+                    let d = max(place.minX - s.offset, 0, s.offset - place.maxX)
+                    if d < near?.d ?? .infinity { near = (photo, place, d) }
+                }
+                guard let n = near, frames.frame(n.photo) != nil else { continue }
                 let at = s.contentWidth <= frames.toTimeline(s.rect).width + 0.5 ? "fits" : s.offset < 0.5 ? "start" : s.offset > s.maxOffset - 0.5 ? "end" : "middle"
-                watches.append(StripWatch(strip: s, photo: a.photo, unit: a.unit, start: at))
+                watches.append(StripWatch(strip: s, photo: n.photo, unit: (s.offset - n.place.minX) / max(n.place.width, 1), start: at))
             }
             return
         }
@@ -247,9 +253,7 @@ final class NativePerf: NSObject {
             watches[i].lastX = x
             watches[i].frames += 1
             if s.offset < 0.5 || s.offset > s.maxOffset - 0.5 { watches[i].clamped += 1; continue }
-            // A pinch point outside the strip uses the nearest edge of the strip.
-            let sr = frames.toTimeline(s.rect)
-            watches[i].worst = max(w.worst, abs(x - min(max(focusX, sr.minX), sr.maxX)))
+            watches[i].worst = max(w.worst, abs(x - frames.toTimeline(s.rect).minX))
         }
     }
 
