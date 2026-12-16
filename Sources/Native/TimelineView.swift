@@ -297,10 +297,16 @@ final class TimelineState {
     /// Makes a new album from the basket. The album opens, and its name is in edit.
     func makeAlbum(from store: Store) {
         guard !basket.isEmpty else { return }
-        var key = ""
-        store.perform("Uusi albumi") { key = store.newAlbum(basket) }
+        let key = store.newAlbum(basket)
         clearBasket()
         rename(key)
+    }
+
+    /// Joins an album to another album and opens the result.
+    func join(_ source: String, into target: String, _ store: Store) {
+        guard source != target else { return }
+        store.merge(source, into: target)
+        if openAlbum != target { toggle(album: target) }
     }
 
     func toggle(album key: String) {
@@ -629,7 +635,7 @@ struct OpenAlbumDock: View {
             .onTapGesture { ui.scrollTo(album: key) }
             .help("Näytä albumi")
             .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "open") { photo in
-                store.perform("Siirto albumiin") { store.add(photo, to: key) }
+                store.add(photo, to: key)
             } accepts: { store.sorting.place(of: $0) != key })
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -965,22 +971,9 @@ struct AlbumRow: View {
         .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { photo, atStart in
             var order = album.photos.filter { $0 != photo }
             order.insert(photo, at: atStart ? 0 : order.count)
-            guard order != album.photos else { return }
-            store.perform("Siirto albumiin") {
-                if store.sorting.place(of: photo) != album.key { store.move(photo, to: album.key) }
-                store.reorder(album: album.key, order)
-            }
-        }, merge: { source in merge(source) }))
+            store.put(photo, in: .album(album.key), order: order)
+        }, merge: { source in ui.join(source, into: album.key, store) }))
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
-    }
-}
-
-extension AlbumRow {
-    /// Joins a dragged album to this album and opens this album.
-    func merge(_ source: String) {
-        guard source != album.key else { return }
-        store.perform("Albumien yhdistäminen") { store.merge(source, into: album.key) }
-        if ui.openAlbum != album.key { ui.toggle(album: album.key) }
     }
 }
 
@@ -1016,7 +1009,7 @@ struct NameField: View {
     func save() {
         let n = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, n != store.sorting.name(of: key) else { text = store.sorting.name(of: key); return }
-        store.perform("Nimen muutos") { store.rename(album: key, to: n) }
+        store.rename(album: key, to: n)
     }
 }
 
@@ -1062,9 +1055,7 @@ struct YearField: View {
     func save() {
         guard editing else { return }
         editing = false
-        var ok = true
-        store.perform("Vuoden muutos") { ok = store.setYear(album: album.key, from: text) }
-        if !ok { NSSound.beep() }
+        if !store.setYear(album: album.key, from: text) { NSSound.beep() }
     }
 }
 
@@ -1078,15 +1069,12 @@ struct AlbumMenu: View {
         Button("Nimeä uudelleen") { ui.rename(key) }
         Menu("Yhdistä albumiin") {
             ForEach(otherAlbums(), id: \.key) { a in
-                Button(a.name) {
-                    store.perform("Albumien yhdistäminen") { store.merge(key, into: a.key) }
-                    ui.toggle(album: a.key)
-                }
+                Button(a.name) { ui.join(key, into: a.key, store) }
             }
         }
         Divider()
         Button("Poista albumi", role: .destructive) {
-            store.perform("Albumin poisto") { store.delete(album: key) }
+            store.delete(album: key)
         }
     }
 
@@ -1106,23 +1094,21 @@ struct PhotoMenu: View {
 
     var body: some View {
         if store.sorting.place(of: photo) != loosePlace {
-            Button("Poista albumista") { store.perform("Poisto albumista") { store.move(photo, to: loosePlace) } }
+            Button("Poista albumista") { store.removeFromAlbum(photo) }
         }
         Menu("Siirrä albumiin") {
             ForEach(targets(), id: \.key) { a in
-                Button(a.name) { store.perform("Siirto albumiin") { store.add(photo, to: a.key) } }
+                Button(a.name) { store.add(photo, to: a.key) }
             }
         }
         // A decade with no albums is not on the page. This menu reaches it too.
         Menu("Siirrä vuosikymmenelle") {
             ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
-                Button(String(d) + "-luku") { store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) } }
+                Button(String(d) + "-luku") { store.move(photo, toDecade: d) }
             }
         }
         Button("Tee uusi albumi tästä kuvasta") {
-            var key = ""
-            store.perform("Uusi albumi") { key = store.newAlbum([photo]) }
-            ui.rename(key)
+            ui.rename(store.newAlbum([photo]))
         }
     }
 
@@ -1179,12 +1165,7 @@ struct LooseView: View {
         .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: PhotoStrip.edgeID(loosePlace, decade.decade), stripX: stripX) { photo, atStart in
             var order = decade.loose.filter { $0 != photo }
             order.insert(photo, at: atStart ? 0 : order.count)
-            guard order != decade.loose else { return }
-            store.perform("Irtokuvien järjestys") {
-                if Sorting.decade(store.sorting.estimate(photo)) != decade.decade { store.setYear(photo: photo, decade.decade + 5) }
-                if store.sorting.place(of: photo) != loosePlace { store.move(photo, to: loosePlace) }
-                store.reorderLoose(order)
-            }
+            store.put(photo, in: .loose(decade: decade.decade), order: order)
         })
         // Put the block under the albums: the line (20) + the gap (12) + the year (64 × text scale) + the gap (12).
         .padding(.leading, 20 + 12 + 64 * scale + 12)
@@ -1421,22 +1402,12 @@ struct PhotoStrip: View {
         return order
     }
 
-    /// Puts the dropped photo into the album, at the place of the preview.
+    /// The place of the strip in the model.
+    var target: Place { place == loosePlace ? .loose(decade: decade ?? 0) : .album(place) }
+
+    /// Puts the dropped photo into the album or the loose photos, at the place of the preview.
     func drop(_ photo: String, order: [String]) {
-        guard order != photos else { return }
-        // The loose photos of a decade keep the order of the user. A photo from another decade gets the middle year of this decade.
-        if place == loosePlace {
-            store.perform("Irtokuvien järjestys") {
-                if let decade, Sorting.decade(store.sorting.estimate(photo)) != decade { store.setYear(photo: photo, decade + 5) }
-                if store.sorting.place(of: photo) != loosePlace { store.move(photo, to: loosePlace) }
-                store.reorderLoose(order)
-            }
-            return
-        }
-        store.perform("Siirto") {
-            if store.sorting.place(of: photo) != place { store.move(photo, to: place) }
-            store.reorder(album: place, order)
-        }
+        store.put(photo, in: target, order: order)
     }
 }
 
@@ -1622,8 +1593,7 @@ struct ReorderDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         if let source = albumDrag {
             strip.ui.endDrag()
-            strip.store.perform("Albumien yhdistäminen") { strip.store.merge(source, into: strip.place) }
-            if strip.ui.openAlbum != strip.place { strip.ui.toggle(album: strip.place) }
+            strip.ui.join(source, into: strip.place, strip.store)
             return true
         }
         guard let photo = strip.ui.dragging else { return false }

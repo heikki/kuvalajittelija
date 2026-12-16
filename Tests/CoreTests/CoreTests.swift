@@ -124,6 +124,7 @@ func sampleData() -> PhotoData {
         let project = Project(folder: folder)
         let d = try JSONSerialization.data(withJSONObject: [
             "groups": [["a1", "a2", "a3"], ["b1", "b2"]], "single": ["s1", "s2"], "names": ["Ryhmä 1", "Ryhmä 2"],
+            "cap": ["b1": "Häät 1953"],
         ])
         try d.write(to: project.dataURL)
         return Store(project: project)
@@ -157,14 +158,15 @@ func sampleData() -> PhotoData {
         let store = try store()
         let albums = store.sorting.albums, plan = store.sorting.exportPlan()
         #expect(store.sorting.timeline().last?.loose == ["s1", "s2"])
-        store.reorderLoose(["s2", "s1"])
+        let decade = try #require(store.timeline.last?.decade)
+        store.put("s2", in: .loose(decade: decade), order: ["s2", "s1"])
         #expect(store.sorting.timeline().last?.loose == ["s2", "s1"])
         // The order of the loose photos is no album and no place.
         #expect(store.sorting.albums == albums)
         #expect(store.sorting.exportPlan() == plan)
         #expect(store.sorting.place(of: "s1") == loosePlace)
         // A new loose photo comes after the photos in the order of the user.
-        store.move("b2", to: loosePlace)
+        store.removeFromAlbum("b2")
         let again = Store(project: Project(folder: store.project.folder))
         #expect(again.sorting.loose.contains("b2"))
         #expect(Array(again.sorting.timeline().flatMap(\.loose).filter { $0 != "b2" }) == ["s2", "s1"])
@@ -178,8 +180,7 @@ func sampleData() -> PhotoData {
         #expect(store.sorting.place(of: "a2") == loosePlace)
         #expect(store.sorting.estimate("a2") == 1925)
         #expect(store.sorting.timeline().first { $0.decade == 1920 }?.loose == ["a2"])
-        // A photo from the same decade keeps its year.
-        store.setYear(photo: "b1", 1953)
+        // A photo from the same decade keeps its year. The caption of b1 gives 1953.
         store.move("b1", toDecade: 1950)
         #expect(store.sorting.place(of: "b1") == loosePlace)
         #expect(store.sorting.estimate("b1") == 1953)
@@ -187,14 +188,26 @@ func sampleData() -> PhotoData {
 }
 
 @Suite struct Undo {
-    @Test func undoAndRedo() throws {
+    /// A store with an undo manager that makes one undo group for each action.
+    func store() throws -> (Store, UndoManager) {
         let store = try Stores().store()
         let undo = UndoManager()
         undo.groupsByEvent = false
-        let before = store.state
+        store.undoManager = undo
+        return (store, undo)
+    }
+
+    /// Does one action of the user in its own undo group.
+    func act(_ undo: UndoManager, _ action: () -> Void) {
         undo.beginUndoGrouping()
-        store.perform("Uusi albumi", undo: undo) { _ = store.newAlbum(["a2", "s1"]) }
+        action()
         undo.endUndoGrouping()
+    }
+
+    @Test func undoAndRedo() throws {
+        let (store, undo) = try store()
+        let before = store.state
+        act(undo) { store.newAlbum(["a2", "s1"]) }
         let after = store.state
         #expect(undo.undoActionName == "Uusi albumi")
         undo.undo()
@@ -203,6 +216,73 @@ func sampleData() -> PhotoData {
         undo.redo()
         #expect(store.state == after)
         #expect(Store(project: Project(folder: store.project.folder)).state == after)
+    }
+}
+
+@Suite struct Put {
+    @Test func photoFromAnotherAlbumGoesToItsPlace() throws {
+        let (store, undo) = try Undo().store()
+        let before = store.state
+        Undo().act(undo) { store.put("b2", in: .album("a1"), order: ["a1", "b2", "a2", "a3"]) }
+        #expect(store.photos(in: .album("a1")) == ["a1", "b2", "a2", "a3"])
+        #expect(store.photos(in: .album("b1")) == ["b1"])
+        #expect(undo.undoActionName == "Siirto albumiin")
+        undo.undo()
+        #expect(store.state == before)
+    }
+
+    @Test func newOrderInTheSameAlbum() throws {
+        let (store, undo) = try Undo().store()
+        Undo().act(undo) { store.put("a3", in: .album("a1"), order: ["a3", "a1", "a2"]) }
+        #expect(store.photos(in: .album("a1")) == ["a3", "a1", "a2"])
+        #expect(store.sorting.place(of: "a3") == "a1")
+        #expect(undo.undoActionName == "Järjestyksen muutos")
+    }
+
+    @Test func sameOrderIsNoChange() throws {
+        let (store, undo) = try Undo().store()
+        let before = store.state
+        Undo().act(undo) { store.put("a2", in: .album("a1"), order: ["a1", "a2", "a3"]) }
+        // The undo manager keeps the empty group. The group has no action name.
+        #expect(undo.undoActionName.isEmpty)
+        #expect(store.state == before)
+    }
+
+    @Test func photoToTheLoosePhotosOfAnotherDecade() throws {
+        let (store, undo) = try Undo().store()
+        let before = store.state
+        // b1 is from 1953. The loose photos s1 and s2 are from 1975.
+        Undo().act(undo) { store.put("b1", in: .loose(decade: 1970), order: ["s1", "b1", "s2"]) }
+        #expect(store.sorting.place(of: "b1") == loosePlace)
+        #expect(store.sorting.estimate("b1") == 1975)
+        #expect(store.photos(in: .loose(decade: 1970)) == ["s1", "b1", "s2"])
+        #expect(undo.undoActionName == "Siirto irtokuviin")
+        undo.undo()
+        #expect(store.state == before)
+        #expect(Store(project: Project(folder: store.project.folder)).state == before)
+    }
+
+    @Test func eachActionIsOneUndo() throws {
+        let (store, undo) = try Undo().store()
+        let actions: [(String, () -> Void)] = [
+            ("Siirto albumiin", { store.add("s1", to: "a1") }),
+            ("Poisto albumista", { store.removeFromAlbum("a2") }),
+            ("Siirto vuosikymmenelle", { store.move("a3", toDecade: 1920) }),
+            ("Nimen muutos", { store.rename(album: "a1", to: "Juhannus") }),
+            ("Vuoden muutos", { store.setYear(album: "a1", from: "n. 1968") }),
+            ("Uusi albumi", { store.newAlbum(["b2"]) }),
+            ("Albumien yhdistäminen", { store.merge("b1", into: "a1") }),
+            ("Albumin poisto", { store.delete(album: "a1") }),
+        ]
+        for (name, action) in actions {
+            let before = store.state
+            Undo().act(undo, action)
+            #expect(undo.undoActionName == name)
+            #expect(store.state != before)
+            undo.undo()
+            #expect(store.state == before, "\(name)")
+            undo.redo()
+        }
     }
 }
 

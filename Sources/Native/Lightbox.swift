@@ -263,10 +263,9 @@ struct Lightbox: View {
             // The basket, the loose photos of a decade and an album keep their own orders.
             if ui.basketView, ui.basket.contains(photo) {
                 ui.basket = order
-            } else if place == loosePlace {
-                store.perform("Järjestyksen muutos") { store.reorderLoose(order) }
             } else {
-                store.perform("Järjestyksen muutos") { store.reorder(album: place, order) }
+                let target: Place = place == loosePlace ? .loose(decade: Sorting.decade(store.sorting.estimate(photo))) : .album(place)
+                store.put(photo, in: target, order: order)
             }
             return true
         }
@@ -366,13 +365,13 @@ struct MovePicker: View {
     func choose(_ key: String) {
         let now = store.sorting.place(of: photo)
         if key.hasPrefix(Self.decadePrefix), let d = Int(key.dropFirst(Self.decadePrefix.count)) {
-            store.perform("Siirto vuosikymmenelle") { store.move(photo, toDecade: d) }
+            store.move(photo, toDecade: d)
         } else if key.hasPrefix(newAlbumPrefix), store.sorting.albums.first(where: { $0.key == key }) == nil {
-            store.perform("Uusi albumi") { store.newAlbum([photo], name: String(key.dropFirst(newAlbumPrefix.count))) }
+            store.newAlbum([photo], name: String(key.dropFirst(newAlbumPrefix.count)))
         } else if key == loosePlace {
-            if now != loosePlace { store.perform("Poisto albumista") { store.move(photo, to: loosePlace) } }
+            store.removeFromAlbum(photo)
         } else if key != now {
-            store.perform("Siirto albumiin") { store.add(photo, to: key) }
+            store.add(photo, to: key)
         }
         done()
     }
