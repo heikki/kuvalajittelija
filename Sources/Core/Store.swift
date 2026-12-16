@@ -88,6 +88,32 @@ final class Store {
         update()
     }
 
+    // MARK: Import
+
+    /// Puts the result of an import in the project as one action that the user can undo.
+    /// The undo writes back the photo data, the ids and the changes of the user from before the import.
+    func replace(with forward: Project.Files, state target: UserState, name: String) {
+        let back = project.files()
+        let backState = state
+        apply(forward, target)
+        registerReplace(name, undo: undoManager, back: (back, backState), forward: (forward, target))
+    }
+
+    private func apply(_ files: Project.Files, _ target: UserState) {
+        project.restore(files)
+        data = PhotoData(json: files.data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:])
+        restore(target)
+    }
+
+    private func registerReplace(_ name: String, undo: UndoManager?, back: (Project.Files, UserState), forward: (Project.Files, UserState)) {
+        guard let undo else { return }
+        undo.registerUndo(withTarget: self) { store in
+            store.apply(back.0, back.1)
+            store.registerReplace(name, undo: undo, back: forward, forward: back)
+        }
+        undo.setActionName(name)
+    }
+
     // MARK: Actions of the user
 
     /// Puts a photo into a place, with the photos of the place in the given order.

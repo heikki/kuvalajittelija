@@ -130,6 +130,21 @@ nonisolated final class Project: @unchecked Sendable {
         write(ids, to: idsURL)
     }
 
+    /// The bytes of data.json and the ids. An import that the user undoes writes them back.
+    struct Files: Sendable, Equatable {
+        var data: Data?
+        var ids: [String: String]
+    }
+
+    func files() -> Files { Files(data: try? Data(contentsOf: dataURL), ids: ids) }
+
+    /// Writes data.json and ids.json back as they were. Removes data.json when the files had none.
+    func restore(_ files: Files) {
+        lock.withLock { photoIds = files.ids }
+        if let d = files.data { try? d.write(to: dataURL, options: .atomic) } else { try? FileManager.default.removeItem(at: dataURL) }
+        write(files.ids, to: idsURL)
+    }
+
     func data() -> [String: Any]? {
         guard let d = try? Data(contentsOf: dataURL) else { return nil }
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]

@@ -30,7 +30,7 @@ struct RootView: View {
         .frame(minWidth: 700, minHeight: 450)
         .navigationSubtitle(model.statusText)
         .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
-            ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, replacesWork: model.project.hasUserWork,
+            ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,
                         onImport: model.finishImport)
         }
         .task { model.start() }
@@ -103,6 +103,10 @@ final class AppModel {
             window?.makeFirstResponder(window?.contentView)
             // The measure and the picture do not ask for the Photos library. The photos come from the library only when the access is already given.
             if PerfProbe.on { runPerf(); return }
+            if let path = ProcessInfo.processInfo.environment["KL_DUMP"] {
+                _ = await Library.requestAccess()
+                dump(to: path); return
+            }
             if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
                 // KL_SHEET=import opens the import sheet with sample albums. The picture then shows the sheet.
                 if ProcessInfo.processInfo.environment["KL_SHEET"] == "import" { importChoice = Self.sampleAlbums() }
@@ -183,22 +187,40 @@ final class AppModel {
     }
 
     /// Imports the albums that the user chose in the sheet.
-    func finishImport(_ chosen: [Library.Album]) {
+    /// The import keeps the albums of the user and adds only the new photos. With startOver, it makes a new sorting.
+    /// The user can undo the import with one undo step. A copy of the project also goes to the backup folder.
+    func finishImport(_ chosen: [Library.Album], startOver: Bool) {
         importChoice = nil
         guard !busy, !chosen.isEmpty else { return }
         busy = true
+        let keep = project.exists && !startOver
+        let albums = keep ? store.sorting.albums.map { (key: $0.key, photos: $0.photos) } : nil
         Task { @MainActor in
-            await runImport(chosen)
-            busy = false; statusText = ""; store.reload()
+            let r = await runImport(chosen, keep: albums)
+            busy = false; statusText = ""
+            guard r.files.data != nil else { alert("Tuonti epäonnistui", "Kuvien tietoja ei voitu tallentaa."); return }
+            project.backUp("ennen-tuontia")
+            var target = keep ? store.state : UserState()
+            for (p, k) in r.joins { target.moves[p] = k }
+            store.replace(with: r.files, state: target, name: "Tuonti")
+            if keep { alert("Tuonti valmis", r.summary) }
         }
     }
 
-    /// Reads the chosen albums and groups their photos. Starts a new project.
-    @concurrent nonisolated func runImport(_ albums: [Library.Album]) async {
+    /// The result of an import: the new project files, the new photos that go into albums, and the counts for the user.
+    struct ImportResult: Sendable {
+        var files: Project.Files
+        var joins: [String: String] = [:]
+        var summary = ""
+    }
+
+    /// Reads the chosen albums and groups their photos.
+    /// With the albums of the sorting now in keep, the groups and the names stay, and only the new photos get a place.
+    /// Without them, the import makes new groups of all photos.
+    @concurrent nonisolated func runImport(_ albums: [Library.Album], keep current: [(key: String, photos: [String])]?) async -> ImportResult {
         var assets: [PHAsset] = []
         var names: [String] = []
         var source: [String: [String]] = [:]
-        var captions: [String: String] = [:]
         var seen = Set<String>()
         for album in albums {
             await status("Luetaan albumia \(album.title)…")
@@ -209,32 +231,60 @@ final class AppModel {
                 if seen.insert(n).inserted { assets.append(a); names.append(n) }
             }
         }
-        // The view gets the photos from the library, so the copies of an earlier import are not necessary.
-        try? FileManager.default.removeItem(at: project.thumbs)
-        try? FileManager.default.removeItem(at: project.bigs)
-        let (features, tags, caps) = await read(assets)
-        for (i, c) in caps.enumerated() { if let c { captions[names[i]] = c } }
-        await status("Ryhmitellään…")
-        let ok = features.indices.filter { features[$0] != nil }
-        let (groups, single) = await Grouping.groups(ok.map { features[$0]! })
-        let byName = { (list: [Int]) in list.map { names[ok[$0]] }.sorted() }
-        var type: [String: Any] = [:], tagMap: [String: Any] = [:]
-        for i in ok {
-            type[names[i]] = AppModel.type(features[i]!)
-            if !tags[i].isEmpty { tagMap[names[i]] = tags[i] }
+        if current == nil {
+            // The view gets the photos from the library, so the copies of an earlier import are not necessary.
+            try? FileManager.default.removeItem(at: project.thumbs)
+            try? FileManager.default.removeItem(at: project.bigs)
         }
-        let gs = groups.map(byName)
-        let data: [String: Any] = [
-            "title": albums.map(\.title).joined(separator: ", "),
-            "groups": gs,
-            "single": byName(single),
-            "names": gs.indices.map { "Ryhmä \($0 + 1)" },
-            "albums": source, "type": type, "tags": tagMap, "cap": captions,
-            "sources": albums.map(\.id), "synced": Date().timeIntervalSince1970,
-        ]
-        var ids: [String: String] = [:]
+        let (features, tags, caps) = await read(assets)
+        var ids = current == nil ? [:] : project.ids
         for (i, a) in assets.enumerated() { ids[names[i]] = a.localIdentifier }
-        project.reset(data: data, ids: ids)
+        var data: [String: Any] = current == nil ? [:] : project.data() ?? [:]
+        var type = data["type"] as? [String: Any] ?? [:]
+        var tagMap = data["tags"] as? [String: Any] ?? [:]
+        var captions = data["cap"] as? [String: String] ?? [:]
+        for i in assets.indices {
+            if let f = features[i] { type[names[i]] = AppModel.type(f) }
+            if !tags[i].isEmpty { tagMap[names[i]] = tags[i] }
+            if let c = caps[i] { captions[names[i]] = c }
+        }
+        data["title"] = albums.map(\.title).joined(separator: ", ")
+        data["albums"] = source; data["type"] = type; data["tags"] = tagMap; data["cap"] = captions
+        data["sources"] = albums.map(\.id); data["synced"] = Date().timeIntervalSince1970
+        await status("Ryhmitellään…")
+        var result = ImportResult(files: Project.Files(data: nil, ids: ids))
+        if let current {
+            var groups = data["groups"] as? [[String]] ?? []
+            var groupNames = data["names"] as? [String] ?? []
+            var single = data["single"] as? [String] ?? []
+            let known = Set(groups.flatMap { $0 } + single)
+            var byName: [String: Features] = [:]
+            for i in assets.indices { if let f = features[i] { byName[names[i]] = f } }
+            let fresh = names.filter { !known.contains($0) }
+            let merge = ImportMerge.place(fresh: fresh, albums: current, threshold: 0.9) { a, b in
+                guard let fa = byName[a], let fb = byName[b] else { return nil }
+                return Grouping.distance(fa, fb)
+            }
+            var number = ImportMerge.nextGroupNumber(groupNames)
+            for g in merge.groups { groups.append(g); groupNames.append("Ryhmä \(number)"); number += 1 }
+            single += merge.single + merge.joins.keys
+            data["groups"] = groups; data["names"] = groupNames; data["single"] = single.sorted()
+            data["gone"] = known.subtracting(seen).sorted()
+            result.joins = merge.joins
+            let inGroups = merge.groups.reduce(0) { $0 + $1.count }
+            result.summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
+                "Uusia kuvia oli \(fresh.count). \(merge.joins.count) meni olemassa oleviin albumeihin, \(inGroups) uusiin ryhmiin (\(merge.groups.count) kpl) ja \(merge.single.count) irtokuviin. Voit perua tuonnin komennolla Kumoa (⌘Z)."
+        } else {
+            let ok = features.indices.filter { features[$0] != nil }
+            let (groups, single) = await Grouping.groups(ok.map { features[$0]! })
+            let byIndex = { (list: [Int]) in list.map { names[ok[$0]] }.sorted() }
+            let gs = groups.map(byIndex)
+            data["groups"] = gs
+            data["single"] = byIndex(single)
+            data["names"] = gs.indices.map { "Ryhmä \($0 + 1)" }
+        }
+        result.files.data = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+        return result
     }
 
     nonisolated static func type(_ f: Features) -> [Any] {
@@ -387,9 +437,10 @@ final class AppModel {
 struct ImportSheet: View {
     let albums: [Library.Album]
     let preselected: Set<String>
-    /// True when the project has names and changes of the user. Then the import asks again before it starts.
-    let replacesWork: Bool
-    let onImport: ([Library.Album]) -> Void
+    /// True when a sorting exists. The import then keeps it and adds only the new photos, or starts again on request.
+    let hasProject: Bool
+    /// Imports the chosen albums. The flag is true when the import starts a new sorting.
+    let onImport: ([Library.Album], Bool) -> Void
     @State private var chosen = Set<String>()
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
@@ -405,6 +456,9 @@ struct ImportSheet: View {
         return order.map { ($0, byFolder[$0]!) }
     }
 
+    /// The chosen albums in the order of the list.
+    private var selected: [Library.Album] { albums.filter { chosen.contains($0.id) } }
+
     private func isOn(_ id: String) -> Binding<Bool> {
         Binding(get: { chosen.contains(id) }, set: { if $0 { chosen.insert(id) } else { chosen.remove(id) } })
     }
@@ -412,14 +466,10 @@ struct ImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Tuo albumit Kuvista").font(.headline)
-            Text("Valitse albumit, joiden kuvat ryhmitellään. Uusi tuonti korvaa nykyisen lajittelun.")
+            Text(hasProject
+                 ? "Valitse albumit. Uudet kuvat lisätään nykyiseen lajitteluun: kuva menee lähimpään albumiin, kun se on tarpeeksi samanlainen. Albumit, nimet ja siirrot säilyvät."
+                 : "Valitse albumit, joiden kuvat ryhmitellään.")
                 .fixedSize(horizontal: false, vertical: true)
-            if replacesWork {
-                Label("Tuonti poistaa nykyiset albumien nimet, vuodet ja siirrot. Kopio nykyisestä lajittelusta tallentuu projektikansion kansioon varmuuskopiot.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             List {
                 ForEach(folders, id: \.name) { folder in
                     Section {
@@ -442,22 +492,23 @@ struct ImportSheet: View {
                 Button("Valitse kaikki") { chosen = Set(albums.map(\.id)) }
                 Button("Ei mitään") { chosen = [] }
                 Spacer()
-                Button("Kumoa", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Tuo") {
-                    if replacesWork { confirming = true } else { onImport(albums.filter { chosen.contains($0.id) }) }
+                if hasProject {
+                    Button("Aloita alusta…") { confirming = true }.disabled(chosen.isEmpty)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(chosen.isEmpty)
+                Button("Kumoa", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Tuo") { onImport(selected, false) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(chosen.isEmpty)
             }
         }
         .padding(20)
         .frame(width: 520, height: 560)
         .onAppear { chosen = preselected.intersection(albums.map(\.id)) }
-        .confirmationDialog("Korvataanko nykyinen lajittelu?", isPresented: $confirming) {
-            Button("Tuo ja korvaa lajittelu", role: .destructive) { onImport(albums.filter { chosen.contains($0.id) }) }
+        .confirmationDialog("Aloitetaanko lajittelu alusta?", isPresented: $confirming) {
+            Button("Aloita alusta", role: .destructive) { onImport(selected, true) }
             Button("Kumoa", role: .cancel) {}
         } message: {
-            Text("Albumien nimet, vuodet ja siirrot poistuvat. Kopio nykyisestä lajittelusta tallentuu kansioon varmuuskopiot.")
+            Text("Kaikki kuvat ryhmitellään uudelleen. Albumien nimet, vuodet ja siirrot poistuvat. Voit perua tämän komennolla Kumoa (⌘Z), ja kopio nykyisestä lajittelusta tallentuu kansioon varmuuskopiot.")
         }
     }
 }
