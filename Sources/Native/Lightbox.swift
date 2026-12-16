@@ -120,6 +120,12 @@ struct Lightbox: View {
                 DispatchQueue.main.async { flyIn() }
             }
             .onChange(of: box) { flyIn() }
+            // The page behind does not take the focus while the lightbox is open. Get the focus back when it goes away.
+            .onChange(of: focused) { _, now in if !now && !moving { focused = true } }
+            // The lightbox takes the focus again when the move picker closes.
+            .onChange(of: moving) { _, now in if !now { focused = true } }
+            // Tab and Shift-Tab do not move the focus to the page behind.
+            .onKeyPress(.tab, phases: [.down, .repeat]) { _ in .handled }
             // A held key repeats the step. The closure reads the photo from the state, because a repeat can come before the next body.
             .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
                 guard let now = ui.lightbox else { return .ignored }
@@ -319,6 +325,8 @@ struct MovePicker: View {
                 .font(.scaled(16, .regular, scale))
                 .focused($focused)
                 .onAppear { focused = true }
+                // Tab does not move the focus out of the lightbox.
+                .onKeyPress(.tab, phases: [.down, .repeat]) { _ in .handled }
                 .onSubmit { if let first = options.first { choose(first.id) } }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
