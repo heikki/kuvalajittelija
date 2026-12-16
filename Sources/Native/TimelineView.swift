@@ -348,10 +348,10 @@ struct TimelineView: View {
                 let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
                 if d < near?.d ?? .infinity { near = (photo, r, d) }
             }
-            // The scrolled strips keep their photos in place. Each strip keeps its scroll at the start.
+            // Each strip keeps the photo under the pinch point in place, as far as its scroll can go.
             var seen = Set<ObjectIdentifier>()
             for strip in f.strips.values where seen.insert(ObjectIdentifier(strip)).inserted {
-                strip.pinchStart = (strip.offset, strip.contentWidth)
+                strip.startPinch(at: p.x - f.toTimeline(strip.rect).minX)
             }
             ui.anchor = near.map { n in
                 // A point outside the photo keeps its distance from the photo in units of the photo.
@@ -1151,23 +1151,31 @@ final class StripFrame {
     var maxOffset: CGFloat = 0
     /// The width of the scroll content of the strip.
     var contentWidth: CGFloat = 0
-    /// The scroll and the content width of the strip at the start of a pinch.
-    var pinchStart: (offset: CGFloat, width: CGFloat)?
+    /// The photo under the pinch point at the start of a pinch, the relative place of the point in the photo,
+    /// and the place of the pinch point in the strip.
+    var pinchAnchor: (photo: String, unit: CGFloat, x: CGFloat)?
     /// Scrolls the strip to a horizontal offset at once. The strip sets it.
     var scrollTo: (CGFloat) -> Void = { _ in }
 
-    /// Keeps the photos of a scrolled strip in place during a pinch.
-    /// The strip of the anchor photo keeps the photo under the pinch point. Another strip keeps the photo at its left edge.
-    func keepScroll(_ ui: TimelineState) {
-        var x: CGFloat
-        if let a = ui.anchor, let place = places[a.photo] {
-            x = place.minX + a.unit.x * place.width - (a.point.x - ui.frames.toTimeline(rect).minX)
-        } else if let start = pinchStart, start.offset > 0, start.width > 0 {
-            x = start.offset * contentWidth / start.width
-        } else {
-            return
+    /// Finds the photo under the pinch point. The point is a horizontal place in the visible part of the strip.
+    /// A pinch point left or right of the strip uses the nearest edge of the strip.
+    /// A point in a gap or past the end of the photos uses the nearest photo.
+    func startPinch(at point: CGFloat) {
+        let x = min(max(point, 0), rect.width)
+        let c = min(offset + x, contentWidth)
+        var near: (photo: String, place: CGRect, d: CGFloat)?
+        for (photo, place) in places {
+            let d = max(place.minX - c, 0, c - place.maxX)
+            if d < near?.d ?? .infinity { near = (photo, place, d) }
         }
-        x = min(max(0, x), maxOffset)
+        pinchAnchor = near.map { n in (n.photo, (c - n.place.minX) / max(n.place.width, 1), x) }
+    }
+
+    /// Keeps the photo under the pinch point in place during a pinch. All strips use this one rule.
+    /// The scroll stays between the start and the end of the strip, so a photo near an end can move.
+    func keepScroll() {
+        guard let a = pinchAnchor, let place = places[a.photo] else { return }
+        let x = min(max(0, place.minX + a.unit * place.width - a.x), maxOffset)
         if abs(x - offset) > 0.25 { scrollTo(x) }
     }
 }
@@ -1243,7 +1251,7 @@ struct PhotoStrip: View {
             frame.maxOffset = max(0, v.minY)
             frame.contentWidth = v.width
             // During a pinch, the photos of the strip stay in place. Only a change of the content moves the scroll.
-            if ui.anchor != nil, v.width != old.width { frame.keepScroll(ui) }
+            if ui.anchor != nil, v.width != old.width { frame.keepScroll() }
             ui.updateHover()
         }
         .background { Color.clear.id(pageID) }
