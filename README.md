@@ -16,7 +16,7 @@ At the first start, macOS asks for permission to use the Photos library.
 ## Use
 
 1. Choose **Arkisto → Tuo albumit Kuvista…** (⌘I) and select the albums with the scans. The app groups the photos by print size, corner shape, colour and content.
-2. Check the groups. Drag photos between albums or to the loose photos, and drag a photo to change its place in the album. To make a new album, right-click a photo and choose **Tee uusi albumi tästä kuvasta**. Type the name and the year of an open album. Click a photo to see it large. **Muokkaa → Kumoa** (⌘Z) undoes a change.
+2. Check the groups. Drag photos between albums or to the loose photos, and drag a photo to change its place in the album. To make a new album, right-click a photo and choose **Tee uusi albumi tästä kuvasta**. Type the name and the year of an open album. Click a photo to see it large. **Muokkaa → Kumoa** (⌘Z) undoes a change. **Näytä → Irtokuvat** (⌃⌘S) hides or shows the side bar of the loose photos.
 3. Choose **Arkisto → Luo albumit Kuviin…** (⌘E). The app makes the albums in the folder "Kuvalajittelija" in Photos, with one subfolder for each decade. A second export updates the same albums.
 
 The app saves each change at once. At each start, it reads the albums from Photos again and adds the new photos to the loose photos.
