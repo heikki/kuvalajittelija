@@ -4,7 +4,7 @@ import CoreGraphics
 /// The photos go in rows from left to right. A photo that does not fit starts a new row.
 /// The photos of a row are centred on the middle line of the row.
 /// The layout of a strip puts the photos at these places. A drop finds its place from the same places.
-struct StripArrangement: Equatable {
+nonisolated struct StripArrangement: Equatable {
     /// The space between two photos and between two rows.
     static let gap: CGFloat = 4
 

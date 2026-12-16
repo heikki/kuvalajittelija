@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Puts the views at the places of a StripArrangement: in rows from left to right, centred on the middle line of each row.
 /// The layout writes the places of the small photos to the frame of the strip. Thus the photos need no measure of their own.
-struct FlowLayout: Layout {
+/// SwiftUI asks the layout from outside the main actor. It runs the layout on the main thread.
+nonisolated struct FlowLayout: Layout {
     var spacing: CGFloat = StripArrangement.gap
     /// True when all views are in one row.
     var oneRow = false
@@ -46,7 +47,8 @@ struct FlowLayout: Layout {
                               proposal: ProposedViewSize(frame.size))
             if let photo = subviews[i][PhotoKey.self] { places[photo] = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
         }
-        if let strip {
+        guard let strip else { return }
+        MainActor.assumeIsolated {
             strip.places = places
             if let frames { for photo in places.keys where frames.strips[photo] !== strip { frames.strips[photo] = strip } }
         }
@@ -63,6 +65,6 @@ struct FlowLayout: Layout {
 }
 
 /// The name of the small photo of a view in a strip. A free place for a photo from another strip has none.
-struct PhotoKey: LayoutValueKey {
+nonisolated struct PhotoKey: LayoutValueKey {
     static let defaultValue: String? = nil
 }

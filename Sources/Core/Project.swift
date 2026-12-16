@@ -6,11 +6,16 @@ import Foundation
 ///   state.json  the changes of the user: the albums, the moves and the years.
 ///   ids.json    the Photos id of each photo, by the name of the photo.
 ///   thumbs/, big/  copies of the photos from an older version. The page uses them only when the library does not give a photo.
-final class Project {
+/// The import, the check of the albums and the loader of the page use the project outside the main actor.
+/// The lock guards the state and the ids, so the class is safe in all threads.
+nonisolated final class Project: @unchecked Sendable {
     let folder: URL
-    private(set) var state: [String: [String: Any]] = ["groups": [:], "moves": [:], "years": [:]]
-    private(set) var ids: [String: String] = [:]
+    private var state: [String: [String: Any]] = ["groups": [:], "moves": [:], "years": [:]]
+    private var photoIds: [String: String] = [:]
     private let lock = NSLock()
+
+    /// The Photos id of each photo, by the name of the photo.
+    var ids: [String: String] { lock.withLock { photoIds } }
 
     static var root: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -26,7 +31,7 @@ final class Project {
         if let d = try? Data(contentsOf: stateURL), let s = try? JSONSerialization.jsonObject(with: d) as? [String: [String: Any]] {
             for (k, v) in s { state[k] = v }
         }
-        if let d = try? Data(contentsOf: idsURL), let m = try? JSONSerialization.jsonObject(with: d) as? [String: String] { ids = m }
+        if let d = try? Data(contentsOf: idsURL), let m = try? JSONSerialization.jsonObject(with: d) as? [String: String] { photoIds = m }
     }
 
     var dataURL: URL { folder.appendingPathComponent("data.json") }
@@ -67,7 +72,7 @@ final class Project {
     func reset(data: [String: Any], ids: [String: String]) {
         lock.lock()
         state = ["groups": [:], "moves": [:], "years": [:]]
-        self.ids = ids
+        photoIds = ids
         let s = state
         lock.unlock()
         write(data, to: dataURL)
@@ -77,7 +82,7 @@ final class Project {
 
     /// Keeps new photo data and keeps the changes of the user.
     func save(data: [String: Any], ids: [String: String]) {
-        lock.lock(); self.ids = ids; lock.unlock()
+        lock.withLock { photoIds = ids }
         write(data, to: dataURL)
         write(ids, to: idsURL)
     }

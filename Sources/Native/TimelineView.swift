@@ -101,7 +101,7 @@ final class TimelineState {
     @ObservationIgnored private var watch: Timer?
 
     /// The change of a drag preview that waits for its turn, and the album strip of the change.
-    @ObservationIgnored var previewPending: DispatchWorkItem?
+    @ObservationIgnored var previewPending: Task<Void, Never>?
     @ObservationIgnored var previewOwner: String?
 
     /// Cancels the change of the preview that waits.
@@ -206,12 +206,13 @@ final class TimelineState {
     func go(to photo: String, repeated: Bool = false) {
         lightbox = photo
         followLater?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.follow(photo, animated: true) }
-        followLater = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (repeated ? 0.15 : 0), execute: work)
+        followLater = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(repeated ? 0.15 : 0)) } catch { return }
+            self?.follow(photo, animated: true)
+        }
     }
     /// The follow of the page that waits for the end of a key repeat.
-    @ObservationIgnored private var followLater: DispatchWorkItem?
+    @ObservationIgnored private var followLater: Task<Void, Never>?
 
     /// Opens the lightbox. The photo flies from its small copy.
     func show(_ photo: String) {
@@ -346,7 +347,10 @@ struct TimelineView: View {
         }
         ui.updateHover()
         // The rounded size moves the photos a little. The anchor stays for this last layout.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if !ui.pinching { ui.anchor = nil } }
+        Task {
+            try? await Task.sleep(for: .seconds(0.3))
+            if !ui.pinching { ui.anchor = nil }
+        }
     }
 
     var body: some View {
@@ -1327,7 +1331,7 @@ struct StripLayout<Content: View>: View {
 }
 
 /// The name of the coordinate space of an album row.
-let albumRowSpace = "albumRow"
+nonisolated let albumRowSpace = "albumRow"
 
 /// The drop target of an album row outside its strip. Left of the strip, the photo goes first. Right of it, the photo goes last.
 struct EdgeDrop: DropDelegate {
@@ -1514,10 +1518,11 @@ struct ReorderDrop: DropDelegate {
         if wait <= 0 {
             apply()
         } else {
-            let item = DispatchWorkItem(block: apply)
-            ui.previewPending = item
+            ui.previewPending = Task {
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                apply()
+            }
             ui.previewOwner = strip.place
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
         }
     }
 }

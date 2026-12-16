@@ -5,7 +5,8 @@ import Photos
 import UniformTypeIdentifiers
 
 /// Reads albums and photos from the system Photos library, and makes new albums in it.
-enum Library {
+/// The functions do not use the main actor, so the import and the loader of the page can call them from other tasks.
+nonisolated enum Library {
     static func requestAccess() async -> Bool {
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         return status == .authorized || status == .limited
@@ -50,21 +51,22 @@ enum Library {
         return (f as NSString).deletingPathExtension
     }
 
-    /// Gets an image of the photo with the given longest side. Waits for the result.
-    static func image(_ asset: PHAsset, size: Int) -> CGImage? {
+    /// Gets an image of the photo with the given longest side.
+    /// Photos calls the handler on the main thread. The task waits without a blocked thread.
+    static func image(_ asset: PHAsset, size: Int) async -> CGImage? {
         let o = PHImageRequestOptions()
-        o.isSynchronous = true
         o.deliveryMode = .highQualityFormat
         o.resizeMode = .exact
         o.isNetworkAccessAllowed = true
-        var out: CGImage?
         let s = CGFloat(size)
         let w = CGFloat(asset.pixelWidth), h = CGFloat(asset.pixelHeight)
         let k = s / max(w, h, 1)
-        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: w * k, height: h * k), contentMode: .aspectFit, options: o) { img, _ in
-            out = img?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        return await withCheckedContinuation { done in
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: w * k, height: h * k), contentMode: .aspectFit, options: o) { img, _ in
+                // The high quality mode calls the handler one time only.
+                done.resume(returning: img?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            }
         }
-        return out
     }
 
     static func jpegData(_ img: CGImage, quality: Double) -> Data? {
@@ -75,7 +77,10 @@ enum Library {
     }
 
     /// The caption of the photo: the caption in Photos, or the caption in the file when Photos has no caption.
-    static func caption(_ asset: PHAsset) -> String? { photosCaption(asset) ?? fileCaption(asset) }
+    static func caption(_ asset: PHAsset) async -> String? {
+        if let c = photosCaption(asset) { return c }
+        return await fileCaption(asset)
+    }
 
     /// The caption that Photos shows. It includes the changes that the user made in Photos.
     /// Photos copies the caption of the file at the import, so a photo from Skanneri has the same text here.
@@ -87,13 +92,13 @@ enum Library {
     /// Reads the caption from the original file of the photo.
     /// Skanneri writes the caption to the IPTC caption and to the TIFF image description of the file.
     /// The file does not change when the user changes the caption in Photos.
-    static func fileCaption(_ asset: PHAsset) -> String? {
+    static func fileCaption(_ asset: PHAsset) async -> String? {
         let o = PHImageRequestOptions()
-        o.isSynchronous = true
         o.version = .original
         o.isNetworkAccessAllowed = true
-        var data: Data?
-        PHImageManager.default().requestImageDataAndOrientation(for: asset, options: o) { d, _, _, _ in data = d }
+        let data: Data? = await withCheckedContinuation { done in
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: o) { d, _, _, _ in done.resume(returning: d) }
+        }
         guard let data, let src = CGImageSourceCreateWithData(data as CFData, nil),
               let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else { return nil }
         let iptc = p[kCGImagePropertyIPTCDictionary] as? [CFString: Any]
@@ -109,7 +114,7 @@ enum Library {
     /// Makes the albums in subfolders of a folder of the library. Puts the photos in the given order as the custom order of the album.
     /// An album with the same name in the folder or in one of its subfolders gets the new photos and the new order.
     /// The app made it at an earlier export. If its subfolder is not correct now, the album moves to the correct subfolder.
-    static func make(_ plans: [Plan], folder title: String) async throws -> (made: Int, updated: [String]) {
+    @concurrent static func make(_ plans: [Plan], folder title: String) async throws -> (made: Int, updated: [String]) {
         let root = try await folder(title, in: nil)
         // Find the albums of earlier exports and the folder that holds each one.
         var existing: [String: (album: PHAssetCollection, parent: PHCollectionList)] = [:]
