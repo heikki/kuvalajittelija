@@ -63,7 +63,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Sign with the local certificate "Kuvalajittelija Local" when the keychain has it.
+# A fixed signature keeps the Photos permission across builds. Without the certificate, use an ad hoc signature.
+if security find-identity -p codesigning | grep -q '"Kuvalajittelija Local"'; then
+  codesign --force --sign "Kuvalajittelija Local" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 echo "Built $APP"
 
 if (( install )); then
