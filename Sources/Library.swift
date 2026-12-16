@@ -2,10 +2,9 @@ import AppKit
 import Foundation
 import ImageIO
 import Photos
-import UniformTypeIdentifiers
 
 /// Reads albums and photos from the system Photos library, and makes new albums in it.
-/// The functions do not use the main actor, so the import and the loader of the page can call them from other tasks.
+/// The functions do not use the main actor, so the import and the sync can call them from other tasks.
 nonisolated enum Library {
     static func requestAccess() async -> Bool {
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -68,13 +67,6 @@ nonisolated enum Library {
                 done.resume(returning: img?.cgImage(forProposedRect: nil, context: nil, hints: nil))
             }
         }
-    }
-
-    static func jpegData(_ img: CGImage, quality: Double) -> Data? {
-        let out = NSMutableData()
-        guard let d = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(d, img, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        return CGImageDestinationFinalize(d) ? out as Data : nil
     }
 
     /// The caption of the photo: the caption in Photos, or the caption in the file when Photos has no caption.

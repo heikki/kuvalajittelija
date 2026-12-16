@@ -1,12 +1,10 @@
 import AppKit
 import SwiftUI
 import Photos
-import UniformTypeIdentifiers
 import Vision
-import WebKit
 
 @main
-final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScriptMessageHandler, WKURLSchemeHandler {
+final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static func main() {
         let app = NSApplication.shared
         let delegate = App()
@@ -16,67 +14,41 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
     }
 
     var window: NSWindow!
-    var web: WKWebView!
     let project = Project.current()
     var busy = false
     lazy var store = Store(project: project)
     lazy var images = PhotoImages(project: project)
-    /// The native view. It gives no size to the window: without the size, a change in the page does not measure the whole page again.
+    /// The time line in the window. It gives no size to the window: without the size, a change in the view does not measure the whole view again.
     lazy var nativeView: TimelineHost = {
         let v = TimelineHost(rootView: TimelineView(store: store, images: images))
         v.sizingOptions = []
         return v
     }()
-    let nativeItem = NSMenuItem(title: "Verkkosivunäkymä", action: #selector(toggleNative), keyEquivalent: "1")
     let looseItem = NSMenuItem(title: "Irtokuvat", action: #selector(toggleLoose), keyEquivalent: "s")
-    /// True when the window shows the native view. The app starts with the native view, unless the user chose the review page.
-    /// A check from the command line (KL_SNAP) starts with the review page. KL_NATIVE=1 starts it with the native view.
-    var showsNative = ProcessInfo.processInfo.environment["KL_SNAP"] != nil
-        ? ProcessInfo.processInfo.environment["KL_NATIVE"] != nil
-        : UserDefaults.standard.string(forKey: "view") != "web"
     /// The running measure of KL_PERF.
     var perf: NSObject?
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // Remove the basket of old versions. The basket did not move its photos, so the photos stay at their places.
+        // Remove the settings of old versions: the basket and the choice between the web page and the native view.
         UserDefaults.standard.removeObject(forKey: "basket")
+        UserDefaults.standard.removeObject(forKey: "view")
         buildMenu()
-        let conf = WKWebViewConfiguration()
-        conf.setURLSchemeHandler(self, forURLScheme: "kl")
-        conf.userContentController.add(self, name: "kl")
-        // Write the errors of the page to the standard error, for a check from the command line.
-        conf.userContentController.add(self, name: "log")
-        conf.userContentController.addUserScript(WKUserScript(source: """
-            addEventListener('error', e => webkit.messageHandlers.log.postMessage(e.message + ' ' + e.filename + ':' + e.lineno));
-            addEventListener('unhandledrejection', e => webkit.messageHandlers.log.postMessage('rejection ' + e.reason));
-            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: .zero, configuration: conf)
-        web.setValue(false, forKey: "drawsBackground")
-        web.isInspectable = true
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Kuvalajittelija"
-        window.contentView = web
-        if showsNative { showNative(true) }
+        window.contentView = nativeView
+        store.undoManager = window.undoManager
         window.setFrameAutosaveName("main")
         if !window.setFrameUsingName("main") { window.center() }
         window.makeKeyAndOrderFront(nil)
+        // The window gives the focus to its first text field. The search field gets it only from the user.
+        Task { window.makeFirstResponder(nativeView) }
         NSApp.activate()
-        // The measure does not ask for the Photos library. The photos come from the library only when the access is already given.
-        if PerfProbe.on {
-            web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
-            runPerf()
-            return
-        }
-        if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
-            web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
-            snap(to: path)
-            return
-        }
-        // Load the page only after the answer about the Photos library, because the page gets the photos from it.
+        // The measure and the picture do not ask for the Photos library. The photos come from the library only when the access is already given.
+        if PerfProbe.on { runPerf(); return }
+        if let path = ProcessInfo.processInfo.environment["KL_SNAP"] { snap(to: path); return }
         Task { @MainActor in
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
-            web.load(URLRequest(url: URL(string: "kl://app/index.html")!))
             if project.exists { await self.startSync() }
         }
     }
@@ -86,69 +58,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
         busy = true
         let changed = await runSync()
         busy = false; window.subtitle = ""
-        if changed { web.reload(); store.reload() }
+        if changed { store.reload() }
         // Load the photos that did not come at the start.
         images.accessChanged()
     }
 
-    /// Writes a picture of the page after some seconds. KL_SNAP=<file> starts it, and KL_JS=<code> runs code first.
+    /// Writes a picture of the window and quits. KL_SNAP=<file> starts it. KL_WAIT=<seconds> sets the wait (default 6).
     func snap(to path: String) {
-        let env = ProcessInfo.processInfo.environment
+        let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
         Task {
-            try? await Task.sleep(for: .seconds(Double(env["KL_WAIT"] ?? "") ?? 4))
-            defer { NSApp.terminate(nil) }
-            if showsNative {
-                // The native view gets 2 more seconds for the photos.
-                try? await Task.sleep(for: .seconds(2))
-                let v = nativeView
-                if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
-                    v.cacheDisplay(in: v.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-                }
-                return
+            try? await Task.sleep(for: .seconds(wait))
+            let v = nativeView
+            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
-            if env["KL_CHECK"] != nil {
-                comparePlan(page: await evaluate("exportPlan()").value as? String)
-                return
-            }
-            let (r, e) = await evaluate(env["KL_JS"] ?? "document.title")
-            FileHandle.standardError.write("js: \(String(describing: r)) \(String(describing: e))\n".data(using: .utf8)!)
-            // KL_JS2=<code> runs after the first code and its animations.
-            try? await Task.sleep(for: .seconds(1.5))
-            if let js2 = env["KL_JS2"] {
-                FileHandle.standardError.write("js2: \(String(describing: await evaluate(js2).value))\n".data(using: .utf8)!)
-            }
-            if let img = try? await web.takeSnapshot(configuration: nil), let t = img.tiffRepresentation,
-               let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
-                try? b.write(to: URL(fileURLWithPath: path))
-            }
+            NSApp.terminate(nil)
         }
-    }
-
-    /// Runs code in the page. Gives the result or the error.
-    func evaluate(_ js: String) async -> (value: Any?, error: (any Error)?) {
-        do { return (try await web.evaluateJavaScript(js, in: nil, contentWorld: .page), nil) } catch { return (nil, error) }
-    }
-
-    /// Compares the export plan of the page with the plan of the Swift model and writes the differences.
-    /// KL_SNAP=<file> KL_CHECK=1 starts it.
-    func comparePlan(page: String?) {
-        var out = ""
-        let mine = sorting().exportPlan()
-        if let page, let d = page.data(using: .utf8), let theirs = try? JSONDecoder().decode([ExportItem].self, from: d) {
-            if theirs == mine {
-                out = "check: same plan, \(mine.count) albums\n"
-            } else {
-                out = "check: different plans, page \(theirs.count) albums, model \(mine.count) albums\n"
-                for i in 0..<max(theirs.count, mine.count) {
-                    let a = i < theirs.count ? theirs[i] : nil, b = i < mine.count ? mine[i] : nil
-                    if a != b { out += "  \(i) page:  \(String(describing: a))\n  \(i) model: \(String(describing: b))\n" }
-                }
-            }
-        } else {
-            out = "check: no plan from the page\n"
-        }
-        FileHandle.standardError.write(out.data(using: .utf8)!)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
@@ -174,26 +100,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
         menu("Arkisto", [item("Tuo albumit Kuvista…", #selector(importAlbums), "i"),
                          item("Luo albumit Kuviin…", #selector(exportAlbums), "e"), .separator(),
                          item("Näytä projektikansio", #selector(showFolder)),
-                         item("Lataa sivu uudelleen", #selector(reload), "r")])
+                         item("Lue projekti uudelleen", #selector(reload), "r")])
         menu("Muokkaa", [item("Kumoa", Selector(("undo:")), "z"), item("Tee uudelleen", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          item("Leikkaa", #selector(NSText.cut(_:)), "x"), item("Kopioi", #selector(NSText.copy(_:)), "c"),
                          item("Sijoita", #selector(NSText.paste(_:)), "v"), item("Valitse kaikki", #selector(NSText.selectAll(_:)), "a")])
-        nativeItem.target = self
         let bigger = NSMenuItem(title: "Suurenna tekstiä", action: #selector(textBigger), keyEquivalent: "+")
         let smaller = NSMenuItem(title: "Pienennä tekstiä", action: #selector(textSmaller), keyEquivalent: "-")
         let normal = NSMenuItem(title: "Todellinen koko", action: #selector(textNormal), keyEquivalent: "0")
         for i in [bigger, smaller, normal] { i.target = self }
         looseItem.target = self
         looseItem.keyEquivalentModifierMask = [.command, .control]
-        menu("Näytä", [looseItem, .separator(), bigger, smaller, normal, .separator(), nativeItem])
+        menu("Näytä", [looseItem, .separator(), bigger, smaller, normal])
         menu("Ikkuna", [item("Pienennä", #selector(NSWindow.miniaturize(_:)), "m"), item("Sulje", #selector(NSWindow.performClose(_:)), "w")])
         NSApp.mainMenu = main
     }
 
     @objc func showFolder() { NSWorkspace.shared.open(project.folder) }
-    @objc func reload() { web.reload(); store.reload() }
+    @objc func reload() { store.reload() }
 
-    /// Changes the text size of the native view in steps of 10 %. The view reads the size from the user defaults.
+    /// Changes the text size of the view in steps of 10 %. The view reads the size from the user defaults.
     func scaleText(_ change: Double?) {
         let now = UserDefaults.standard.object(forKey: "textScale") as? Double ?? 1
         let next = change.map { min(2, max(0.8, ((now + $0) * 10).rounded() / 10)) } ?? 1
@@ -203,44 +128,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
     @objc func textSmaller() { scaleText(-0.1) }
     @objc func textNormal() { scaleText(nil) }
 
-    /// Changes the view from the menu. The app keeps the choice for the next start.
-    @objc func toggleNative() {
-        showNative(!showsNative)
-        UserDefaults.standard.set(showsNative ? "native" : "web", forKey: "view")
-    }
-
-    /// Opens or minimizes the side bar of the loose photos. The native view reads the state from the user defaults.
+    /// Opens or minimizes the side bar of the loose photos. The view reads the state from the user defaults.
     @objc func toggleLoose() {
         let key = LooseSidebar.openKey
         let open = UserDefaults.standard.object(forKey: key) as? Bool ?? true
         UserDefaults.standard.set(!open, forKey: key)
     }
 
-    /// Shows the state of the view items. The side bar item works only in the native view.
+    /// Shows the state of the side bar item.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item === looseItem {
             item.state = UserDefaults.standard.object(forKey: LooseSidebar.openKey) as? Bool ?? true ? .on : .off
-            return showsNative
         }
-        if item === nativeItem { item.state = showsNative ? .off : .on }
         return true
-    }
-
-    /// Shows the native view or the review page in the window.
-    /// The native view reads the project files again, because the page can have changed them.
-    func showNative(_ on: Bool) {
-        showsNative = on
-        nativeItem.state = on ? .off : .on
-        if on {
-            store.undoManager = window.undoManager
-            store.reload()
-            window.contentView = nativeView
-            // The window gives the focus to its first text field. The search field gets it only from the user.
-            Task { window.makeFirstResponder(nativeView) }
-        } else {
-            web.reload()
-            window.contentView = web
-        }
     }
 
     func status(_ text: String) {
@@ -287,7 +187,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
             guard !chosen.isEmpty else { return }
             busy = true
             await runImport(chosen)
-            busy = false; window.subtitle = ""; web.reload(); store.reload()
+            busy = false; window.subtitle = ""; store.reload()
         }
     }
 
@@ -307,7 +207,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
                 if seen.insert(n).inserted { assets.append(a); names.append(n) }
             }
         }
-        // The page gets the photos from the library, so the copies of an earlier import are not necessary.
+        // The view gets the photos from the library, so the copies of an earlier import are not necessary.
         try? FileManager.default.removeItem(at: project.thumbs)
         try? FileManager.default.removeItem(at: project.bigs)
         let (features, tags, caps) = await read(assets)
@@ -365,7 +265,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
 
     /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
     /// and reads the captions of all photos again, because the user can change a caption in Photos at any time.
-    /// The changes of the user stay. Gives true when the page must load again.
+    /// The changes of the user stay. Gives true when the store must read the files again.
     @concurrent nonisolated func runSync() async -> Bool {
         let start = Date()
         guard var data = project.data() else { return false }
@@ -442,17 +342,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
 
     // MARK: Export
 
-    /// The albums and the loose photos from the project files now. The page keeps each change in the files at once.
-    func sorting() -> Sorting {
-        Sorting(data: PhotoData(json: project.data() ?? [:]), state: UserState(json: project.snapshot()))
-    }
-
     @objc func exportAlbums() {
         guard !busy, project.exists else { return }
-        // End an edit on the page first, so that the name or the year in the edit is in the files.
+        // End an edit first. The name or the year in the edit then goes to the store.
+        window.makeFirstResponder(nativeView)
         Task {
-            _ = await evaluate("document.activeElement && document.activeElement.blur()")
-            confirmExport(sorting().exportPlan())
+            try? await Task.sleep(for: .milliseconds(50))
+            confirmExport(store.sorting.exportPlan())
         }
     }
 
@@ -461,10 +357,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
         let plans = list.map { e in
             Library.Plan(name: e.name, folder: e.decade, ids: e.files.compactMap { project.ids[$0] })
         }.filter { !$0.ids.isEmpty }
-        guard !plans.isEmpty else { alert("Ei albumeja", "Sivulla ei ole albumeja, joissa on kuvia."); return }
+        guard !plans.isEmpty else { alert("Ei albumeja", "Projektissa ei ole albumeja, joissa on kuvia."); return }
         let a = NSAlert()
         a.messageText = "Luodaanko \(plans.count) albumia Kuviin?"
-        a.informativeText = "Albumit tulevat kansioon ”\(folder)” vuosikymmenten alikansioihin. Kuvat ovat albumissa sivun järjestyksessä. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
+        a.informativeText = "Albumit tulevat kansioon ”\(folder)” vuosikymmenten alikansioihin. Kuvat ovat albumissa samassa järjestyksessä kuin aikajanalla. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
         a.addButton(withTitle: "Luo albumit")
         a.addButton(withTitle: "Kumoa")
         guard a.runModal() == .alertFirstButtonReturn else { return }
@@ -482,85 +378,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKScript
             busy = false; window.subtitle = ""
         }
     }
-
-    // MARK: Bridge
-
-    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        if message.name == "log" { FileHandle.standardError.write("page: \(message.body)\n".data(using: .utf8)!); return }
-        guard let m = message.body as? [String: Any], let path = m["put"] as? String, let val = m["val"] else { return }
-        project.put(path: path, value: val)
-    }
-
-    /// The running loads of the page, by the request. A stopped request cancels its load.
-    private var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
-    /// Gets at most 6 photos at a time. Many requests at once make some requests fail.
-    private let slots = Gate(6)
-    private let cache = DataCache(limit: 300_000_000)
-
-    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url else { return }
-        let path = url.path.removingPercentEncoding ?? url.path
-        let id = ObjectIdentifier(task)
-        loads[id] = Task {
-            let data = await file(path)
-            // The page stopped the request. The task must not answer it.
-            guard loads.removeValue(forKey: id) != nil else { return }
-            guard let data else {
-                task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
-                task.didFinish()
-                return
-            }
-            let type = UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                                            headerFields: ["Content-Type": type, "Cache-Control": "no-store"])!)
-            task.didReceive(data)
-            task.didFinish()
-        }
-    }
-
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
-        loads.removeValue(forKey: ObjectIdentifier(task))?.cancel()
-    }
-
-    /// Gives the file of a page path. Makes the large image of a photo at the first request.
-    @concurrent nonisolated func file(_ path: String) async -> Data? {
-        let p = path.hasPrefix("/") ? String(path.dropFirst()) : path
-        switch p {
-        case "data.json": return try? Data(contentsOf: project.dataURL)
-        case "state.json":
-            return try? JSONSerialization.data(withJSONObject: project.snapshot())
-        default: break
-        }
-        // The page gets the photos from the Photos library. Photos keeps its own small copies, so this is fast.
-        // A file in the project folder is used only when the library does not give the photo.
-        if p.hasPrefix("thumb/") || p.hasPrefix("big/") {
-            let small = p.hasPrefix("thumb/")
-            let n = String(p.dropFirst(small ? 6 : 4).dropLast(4))
-            if let d = cache[p] { return d }
-            await slots.enter()
-            var made: Data?
-            if !Task.isCancelled, [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
-               let id = project.ids[n], let a = Library.asset(id),
-               let img = await Library.image(a, size: small ? 480 : 2000) {
-                made = Library.jpegData(img, quality: small ? 0.8 : 0.88)
-            }
-            await slots.leave()
-            if let made {
-                cache[p] = made
-                return made
-            }
-            return try? Data(contentsOf: small ? project.thumb(n) : project.big(n))
-        }
-        guard let web = Bundle.main.resourceURL?.appendingPathComponent("Web") else { return nil }
-        let u = web.appendingPathComponent(p)
-        guard u.standardizedFileURL.path.hasPrefix(web.standardizedFileURL.path) else { return nil }
-        return try? Data(contentsOf: u)
-    }
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
-/// Finds simple subject tags of a photo from the Vision scene labels. The page filters the loose photos by them.
+/// Finds simple subject tags of a photo from the Vision scene labels. The view filters the loose photos by them.
 nonisolated enum Tags {
     static let table: [(String, [String], Float)] = [
         ("lapset", ["child", "baby"], 0.5),

@@ -2,11 +2,11 @@ import Foundation
 
 /// The files of one sorting project.
 /// The project folder holds:
-///   data.json   the photos and the groups that the grouping found. The review page reads it.
+///   data.json   the photos and the groups that the grouping found.
 ///   state.json  the changes of the user: the albums, the moves and the years.
 ///   ids.json    the Photos id of each photo, by the name of the photo.
-///   thumbs/, big/  copies of the photos from an older version. The page uses them only when the library does not give a photo.
-/// The import, the check of the albums and the loader of the page use the project outside the main actor.
+///   thumbs/, big/  copies of the photos from an older version. The view uses them only when the library does not give a photo.
+/// The import and the check of the albums use the project outside the main actor.
 /// The lock guards the state and the ids, so the class is safe in all threads.
 nonisolated final class Project: @unchecked Sendable {
     let folder: URL
@@ -44,7 +44,7 @@ nonisolated final class Project: @unchecked Sendable {
     func thumb(_ name: String) -> URL { thumbs.appendingPathComponent(name + ".jpg") }
     func big(_ name: String) -> URL { bigs.appendingPathComponent(name + ".jpg") }
 
-    /// Keeps one document of the review page. The path is "collection/id".
+    /// Keeps one document of state.json. The path is "collection/id".
     func put(path: String, value: Any) {
         let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
@@ -55,7 +55,7 @@ nonisolated final class Project: @unchecked Sendable {
         write(snapshot, to: stateURL)
     }
 
-    /// Removes one document of the review page. The path is "collection/id".
+    /// Removes one document of state.json. The path is "collection/id".
     func remove(path: String) {
         let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }

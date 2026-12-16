@@ -2,10 +2,8 @@ import AppKit
 import Combine
 import Photos
 import SwiftUI
-import WebKit
 
-/// The measure of the smoothness of the page. KL_PERF=1 starts it.
-/// KL_NATIVE=1 measures the native view. Without it, the measure uses the review page.
+/// The measure of the smoothness of the time line. KL_PERF=1 starts it.
 /// The page scrolls from the top to the bottom and back at a steady speed. Then the pointer zoom of the small photos runs.
 /// Last, a pinch in the middle of the page changes the size of the small photos from the stored size to 140 points (or 64 points) and back in 2 s.
 /// The measure writes the frame times to the standard error and quits.
@@ -282,7 +280,7 @@ final class NativePerf: NSObject {
 }
 
 extension App {
-    /// Runs the measure and quits. The page gets some seconds for the photos first.
+    /// Runs the measure and quits. The view gets some seconds for the photos first.
     func runPerf() {
         let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
         Task {
@@ -291,42 +289,9 @@ extension App {
                 FileHandle.standardError.write(text.data(using: .utf8)!)
                 NSApp.terminate(nil)
             }
-            if self.showsNative {
-                let p = NativePerf(view: self.nativeView, done: finish)
-                self.perf = p
-                p.start()
-            } else {
-                self.webPerf(finish)
-            }
-        }
-    }
-
-    /// Scrolls the review page with requestAnimationFrame and keeps the time of each frame.
-    func webPerf(_ finish: @escaping (String) -> Void) {
-        let speed = Double(ProcessInfo.processInfo.environment["KL_PERF_SPEED"] ?? "") ?? 1500
-        let js = """
-        return await new Promise(done => {
-          const el = document.scrollingElement, max = el.scrollHeight - innerHeight;
-          const t = [[], []]; let phase = 0, last = 0, y = 0;
-          function tick(now) {
-            if (last) {
-              const dt = (now - last) / 1000; t[phase].push(dt);
-              y = Math.min(max, Math.max(0, y + (phase ? -1 : 1) * \(speed) * dt)); el.scrollTop = y;
-              if (!phase && y >= max) phase = 1;
-              else if (phase && y <= 0) { done(JSON.stringify({h: el.scrollHeight, t})); return; }
-            }
-            last = now; requestAnimationFrame(tick);
-          }
-          requestAnimationFrame(tick);
-        });
-        """
-        web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in
-            guard case .success(let v) = r, let s = v as? String, let d = s.data(using: .utf8),
-                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let t = o["t"] as? [[Double]] else {
-                finish("perf web: no result \(r)\n"); return
-            }
-            finish(String(format: "perf web: page %.0f px, speed %.0f px/s\n", o["h"] as? Double ?? 0, speed)
-                   + FrameStats(times: t[0]).report("scroll down") + FrameStats(times: t[1]).report("scroll up"))
+            let p = NativePerf(view: self.nativeView, done: finish)
+            self.perf = p
+            p.start()
         }
     }
 }
