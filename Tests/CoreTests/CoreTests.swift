@@ -764,3 +764,64 @@ func sampleData() -> PhotoData {
         #expect(t.albumsOnly.allSatisfy { $0.loose.isEmpty })
     }
 }
+
+@Suite struct Imports {
+    /// The distance of two photos from a table of positions on a line. A photo without a position has no features.
+    func distance(_ at: [String: Double]) -> (String, String) -> Double? {
+        { a, b in
+            guard let x = at[a], let y = at[b] else { return nil }
+            return abs(x - y)
+        }
+    }
+
+    @Test func linkageJoinsNearItems() {
+        let d: [[Double]] = [[0, 0.1, 5], [0.1, 0, 5], [5, 5, 0]]
+        let (groups, single) = Linkage.groups(distances: d, threshold: 0.9)
+        #expect(groups == [[0, 1]])
+        #expect(single == [2])
+    }
+
+    @Test func newPhotosGoToTheNearestAlbum() {
+        let at = ["a1": 0, "a2": 0.2, "b1": 10, "b2": 10.2, "n1": 0.1, "n2": 20, "n3": 20.1, "n4": 40, "n5": 10.1]
+        let albums = [(key: "a1", photos: ["a1", "a2"]), (key: "new:Häät", photos: ["b1", "b2"]), (key: "empty", photos: [String]())]
+        let r = ImportMerge.place(fresh: ["n1", "n2", "n3", "n4", "n5", "n6"], albums: albums, threshold: 0.9, distance: distance(at))
+        #expect(r.joins == ["n1": "a1", "n5": "new:Häät"])
+        #expect(r.groups == [["n2", "n3"]])
+        #expect(r.single == ["n4", "n6"])
+    }
+
+    @Test func groupNumbersContinue() {
+        #expect(ImportMerge.nextGroupNumber(["Ryhmä 1", "Juhannus", "Ryhmä 12"]) == 13)
+        #expect(ImportMerge.nextGroupNumber(["Juhannus"]) == 1)
+    }
+
+    @Test func undoOfAnImportBringsBackTheWork() throws {
+        let (store, undo) = try Undo().store()
+        let project = store.project
+        store.rename(album: "a1", to: "Juhannus")
+        let beforeFiles = project.files()
+        let beforeState = store.state
+        let data = try JSONSerialization.data(withJSONObject: [
+            "groups": [["a1", "a2", "a3"], ["b1", "b2"], ["c1", "c2"]], "single": ["n1", "s1", "s2"],
+            "names": ["Ryhmä 1", "Ryhmä 2", "Ryhmä 3"],
+        ])
+        var target = store.state
+        target.moves["n1"] = "a1"
+        undo.beginUndoGrouping()
+        store.replace(with: Project.Files(data: data, ids: ["n1": "id-n1"]), state: target, name: "Tuonti")
+        undo.endUndoGrouping()
+        #expect(store.sorting.albums.first?.photos.contains("n1") == true)
+        #expect(store.sorting.albums.map(\.key).contains("c1"))
+        #expect(store.sorting.name(of: "a1") == "Juhannus")
+        #expect(undo.undoActionName == "Tuonti")
+        undo.undo()
+        #expect(store.state == beforeState)
+        #expect(project.files() == beforeFiles)
+        #expect(!store.sorting.albums.map(\.key).contains("c1"))
+        let again = Store(project: Project(folder: project.folder))
+        #expect(again.state == beforeState)
+        undo.redo()
+        #expect(store.state == target)
+        #expect(store.sorting.albums.map(\.key).contains("c1"))
+    }
+}

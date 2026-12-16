@@ -119,24 +119,6 @@ nonisolated enum Grouping {
 
     /// Joins the groups with the given distances of the photos.
     static func groups(distances d: [[Double]], threshold: Double) -> ([[Int]], [Int]) {
-        let n = d.count
-        var groups: [[Int]] = (0..<n).map { [$0] }
-        while true {
-            var best = Double.infinity, bi = -1, bj = -1
-            for i in 0..<groups.count {
-                for j in (i + 1)..<groups.count {
-                    var s = 0.0
-                    for a in groups[i] { for b in groups[j] { s += d[a][b] } }
-                    let avg = s / Double(groups[i].count * groups[j].count)
-                    if avg < best { best = avg; bi = i; bj = j }
-                }
-            }
-            if bi < 0 || best > threshold { break }
-            groups[bi] += groups[bj]
-            groups.remove(at: bj)
-        }
-        let multi = groups.filter { $0.count > 1 }.sorted { $0.count > $1.count }
-        let single = groups.filter { $0.count == 1 }.flatMap { $0 }
-        return (multi, single)
+        Linkage.groups(distances: d, threshold: threshold)
     }
 }
