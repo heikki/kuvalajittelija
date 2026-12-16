@@ -336,3 +336,74 @@ func sampleData() -> PhotoData {
         #expect(AlbumFilter().apply(to: timeline) { names[$0]! } == timeline)
     }
 }
+
+@Suite struct Strips {
+    let square = CGSize(width: 10, height: 10)
+    let wide = CGSize(width: 20, height: 10)
+    let tall = CGSize(width: 10, height: 20)
+
+    @Test func oneRowWithoutWidth() {
+        let a = StripArrangement(sizes: [square, tall, wide], width: .infinity)
+        #expect(a.rows == [0, 0, 0])
+        #expect(a.frames.map(\.minX) == [0, 14, 28])
+        // The photos of a row are centred on the middle line of the row.
+        #expect(a.frames.map(\.minY) == [5, 0, 5])
+        #expect(a.size == CGSize(width: 48, height: 20))
+    }
+
+    @Test func photoThatDoesNotFitStartsARow() {
+        let a = StripArrangement(sizes: [square, square, wide, square], width: 35)
+        #expect(a.rows == [0, 0, 1, 1])
+        #expect(a.frames[2].origin == CGPoint(x: 0, y: 14))
+        #expect(a.bottoms == [10, 24])
+        #expect(a.size == CGSize(width: 34, height: 24))
+    }
+
+    @Test func scaleMultipliesTheSizes() {
+        let a = StripArrangement(sizes: [square, square], width: .infinity, scale: 2)
+        #expect(a.frames[1] == CGRect(x: 24, y: 0, width: 20, height: 20))
+    }
+
+    @Test func dropGoesBeforeThePhotoRightOfThePoint() {
+        let a = StripArrangement(sizes: [square, square, square], width: .infinity)
+        let photos = ["a", "b", "c"]
+        #expect(a.order(photos, dropping: "x", at: CGPoint(x: 1, y: 5)) == ["x", "a", "b", "c"])
+        #expect(a.order(photos, dropping: "x", at: CGPoint(x: 12, y: 5)) == ["a", "x", "b", "c"])
+        #expect(a.order(photos, dropping: "x", at: CGPoint(x: 100, y: 5)) == ["a", "b", "c", "x"])
+    }
+
+    @Test func freePlaceMovesPastTheMiddleOfAPhoto() {
+        // The free place of "a" is first. The point is left of the middle of "b", so the order stays.
+        let a = StripArrangement(sizes: [square, square, square], width: .infinity)
+        #expect(a.order(["a", "b", "c"], dropping: "a", at: CGPoint(x: 18, y: 5)) == ["a", "b", "c"])
+        #expect(a.order(["a", "b", "c"], dropping: "a", at: CGPoint(x: 20, y: 5)) == ["b", "a", "c"])
+    }
+
+    @Test func pointFindsItsRow() {
+        let a = StripArrangement(sizes: [square, square, square, square], width: 25)
+        let photos = ["a", "b", "c", "d"]
+        // A point in the gap between the rows goes to the row above it.
+        #expect(a.order(photos, dropping: "x", at: CGPoint(x: 100, y: 11)) == ["a", "b", "x", "c", "d"])
+        #expect(a.order(photos, dropping: "x", at: CGPoint(x: 1, y: 13)) == ["a", "b", "x", "c", "d"])
+        #expect(a.order(photos, dropping: "x", at: CGPoint(x: 12, y: 20)) == ["a", "b", "c", "x", "d"])
+    }
+
+    @Test func rowWithOnlyTheFreePlaceKeepsTheOrder() {
+        let a = StripArrangement(sizes: [square, square, wide], width: 25)
+        #expect(a.order(["a", "b", "x"], dropping: "x", at: CGPoint(x: 1, y: 20)) == ["a", "b", "x"])
+    }
+
+    @Test func higherStripCentresThePhotos() {
+        // Two rows of 24 points in a strip of 40 points. The free band above the rows is 8 points.
+        let a = StripArrangement(sizes: [square, square], width: 15)
+        #expect(a.size.height == 24)
+        #expect(a.order(["a", "b"], dropping: "x", at: CGPoint(x: 100, y: 19)) == ["a", "b", "x"])
+        #expect(a.order(["a", "b"], dropping: "x", at: CGPoint(x: 100, y: 19), height: 40) == ["a", "x", "b"])
+    }
+
+    @Test func emptyStrip() {
+        let a = StripArrangement(sizes: [], width: .infinity)
+        #expect(a.size == .zero)
+        #expect(a.order([], dropping: "x", at: .zero) == ["x"])
+    }
+}
