@@ -3,7 +3,8 @@ import Observation
 
 /// Keeps the photo data and the changes of the user of one project, and makes the changes.
 /// Each change goes to state.json at once, in the same form as the review page writes it.
-/// The native view will use this store. The review page writes to the same project through the bridge.
+/// Each change is one action of the user. The store gives each action its undo name, so the views only tell what the user did.
+/// The review page writes to the same project through the bridge.
 @Observable
 final class Store {
     @ObservationIgnored let project: Project
@@ -45,10 +46,12 @@ final class Store {
 
     /// Makes a change that the user can undo. The name shows in the Edit menu, for example "Kumoa siirto".
     /// Undo writes the earlier state back to the files. Redo writes the changed state again.
-    func perform(_ name: String, undo: UndoManager? = nil, _ change: () -> Void) {
+    /// The actions below call this once. The steps inside an action do not call it.
+    private func perform<T>(_ name: String, _ change: () -> T) -> T {
         let old = state
-        change()
-        register(name, undo: undo ?? undoManager, back: old, forward: state)
+        let result = change()
+        register(name, undo: undoManager, back: old, forward: state)
+        return result
     }
 
     private func register(_ name: String, undo: UndoManager?, back: UserState, forward: UserState) {
@@ -80,28 +83,65 @@ final class Store {
         update()
     }
 
-    // MARK: Changes
+    // MARK: Actions of the user
 
-    /// Moves a photo to an album, or to the loose photos with "none".
-    func move(_ photo: String, to key: String) {
-        state.moves[photo] = key
-        project.put(path: "moves/" + photo, value: ["to": key, "at": Self.now()])
-        update()
+    /// Puts a photo into a place, with the photos of the place in the given order.
+    /// The order has all photos of the place and the photo itself.
+    /// A photo that comes to the loose photos of another decade gets the middle year of that decade.
+    /// The drops on the page and the order keys of the lightbox use this action.
+    func put(_ photo: String, in place: Place, order: [String]) {
+        guard order != photos(in: place) else { return }
+        let from = sorting.place(of: photo)
+        switch place {
+        case .album(let key):
+            perform(from == key ? "Järjestyksen muutos" : "Siirto albumiin") {
+                if from != key { setPlace(photo, key) }
+                writeAlbum(key) { $0.order = order }
+            }
+        case .loose(let decade):
+            let same = from == loosePlace && Sorting.decade(sorting.estimate(photo)) == decade
+            perform(same ? "Järjestyksen muutos" : "Siirto irtokuviin") {
+                if Sorting.decade(sorting.estimate(photo)) != decade { writeYear(photo, decade + 5) }
+                if from != loosePlace { setPlace(photo, loosePlace) }
+                let these = Set(order)
+                writeAlbum(looseOrderKey) { $0.order = $0.order.filter { !these.contains($0) } + order }
+            }
+        }
     }
 
-    /// Changes the settings of an album. A new settings document starts with the current name.
-    func change(album key: String, _ edit: (inout AlbumInfo) -> Void) {
-        var info = state.albums[key] ?? AlbumInfo(name: sorting.name(of: key))
-        edit(&info)
-        state.albums[key] = info
-        project.put(path: "groups/" + UserState.documentID(key), value: info.json(key: key, at: Self.now()))
-        update()
+    /// The photos of a place in the order of the page.
+    func photos(in place: Place) -> [String] {
+        switch place {
+        case .album(let key): sorting.albums.first { $0.key == key }?.photos ?? []
+        case .loose(let decade): timeline.first { $0.decade == decade }?.loose ?? []
+        }
+    }
+
+    /// Moves a photo to the end of an album.
+    func add(_ photo: String, to key: String) {
+        guard sorting.place(of: photo) != key else { return }
+        put(photo, in: .album(key), order: photos(in: .album(key)) + [photo])
+    }
+
+    /// Takes a photo out of its album. The photo becomes a loose photo.
+    func removeFromAlbum(_ photo: String) {
+        guard sorting.place(of: photo) != loosePlace else { return }
+        perform("Poisto albumista") { setPlace(photo, loosePlace) }
+    }
+
+    /// Makes a photo a loose photo of a decade. A photo from another decade gets the middle year of the decade.
+    /// The decade can be a decade with no albums and no photos.
+    func move(_ photo: String, toDecade decade: Int) {
+        perform("Siirto vuosikymmenelle") {
+            if sorting.place(of: photo) != loosePlace { setPlace(photo, loosePlace) }
+            if Sorting.decade(sorting.estimate(photo)) != decade { writeYear(photo, decade + 5) }
+        }
     }
 
     func rename(album key: String, to name: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty else { return }
-        change(album: key) { $0.name = n }
+        guard !n.isEmpty, n != sorting.name(of: key) else { return }
+        perform("Nimen muutos") { writeAlbum(key) { $0.name = n } }
     }
 
     /// Sets the year of an album from the text of the user. Gives false when the text has no possible date.
@@ -109,41 +149,8 @@ final class Store {
     func setYear(album key: String, from text: String) -> Bool {
         var info = state.albums[key] ?? AlbumInfo(name: sorting.name(of: key))
         guard info.setYear(from: text) else { return false }
-        change(album: key) { $0 = info }
+        perform("Vuoden muutos") { writeAlbum(key) { $0 = info } }
         return true
-    }
-
-    /// Sets the year of a loose photo.
-    func setYear(photo: String, _ year: Int) {
-        state.years[photo] = year
-        project.put(path: "years/" + photo, value: ["year": year])
-        update()
-    }
-
-    /// Puts the photos of an album in a new order.
-    func reorder(album key: String, _ photos: [String]) {
-        change(album: key) { $0.order = photos }
-    }
-
-    /// Makes a photo a loose photo of a decade. A photo from another decade gets the middle year of the decade.
-    /// The decade can be a decade with no albums and no photos.
-    func move(_ photo: String, toDecade decade: Int) {
-        if sorting.place(of: photo) != loosePlace { move(photo, to: loosePlace) }
-        if Sorting.decade(sorting.estimate(photo)) != decade { setYear(photo: photo, decade + 5) }
-    }
-
-    /// Puts the loose photos of one decade in a new order. The order of the other decades stays.
-    func reorderLoose(_ photos: [String]) {
-        let these = Set(photos)
-        change(album: looseOrderKey) { $0.order = $0.order.filter { !these.contains($0) } + photos }
-    }
-
-    /// Moves a photo to the end of an album.
-    func add(_ photo: String, to key: String) {
-        guard sorting.place(of: photo) != key else { return }
-        let photos = sorting.albums.first { $0.key == key }?.photos ?? []
-        move(photo, to: key)
-        reorder(album: key, photos + [photo])
     }
 
     /// Makes a new album from photos, with a free name "Uusi albumi", "Uusi albumi 2" and so on. Gives the key.
@@ -162,32 +169,69 @@ final class Store {
         let key = newAlbumPrefix + n
         var prev: [String: String] = [:]
         for p in photos { prev[p] = sorting.place(of: p) }
-        for p in photos { move(p, to: key) }
-        change(album: key) { $0.name = n; $0.order = photos; $0.prev = prev }
+        perform("Uusi albumi") {
+            for p in photos { setPlace(p, key) }
+            writeAlbum(key) { $0.name = n; $0.order = photos; $0.prev = prev }
+        }
         return key
     }
 
     /// Moves all photos of one album to the end of another album. A name that is not empty renames the result.
     func merge(_ source: String, into target: String, name: String? = nil) {
-        let a = sorting.albums.first { $0.key == source }?.photos ?? []
-        let b = sorting.albums.first { $0.key == target }?.photos ?? []
-        for p in a { move(p, to: target) }
+        guard source != target else { return }
+        let a = photos(in: .album(source)), b = photos(in: .album(target))
         let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        change(album: target) { info in
-            info.order = b + a
-            if !n.isEmpty { info.name = n }
+        perform("Albumien yhdistäminen") {
+            for p in a { setPlace(p, target) }
+            writeAlbum(target) { info in
+                info.order = b + a
+                if !n.isEmpty { info.name = n }
+            }
         }
     }
 
     /// Removes an album. Its photos go back to their earlier places, or to the loose photos.
     func delete(album key: String) {
-        let photos = sorting.albums.first { $0.key == key }?.photos ?? []
+        let photos = photos(in: .album(key))
         let prev = state.albums[key]?.prev ?? [:]
         let existing = Set(sorting.albums.filter { !$0.photos.isEmpty }.map(\.key))
-        for p in photos {
-            var to = prev[p] ?? loosePlace
-            if to == key || (to.hasPrefix(newAlbumPrefix) && !existing.contains(to)) { to = loosePlace }
-            move(p, to: to)
+        perform("Albumin poisto") {
+            for p in photos {
+                var to = prev[p] ?? loosePlace
+                if to == key || (to.hasPrefix(newAlbumPrefix) && !existing.contains(to)) { to = loosePlace }
+                setPlace(p, to)
+            }
         }
     }
+
+    // MARK: Steps of the actions
+
+    /// Puts a photo in an album, or in the loose photos with "none".
+    private func setPlace(_ photo: String, _ key: String) {
+        state.moves[photo] = key
+        project.put(path: "moves/" + photo, value: ["to": key, "at": Self.now()])
+        update()
+    }
+
+    /// Changes the settings of an album. A new settings document starts with the current name.
+    private func writeAlbum(_ key: String, _ edit: (inout AlbumInfo) -> Void) {
+        var info = state.albums[key] ?? AlbumInfo(name: sorting.name(of: key))
+        edit(&info)
+        state.albums[key] = info
+        project.put(path: "groups/" + UserState.documentID(key), value: info.json(key: key, at: Self.now()))
+        update()
+    }
+
+    /// Sets the year of a loose photo.
+    private func writeYear(_ photo: String, _ year: Int) {
+        state.years[photo] = year
+        project.put(path: "years/" + photo, value: ["year": year])
+        update()
+    }
+}
+
+/// The place of a photo on the page: an album, or the loose photos of a decade.
+enum Place: Hashable {
+    case album(String)
+    case loose(decade: Int)
 }
