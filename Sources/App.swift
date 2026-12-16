@@ -29,6 +29,9 @@ struct RootView: View {
         }
         .frame(minWidth: 700, minHeight: 450)
         .navigationSubtitle(model.statusText)
+        .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
+            ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, onImport: model.finishImport)
+        }
         .task { model.start() }
     }
 }
@@ -69,6 +72,8 @@ final class AppModel {
     let images: PhotoImages
     /// The status of the work, below the title of the window.
     var statusText = ""
+    /// The albums of the import sheet. The sheet is open when this is not nil.
+    var importChoice: [Library.Album]?
     @ObservationIgnored var busy = false
     @ObservationIgnored private var started = false
     /// The running measure of KL_PERF.
@@ -97,7 +102,11 @@ final class AppModel {
             window?.makeFirstResponder(window?.contentView)
             // The measure and the picture do not ask for the Photos library. The photos come from the library only when the access is already given.
             if PerfProbe.on { runPerf(); return }
-            if let path = ProcessInfo.processInfo.environment["KL_SNAP"] { snap(to: path); return }
+            if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
+                // KL_SHEET=import opens the import sheet with sample albums. The picture then shows the sheet.
+                if ProcessInfo.processInfo.environment["KL_SHEET"] == "import" { importChoice = Self.sampleAlbums() }
+                snap(to: path); return
+            }
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
             if project.exists { await startSync() }
         }
@@ -118,7 +127,7 @@ final class AppModel {
         let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
         Task {
             try? await Task.sleep(for: .seconds(wait))
-            if let v = window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            if let v = (window?.attachedSheet ?? window)?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
@@ -153,29 +162,31 @@ final class AppModel {
                 alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
                 return
             }
-            let albums = Library.albums().filter { $0.count > 0 }
+            let albums = Library.albums().filter { $0.count > 0 && !Library.isExported($0) }
             guard !albums.isEmpty else { alert("Ei albumeja", "Kuvakirjastossa ei ole albumeja."); return }
-            let a = NSAlert()
-            a.messageText = "Tuo albumit Kuvista"
-            a.informativeText = "Valitse albumit, joiden kuvat ryhmitellään. Uusi tuonti korvaa nykyisen lajittelun."
-            let stack = NSStackView()
-            stack.orientation = .vertical
-            stack.alignment = .leading
-            let boxes = albums.map { NSButton(checkboxWithTitle: "\($0.path) (\($0.count))", target: nil, action: nil) }
-            boxes.forEach(stack.addArrangedSubview)
-            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: min(360, CGFloat(albums.count) * 22 + 8)))
-            scroll.hasVerticalScroller = true
-            stack.frame = NSRect(x: 0, y: 0, width: 400, height: CGFloat(albums.count) * 22)
-            let doc = FlippedView(frame: stack.frame)
-            doc.addSubview(stack)
-            scroll.documentView = doc
-            a.accessoryView = scroll
-            a.addButton(withTitle: "Tuo")
-            a.addButton(withTitle: "Kumoa")
-            guard a.runModal() == .alertFirstButtonReturn else { return }
-            let chosen = zip(albums, boxes).filter { $0.1.state == .on }.map { $0.0 }
-            guard !chosen.isEmpty else { return }
-            busy = true
+            importChoice = albums
+        }
+    }
+
+    /// The albums of the current project. The import sheet selects them at the start.
+    var sourceAlbums: Set<String> { Set(project.data()?["sources"] as? [String] ?? []) }
+
+    /// Sample albums for the picture of the import sheet. The albums in the export folder do not show.
+    static func sampleAlbums() -> [Library.Album] {
+        let paths = ["Lomat", "Suku / 1950-luku / Häät", "Suku / 1950-luku / Kesä mökillä", "Suku / 1960-luku / Joulu",
+                     "Suku / 1960-luku / Koulukuvat", "Suku / 1960-luku / Lapset pihalla", "Skannatut", "Kuvalajittelija / 1960-luku / Heinäseiväs",
+                     "kuvalajittelija / Joulu", "Matkat / Lappi 1972", "Matkat / Tukholma 1968"]
+        return paths.enumerated().map { i, p in
+            Library.Album(id: "a\(i)", title: p.components(separatedBy: " / ").last!, path: p, count: 3 + i * 7)
+        }.filter { !Library.isExported($0) }
+    }
+
+    /// Imports the albums that the user chose in the sheet.
+    func finishImport(_ chosen: [Library.Album]) {
+        importChoice = nil
+        guard !busy, !chosen.isEmpty else { return }
+        busy = true
+        Task { @MainActor in
             await runImport(chosen)
             busy = false; statusText = ""; store.reload()
         }
@@ -343,7 +354,7 @@ final class AppModel {
     }
 
     func confirmExport(_ list: [ExportItem]) {
-        let folder = "Kuvalajittelija"
+        let folder = Library.exportFolder
         let plans = list.map { e in
             Library.Plan(name: e.name, folder: e.decade, ids: e.files.compactMap { project.ids[$0] })
         }.filter { !$0.ids.isEmpty }
@@ -370,7 +381,68 @@ final class AppModel {
     }
 }
 
-final class FlippedView: NSView { override var isFlipped: Bool { true } }
+/// The sheet of the import: the user chooses the albums of Photos for a new project.
+/// The albums are in groups by their folder. The check box of a folder selects or clears all its albums.
+struct ImportSheet: View {
+    let albums: [Library.Album]
+    let preselected: Set<String>
+    let onImport: ([Library.Album]) -> Void
+    @State private var chosen = Set<String>()
+    @Environment(\.dismiss) private var dismiss
+
+    /// The folders in the order of the albums. The albums at the top level come first.
+    private var folders: [(name: String, albums: [Library.Album])] {
+        var order: [String] = [], byFolder: [String: [Library.Album]] = [:]
+        for a in albums {
+            if byFolder[a.folder] == nil { order.append(a.folder) }
+            byFolder[a.folder, default: []].append(a)
+        }
+        order.sort { $0.isEmpty != $1.isEmpty ? $0.isEmpty : $0.localizedStandardCompare($1) == .orderedAscending }
+        return order.map { ($0, byFolder[$0]!) }
+    }
+
+    private func isOn(_ id: String) -> Binding<Bool> {
+        Binding(get: { chosen.contains(id) }, set: { if $0 { chosen.insert(id) } else { chosen.remove(id) } })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tuo albumit Kuvista").font(.headline)
+            Text("Valitse albumit, joiden kuvat ryhmitellään. Uusi tuonti korvaa nykyisen lajittelun.")
+                .fixedSize(horizontal: false, vertical: true)
+            List {
+                ForEach(folders, id: \.name) { folder in
+                    Section {
+                        ForEach(folder.albums, id: \.id) { album in
+                            Toggle(isOn: isOn(album.id)) {
+                                Text("\(album.title) (\(album.count))").lineLimit(1).truncationMode(.middle)
+                            }
+                            .padding(.leading, 12)
+                        }
+                    } header: {
+                        Toggle(sources: folder.albums.map { isOn($0.id) }, isOn: \.self) {
+                            Text(folder.name.isEmpty ? "Albumit ilman kansiota" : folder.name).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+            }
+            .toggleStyle(.checkbox)
+            .frame(minHeight: 200, idealHeight: 360)
+            HStack {
+                Button("Valitse kaikki") { chosen = Set(albums.map(\.id)) }
+                Button("Ei mitään") { chosen = [] }
+                Spacer()
+                Button("Kumoa", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Tuo") { onImport(albums.filter { chosen.contains($0.id) }) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(chosen.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 560)
+        .onAppear { chosen = preselected.intersection(albums.map(\.id)) }
+    }
+}
 
 /// Finds simple subject tags of a photo from the Vision scene labels. The view filters the loose photos by them.
 nonisolated enum Tags {

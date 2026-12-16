@@ -12,7 +12,19 @@ nonisolated enum Library {
     }
 
     /// An album that the user made, with its folder path, for example "Skannaukset / Albumi 4".
-    struct Album { let id: String; let title: String; let path: String; let count: Int }
+    /// An album of Photos. The folder is the path of its folders, for example "Suku / 1960-luku". An album at the top level has no folder.
+    struct Album {
+        let id: String; let title: String; let path: String; let count: Int
+        var folder: String { path.count > title.count ? String(path.dropLast(title.count + 3)) : "" }
+    }
+
+    /// The top folder in Photos for the albums of the export.
+    static let exportFolder = "Kuvalajittelija"
+
+    /// True when the album is in the export folder. The import does not show these albums, because they are results of the app.
+    static func isExported(_ a: Album) -> Bool {
+        a.folder.components(separatedBy: " / ").first?.lowercased() == exportFolder.lowercased()
+    }
 
     static func albums() -> [Album] {
         var out: [Album] = []
