@@ -30,7 +30,8 @@ struct RootView: View {
         .frame(minWidth: 700, minHeight: 450)
         .navigationSubtitle(model.statusText)
         .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
-            ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, onImport: model.finishImport)
+            ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, replacesWork: model.project.hasUserWork,
+                        onImport: model.finishImport)
         }
         .task { model.start() }
     }
@@ -386,8 +387,11 @@ final class AppModel {
 struct ImportSheet: View {
     let albums: [Library.Album]
     let preselected: Set<String>
+    /// True when the project has names and changes of the user. Then the import asks again before it starts.
+    let replacesWork: Bool
     let onImport: ([Library.Album]) -> Void
     @State private var chosen = Set<String>()
+    @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
 
     /// The folders in the order of the albums. The albums at the top level come first.
@@ -410,6 +414,12 @@ struct ImportSheet: View {
             Text("Tuo albumit Kuvista").font(.headline)
             Text("Valitse albumit, joiden kuvat ryhmitellään. Uusi tuonti korvaa nykyisen lajittelun.")
                 .fixedSize(horizontal: false, vertical: true)
+            if replacesWork {
+                Label("Tuonti poistaa nykyiset albumien nimet, vuodet ja siirrot. Kopio nykyisestä lajittelusta tallentuu projektikansion kansioon varmuuskopiot.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             List {
                 ForEach(folders, id: \.name) { folder in
                     Section {
@@ -433,14 +443,22 @@ struct ImportSheet: View {
                 Button("Ei mitään") { chosen = [] }
                 Spacer()
                 Button("Kumoa", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Tuo") { onImport(albums.filter { chosen.contains($0.id) }) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(chosen.isEmpty)
+                Button("Tuo") {
+                    if replacesWork { confirming = true } else { onImport(albums.filter { chosen.contains($0.id) }) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(chosen.isEmpty)
             }
         }
         .padding(20)
         .frame(width: 520, height: 560)
         .onAppear { chosen = preselected.intersection(albums.map(\.id)) }
+        .confirmationDialog("Korvataanko nykyinen lajittelu?", isPresented: $confirming) {
+            Button("Tuo ja korvaa lajittelu", role: .destructive) { onImport(albums.filter { chosen.contains($0.id) }) }
+            Button("Kumoa", role: .cancel) {}
+        } message: {
+            Text("Albumien nimet, vuodet ja siirrot poistuvat. Kopio nykyisestä lajittelusta tallentuu kansioon varmuuskopiot.")
+        }
     }
 }
 
