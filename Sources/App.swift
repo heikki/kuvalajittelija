@@ -22,8 +22,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
     lazy var store = Store(project: project)
     lazy var images = PhotoImages(project: project)
     /// The native view. It gives no size to the window: without the size, a change in the page does not measure the whole page again.
-    lazy var nativeView: NSHostingView<TimelineView> = {
-        let v = NSHostingView(rootView: TimelineView(store: store, images: images))
+    lazy var nativeView: TimelineHost = {
+        let v = TimelineHost(rootView: TimelineView(store: store, images: images))
         v.sizingOptions = []
         return v
     }()

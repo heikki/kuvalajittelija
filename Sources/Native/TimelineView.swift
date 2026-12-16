@@ -31,6 +31,11 @@ extension Font {
 /// The state of the time line that is not in the project files: what is open and what is in edit.
 @Observable
 final class TimelineState {
+    /// The state of the time line in the window. The window reads the drop place from it.
+    @ObservationIgnored static weak var current: TimelineState?
+    /// The photo that the drag picture flies to after a drop. The photo shows when the drag picture arrives.
+    var landing: String?
+
     /// The open album and the open loose photo block. One of each can be open at a time.
     var openAlbum: String?
     var openLoose: Int?
@@ -117,6 +122,7 @@ final class TimelineState {
     func startAlbumDrag(_ key: String) {
         endSearch()
         drag.begin(.album(key))
+        (NSApp.keyWindow?.contentView as? TimelineHost)?.watchDrops()
         watchRelease()
     }
 
@@ -124,6 +130,7 @@ final class TimelineState {
     func startDrag(_ photo: String) {
         endSearch()
         drag.begin(.photo(photo))
+        (NSApp.keyWindow?.contentView as? TimelineHost)?.watchDrops()
         watchRelease()
     }
 
@@ -156,9 +163,20 @@ final class TimelineState {
     /// The call waits for one turn of the main actor, because the drop call can come after the end of the session.
     /// The end comes only after the system moved the drag picture back to the photo. The watch of the mouse button is quicker after a release.
     func dragEnded() {
+        landing = nil
         Task {
             guard drag.isActive else { return }
             release()
+        }
+    }
+
+    /// Hides a dropped photo while the drag picture flies to it.
+    /// The end of the drag session shows it. A second wait shows it also when no end comes.
+    func land(_ photo: String) {
+        landing = photo
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            if landing == photo { landing = nil }
         }
     }
 
@@ -412,6 +430,7 @@ struct TimelineView: View {
                 .simultaneousGesture(TapGesture().onEnded { ui.endSearch() })
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear {
+                    TimelineState.current = ui
                     ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
                     if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.anchorDrift() } }
                 }
@@ -1263,6 +1282,7 @@ struct PhotoStrip: View {
                     // The dragged photo leaves an empty place where the drop puts it.
                     .opacity(showsSlot && ui.drag.photo == photo ? 0 : 1)
                     .overlay { if showsSlot && ui.drag.photo == photo { DropSlot() } }
+                    .layoutValue(key: SlotKey.self, value: showsSlot && ui.drag.photo == photo)
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
                     // The layout of the strip keeps the place of the photo.
@@ -1271,6 +1291,7 @@ struct PhotoStrip: View {
                 // A photo from another place keeps a free place of its size.
                 Thumbnail(photo: photo, images: images, size: size).opacity(0)
                     .overlay { DropSlot() }
+                    .layoutValue(key: SlotKey.self, value: true)
             }
         }
     }
@@ -1604,7 +1625,7 @@ struct Thumbnail: View {
             }
         }
         // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
-        .opacity(ui?.lightbox == photo || ui?.drag.liftedPhoto == photo ? 0 : 1)
+        .opacity(ui?.lightbox == photo || ui?.drag.liftedPhoto == photo || ui?.landing == photo ? 0 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui?.show(photo) }
         // Keep the zoom of the photo for the flight of the lightbox. The layout of the strip keeps the place of the photo.

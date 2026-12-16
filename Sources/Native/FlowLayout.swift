@@ -42,14 +42,17 @@ nonisolated struct FlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         let a = arrange(width: oneRow ? .infinity : bounds.width, &cache)
         var places: [String: CGRect] = [:]
+        var slot: CGRect?
         for (i, frame) in a.frames.enumerated() {
             subviews[i].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                               proposal: ProposedViewSize(frame.size))
             if let photo = subviews[i][PhotoKey.self] { places[photo] = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
+            if subviews[i][SlotKey.self] { slot = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
         }
         guard let strip else { return }
         MainActor.assumeIsolated {
             strip.places = places
+            strip.slot = slot
             if let frames { for photo in places.keys where frames.strips[photo] !== strip { frames.strips[photo] = strip } }
         }
     }
@@ -67,4 +70,9 @@ nonisolated struct FlowLayout: Layout {
 /// The name of the small photo of a view in a strip. A free place for a photo from another strip has none.
 nonisolated struct PhotoKey: LayoutValueKey {
     static let defaultValue: String? = nil
+}
+
+/// True for the free place where a drop puts the dragged photo.
+nonisolated struct SlotKey: LayoutValueKey {
+    static let defaultValue = false
 }
