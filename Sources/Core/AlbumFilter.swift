@@ -39,7 +39,8 @@ struct AlbumFilter: Equatable {
         Topic("talvi|lumi|lume", "Talvi"),
         Topic(#"lapsi|lapset|vauva|pojat|kk\b"#, "Lapset ja vauvat"),
         Topic("muotokuv", "Muotokuvat"),
-        Topic("kahvi|juhlasali|kylässä|ryhmä", "Kahvit ja vierailut"),
+        // "ryhmäkuv" and not "ryhmä": the import names the groups "Ryhmä 1", "Ryhmä 2" and so on.
+        Topic("kahvi|juhlasali|kylässä|ryhmäkuv", "Kahvit ja vierailut"),
     ]
 
     /// The pattern of the selected topic.
