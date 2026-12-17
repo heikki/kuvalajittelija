@@ -53,6 +53,8 @@ struct TimelineView: View {
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
                                     if headers.height != h { headers.height = h }
                                 }
+                                // A decade that the filter hides has no title on the page. Its old place must not choose the sticky title.
+                                .onDisappear { headers.top[decade.decade] = nil }
                             ForEach(decade.years) { row in
                                 YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize, headers: headers)
                             }
@@ -157,6 +159,9 @@ struct StickyDecade: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
                 .clipped()
+                // The copy takes no clicks. The clip hides the part above the page, but that part still takes clicks,
+                // and it covers the top bar with the album filter.
+                .allowsHitTesting(false)
         }
     }
 }
