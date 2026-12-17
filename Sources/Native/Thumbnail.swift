@@ -1,0 +1,150 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// One small photo. The photo keeps its own shape inside a square of the given size.
+/// The photo can be dragged. The album strips read the dragged photo from the state of the time line.
+struct Thumbnail: View {
+    let photo: String
+    let images: PhotoImages
+    let size: Double
+    /// The state of the time line. A drag preview has none.
+    let ui: TimelineState?
+    @State private var image: NSImage?
+    /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
+    @State private var whole = false
+    @State private var hover: Task<Void, Never>?
+    @State private var hovering = false
+    @State private var selected = false
+    /// The selection events of a photo without a time line. They never come.
+    static let noSelection = PassthroughSubject<Set<String>, Never>()
+
+    /// The hover events of a photo without a time line, as in a drag preview. They never come.
+    static let noHover = PassthroughSubject<(String, Bool), Never>()
+
+    /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
+    static func id(_ photo: String) -> String { "photo:" + photo }
+
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState? = nil, whole: Bool = false) {
+        self.photo = photo
+        _whole = State(initialValue: whole)
+        self.images = images
+        self.size = size
+        self.ui = ui
+        _selected = State(initialValue: ui?.selection.contains(photo) ?? false)
+        // A photo in the cache shows at once, without an empty frame.
+        let cached = images.cached(photo, points: size)
+        _image = State(initialValue: cached)
+        _loaded = State(initialValue: cached == nil ? 0 : PhotoImages.pixels(for: size))
+    }
+
+    /// The pixel size of the image that the photo shows now.
+    @State private var loaded: CGFloat = 0
+
+    var body: some View {
+        let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaleEffect(whole ? 1 : 1.25)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Rectangle().fill(.quaternary).clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        // The ideal size fits the photo in the square of the stored size. The layout of the strip can give another size
+        // with the same shape. A pinch does this, so that the view of the photo does not change.
+        .frame(minWidth: 0, idealWidth: fit.width, maxWidth: .infinity, minHeight: 0, idealHeight: fit.height, maxHeight: .infinity)
+        // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
+        // A selected photo has a ring in the accent colour, as in Photos.
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
+                    .overlay(RoundedRectangle(cornerRadius: 3).inset(by: 3).strokeBorder(Color.page.opacity(0.8), lineWidth: 1))
+            }
+        }
+        .opacity(ui?.lightbox == photo || ui?.drag.isLifted(photo) == true || ui?.landing == photo ? 0 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture { ui?.click(photo) }
+        .onReceive(ui?.selectionEvents ?? Self.noSelection) { changed in
+            guard changed.contains(photo), let ui else { return }
+            selected = ui.selection.contains(photo)
+        }
+        // Keep the zoom of the photo for the flight of the lightbox. The layout of the strip keeps the place of the photo.
+        .onChange(of: whole, initial: true) { _, w in
+            if w { ui?.frames.whole.insert(photo) } else { ui?.frames.whole.remove(photo) }
+        }
+        .onDisappear { ui?.frames.whole.remove(photo) }
+        // The close of the lightbox sets the zoom at once, while the photo is still hidden.
+        .onChange(of: ui?.settle) { _, s in
+            guard let s, s.photo == photo else { return }
+            hover?.cancel()
+            withoutAnimation { whole = s.whole }
+        }
+        // During a drag, the photos keep their zoom. The dragged photo keeps its zoom too.
+        .onReceive(ui?.hoverEvents ?? Self.noHover) { p, inside in
+            guard p == photo else { return }
+            hovering = inside
+            guard ui?.drag.isActive != true else { return }
+            zoom(inside)
+        }
+        // After the drag, the zoom follows the pointer again.
+        .onChange(of: ui?.drag.isActive) { _, now in
+            if now == false, whole != hovering { zoom(hovering) }
+        }
+        .perfHover(photo) { zoom($0) }
+        // The photo loads again when the access to the Photos library changes, for example at the first start.
+        // A larger size loads a sharper image. The old image shows until the new one comes. During a pinch, nothing loads.
+        .task(id: "\(images.generation)/\(photo)/\(Int(PhotoImages.pixels(for: size)))") {
+            let need = PhotoImages.pixels(for: size)
+            guard image == nil || loaded < need else { return }
+            if let i = await images.image(photo, points: size) { image = i; loaded = need }
+        }
+        // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.
+        .onDrag {
+            ui?.startDrag(photo)
+            return NSItemProvider.insideApp(photo)
+        } preview: {
+            // A selected photo drags the whole selection: a stack with the count.
+            if selected, let ui, ui.selection.count > 1 {
+                GroupDragPreview(photos: ui.group(of: photo), images: images)
+            } else {
+                // The preview gets no size from a layout, so it keeps its ideal size.
+                Thumbnail(photo: photo, images: images, size: size, whole: whole).fixedSize()
+            }
+        }
+        // The end of the drag shows the photo again when no drop came.
+        // The start gives the place of the pointer in the photo. SwiftUI changes the place of the session only over a drop target,
+        // so the end reads the real place of the pointer on the screen.
+        .onDragSessionUpdated { session in
+            switch session.phase {
+            case .initial: ui?.grab = session.location
+            case .ended: ui?.dragEnded(at: TimelineAnchor.shown?.pointer)
+            default: break
+            }
+        }
+    }
+
+    /// Shows the whole photo after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
+    func zoom(_ inside: Bool) {
+        hover?.cancel()
+        let curve = Animation.timingCurve(0.75, 0, 0.2, 1, duration: 0.45)
+        if inside {
+            hover = Task {
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled { withAnimation(curve) { whole = true } }
+            }
+        } else {
+            withAnimation(curve) { whole = false }
+        }
+    }
+
+    /// The size of a photo that fits in a square and keeps its shape.
+    static func fit(_ s: CGSize, in side: Double) -> CGSize {
+        guard s.width > 0, s.height > 0 else { return CGSize(width: side, height: side) }
+        let k = side / max(s.width, s.height)
+        return CGSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
+    }
+}
