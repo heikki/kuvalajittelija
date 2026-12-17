@@ -104,7 +104,8 @@ final class AppModel {
     func start() {
         guard !started else { return }
         started = true
-        Task { @MainActor in
+        // The task holds the model until the start ends. The handler of the assistant holds it weakly, because the assistant belongs to the model.
+        Task { @MainActor [self] in
             // Wait for the window, then connect its undo manager to the store.
             while window == nil { try? await Task.sleep(for: .milliseconds(20)) }
             store.undoManager = window?.undoManager
