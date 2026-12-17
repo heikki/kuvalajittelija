@@ -50,7 +50,6 @@ enum ChangeError: Error, Equatable, CustomStringConvertible {
 }
 
 extension Store {
-    /// Makes a list of changes as one action with the given undo name.
     /// The store first checks all changes. When one change is not correct, no change is made.
     /// A new album of an earlier change can be the album of a later change: use its key "new:<name>".
     /// Gives the keys of the new albums.

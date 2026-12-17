@@ -13,7 +13,6 @@ final class StripFrame {
     var maxOffset: CGFloat = 0
     /// The free place where a drop puts the dragged photo, in the scroll content of the strip. Nil when the strip shows none.
     var slot: CGRect?
-    /// The width of the scroll content of the strip.
     var contentWidth: CGFloat = 0
     /// The place of the visible left edge of the strip at the start of a pinch, as a part of the content width.
     var pinchPoint: CGFloat?
@@ -57,19 +56,15 @@ final class PhotoFrames {
 
     init() {}
 
-    /// Changes a place in the content of the page to a place in the time line.
     func toTimeline(_ r: CGRect) -> CGRect { r.offsetBy(dx: origin.x, dy: origin.y) }
 
-    /// The place of a strip in the time line.
     func place(of strip: StripFrame) -> CGRect { strip.inSidebar ? strip.rect : toTimeline(strip.rect) }
 
-    /// The visible area of a strip: the page or the side bar.
     func area(of strip: StripFrame) -> CGRect { strip.inSidebar ? sidebar : page }
 
     /// The vertical scroll of the page: the content offset at the top of the visible area.
     var scroll: CGFloat { page.minY - origin.y }
 
-    /// The place of a small photo in the time line.
     func frame(_ photo: String) -> CGRect? {
         guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
         let s = place(of: strip)
@@ -87,19 +82,15 @@ final class PhotoFrames {
         return nil
     }
 
-    /// The size of a small photo, as the layout of its strip gives it.
     func size(_ photo: String) -> CGSize? { strips[photo]?.places[photo]?.size }
 
-    /// The zoom of the small photo: 1 when it shows whole, else 1.25.
     func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : 1.25 }
 
-    /// Each strip once.
     var allStrips: [StripFrame] {
         var seen = Set<ObjectIdentifier>()
         return strips.values.filter { seen.insert(ObjectIdentifier($0)).inserted }
     }
 
-    /// The strips of the page in the visible area, from the top.
     var visibleStrips: [StripFrame] {
         allStrips.filter { s in
             guard !s.inSidebar else { return false }
@@ -141,7 +132,6 @@ final class PhotoFrames {
         return nil
     }
 
-    /// The small photo under the pointer.
     var photoUnderPointer: String? { pointer.flatMap(photo(at:)) }
 
     /// The pinch point: the pointer in the visible area, or the middle of the visible area.
@@ -149,7 +139,6 @@ final class PhotoFrames {
         pointer.flatMap { page.contains($0) ? $0 : nil } ?? CGPoint(x: page.midX, y: page.midY)
     }
 
-    /// True when the pointer is in the visible area of the side bar.
     var pointerInSidebar: Bool { pointer.map { sidebar.contains($0) } ?? false }
 
     /// The pinch point in the side bar: the pointer in the side bar, or the middle of the side bar.
@@ -173,7 +162,6 @@ final class PhotoFrames {
 /// The photo that stays under the pinch point during a pinch.
 struct PinchAnchor {
     let photo: String
-    /// The pinch point in the time line.
     let point: CGPoint
     /// The place of the point relative to the photo, in units of the photo. A point outside the photo keeps its distance this way.
     let unit: CGPoint

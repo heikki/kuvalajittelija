@@ -120,7 +120,6 @@ nonisolated enum Grouping {
         }
     }
 
-    /// Joins the groups with the given distances of the photos.
     static func groups(distances d: [[Double]], threshold: Double) -> ([[Int]], [Int]) {
         Linkage.groups(distances: d, threshold: threshold)
     }

@@ -22,7 +22,6 @@ struct YearRow: Equatable, Identifiable {
     var id: Int { year }
 }
 
-/// One album for the export to Photos.
 struct ExportItem: Equatable, Codable {
     let name: String
     /// The subfolder of the album, for example "1970-luku".
@@ -112,7 +111,6 @@ struct Sorting {
     /// The place of a photo now: an album key or "none".
     func place(of photo: String) -> String { state.moves[photo] ?? base[photo] ?? loosePlace }
 
-    /// The name of an album.
     func name(of key: String) -> String {
         if let n = state.albums[key]?.name, !n.isEmpty { return n }
         if key.hasPrefix(newAlbumPrefix), key.count > newAlbumPrefix.count { return String(key.dropFirst(newAlbumPrefix.count)) }
@@ -201,7 +199,6 @@ struct Sorting {
             .map(\.0)
     }
 
-    /// The time line: the decades with the albums of each year and the loose photos of the decade.
     func timeline() -> [Decade] {
         var rows: [Int: [Album]] = [:], loosePhotos: [Int: [String]] = [:], looseIndex: [String: Int] = [:]
         for (i, p) in (state.albums[looseOrderKey]?.order ?? []).enumerated() where looseIndex[p] == nil { looseIndex[p] = i }

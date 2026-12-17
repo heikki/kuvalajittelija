@@ -9,7 +9,6 @@ import SwiftUI
 final class TimelineAnchor: NSView {
     override var isFlipped: Bool { true }
 
-    /// The view takes no clicks. The clicks go to the time line.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
@@ -47,7 +46,6 @@ final class TimelineAnchor: NSView {
 
     private static var takesReturns = false
 
-    /// The view behind the time line in the window.
     static weak var shown: TimelineAnchor?
 
     /// The place of the pointer in the time line. The place can be outside the window, for example at the end of a drag.

@@ -38,7 +38,6 @@ final class TimelineState {
     var openAlbum: String?
     /// The album whose name field gets the focus.
     var renaming: String?
-    /// The photo in the lightbox.
     var lightbox: String?
     /// The drag of a photo or of an album. The old place of a dragged photo looks empty for the whole drag,
     /// so the photo never shows in two places. The small photos do not zoom under the pointer during a drag.
@@ -48,7 +47,6 @@ final class TimelineState {
     var pinchScale: CGFloat = 1
     /// The size of the small photos of the side bar during a pinch over the side bar, as a multiple of the stored size of the side bar.
     var sidebarScale: CGFloat = 1
-    /// True during a pinch.
     @ObservationIgnored var pinching = false
     /// True when the pinch started over the side bar. Then the pinch changes only the photos of the side bar.
     @ObservationIgnored var pinchesSidebar = false
@@ -175,7 +173,6 @@ final class TimelineState {
         if let now { hoverEvents.send((now, true)) }
     }
 
-    /// The vertical distance of the anchor photo from its place under the pinch point.
     func anchorDrift() -> CGFloat? { anchor?.drift(in: frames) }
 
     /// Scrolls the page so that the anchor photo of the pinch stays under the pinch point.
@@ -186,7 +183,6 @@ final class TimelineState {
         if a.inSidebar { scrollSidebarBy(dy) } else { scrollPageTo(frames.scroll + dy) }
     }
 
-    /// The scale of a pinch for the strips of the page or of the side bar.
     func scale(inSidebar: Bool) -> CGFloat { inSidebar ? sidebarScale : pinchScale }
     /// Looks for the release of the mouse button during the drag.
     @ObservationIgnored private var watch: Timer?
@@ -204,7 +200,6 @@ final class TimelineState {
         previewOwner = nil
     }
 
-    /// Starts the drag of an album.
     func startAlbumDrag(_ key: String) {
         endSearch()
         drag.begin(.album(key))
@@ -212,7 +207,6 @@ final class TimelineState {
         watchRelease()
     }
 
-    /// Starts the drag of a photo.
     func startDrag(_ photo: String) {
         endSearch()
         returning = nil
@@ -292,23 +286,19 @@ final class TimelineState {
         }
     }
 
-    /// Shows the highlight of a drop target that the pointer enters.
     func enter(_ key: String? = nil) {
         if let key { withAnimation(ReorderDrop.curve) { drag.enter(key) } }
     }
 
-    /// Removes the highlight of a drop target that the pointer leaves.
     func leave(_ key: String? = nil) {
         if let key { withAnimation(ReorderDrop.curve) { drag.leave(key) } }
     }
 
-    /// Shows the drop place at the edge of an album row, or at no edge.
     func set(edge: DropEdge?) {
         guard drag.edge != edge else { return }
         withAnimation(ReorderDrop.curve) { drag.set(edge: edge) }
     }
 
-    /// Ends the drag after a drop.
     func endDrag() {
         endSearch()
         cancelPreview()
@@ -340,7 +330,6 @@ final class TimelineState {
         }
     }
 
-    /// Shows the dragged photo again.
     private func release() {
         stopWatch()
         cancelPreview()
@@ -1009,7 +998,6 @@ struct AlbumRow: View {
     }
 }
 
-/// The prefix of the drag text of an album.
 let albumDragPrefix = "album:"
 
 /// The name of an open album. The name is a text, so that a right-click shows the menu of the album.
@@ -1074,9 +1062,7 @@ extension View {
 
 /// The state of the edit of an album name or year.
 enum FieldEdit {
-    /// True while a name or a year is in edit.
     static var active = false
-    /// The time of the end of the last edit.
     static var ended = Date.distantPast
 
     /// True while a click must not open or close an album: during an edit, and just after a click ends an edit.
@@ -1283,7 +1269,6 @@ struct PhotoStrip: View {
     /// True for a decade of the loose photos in the side bar. A pinch over the side bar changes its photos, a pinch over the page does not.
     var inSidebar = false
 
-    /// The scale of a pinch for this strip.
     var scale: CGFloat { ui.scale(inSidebar: inSidebar) }
     /// The name of the strip in the drop previews and at the row edges. The loose photo strips of the decades share one place, so their names have the decade.
     var key: String { place == loosePlace ? "loose:\(decade ?? 0)" : place }
@@ -1390,10 +1375,8 @@ struct PhotoStrip: View {
         return e.atStart ? [d] + others : others + [d]
     }
 
-    /// The photos in the order of the drag preview.
     var shown: [String] { preview ?? edgeOrder ?? photos }
 
-    /// True when the strip shows the drop place of the dragged photo.
     var showsSlot: Bool { preview != nil || edgeOrder != nil }
 
     /// The size of a small photo in this strip.
@@ -1455,7 +1438,6 @@ struct StripLayout<Content: View>: View {
     }
 }
 
-/// The name of the coordinate space of an album row.
 nonisolated let albumRowSpace = "albumRow"
 
 /// The drop target of an album row outside its strip. Left of the strip, the photo goes first. Right of it, the photo goes last.
@@ -1516,7 +1498,6 @@ struct EdgeDrop: DropDelegate {
 /// While the pointer is on the target, the old place of the photo looks empty.
 struct PhotoDrop: DropDelegate {
     let ui: TimelineState
-    /// The key of the highlight of the target.
     let key: String
     /// Takes the dragged photos: the selection or one photo.
     let action: ([String]) -> Void
@@ -1670,9 +1651,7 @@ struct Thumbnail: View {
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
     @State private var hover: Task<Void, Never>?
-    /// True while the pointer is on the photo.
     @State private var hovering = false
-    /// True when the photo is in the selection.
     @State private var selected = false
     /// The selection events of a photo without a time line. They never come.
     static let noSelection = PassthroughSubject<Set<String>, Never>()
