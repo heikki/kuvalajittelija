@@ -842,12 +842,12 @@ func sampleData() -> PhotoData {
             .merge(source: "b1", target: "a1", name: nil),
             .newAlbum(photos: ["s1"], name: "Joulu"),
             .move(photos: ["s2"], album: "new:Joulu"),
-        ], name: "Clauden muutokset")
+        ], name: "Muutokset")
         #expect(made == ["new:Joulu"])
         #expect(store.sorting.name(of: "a1") == "Juhannus")
         #expect(store.photos(in: .album("a1")) == ["a1", "a2", "a3", "b1", "b2"])
         #expect(store.photos(in: .album("new:Joulu")) == ["s1", "s2"])
-        #expect(undo.undoActionName == "Clauden muutokset")
+        #expect(undo.undoActionName == "Muutokset")
         undo.undo()
         #expect(store.state == before)
     }
@@ -856,10 +856,10 @@ func sampleData() -> PhotoData {
         let (store, _) = try Undo().store()
         let before = store.state
         #expect(throws: ChangeError.unknownAlbum("x")) {
-            try store.apply([.rename(album: "a1", name: "Juhannus"), .merge(source: "x", target: "a1", name: nil)], name: "Clauden muutokset")
+            try store.apply([.rename(album: "a1", name: "Juhannus"), .merge(source: "x", target: "a1", name: nil)], name: "Muutokset")
         }
         #expect(throws: ChangeError.badYear("joskus")) {
-            try store.apply([.setYear(album: "a1", year: "joskus")], name: "Clauden muutokset")
+            try store.apply([.setYear(album: "a1", year: "joskus")], name: "Muutokset")
         }
         #expect(store.state == before)
     }
