@@ -60,15 +60,8 @@ struct Lightbox: View {
                     .background(.ultraThinMaterial)
                     .opacity(open ? 1 : 0)
                     .onTapGesture { if moving { moving = false } else { close() } }
-                Group {
-                    if let image {
-                        // The zoom is the same as the zoom of the small copy, so the start and the end do not jump.
-                        Image(nsImage: image).resizable().interpolation(.high)
-                            .scaleEffect(open ? 1 : restZoom ?? ui.openZoom)
-                    } else {
-                        Rectangle().fill(.quaternary)
-                    }
-                }
+                // The zoom is the same as the zoom of the small copy, so the start and the end do not jump.
+                PhotoImage(image: image, zoom: open ? 1 : restZoom ?? ui.openZoom)
                 .frame(width: r.width, height: r.height)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
