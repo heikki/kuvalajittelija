@@ -864,3 +864,20 @@ func sampleData() -> PhotoData {
         #expect(store.state == before)
     }
 }
+
+@Suite struct Tasks {
+    @Test func aTaskIsOneUndoStep() throws {
+        let (store, undo) = try Undo().store()
+        let before = store.state
+        store.beginTask()
+        try store.apply([.rename(album: "a1", name: "Juhannus")], name: "Clauden muutokset")
+        try store.apply([.merge(source: "b1", target: "a1", name: nil)], name: "Clauden muutokset")
+        #expect(!undo.canUndo || undo.undoActionName.isEmpty)
+        undo.beginUndoGrouping()
+        store.endTask(name: "Clauden muutokset")
+        undo.endUndoGrouping()
+        #expect(undo.undoActionName == "Clauden muutokset")
+        undo.undo()
+        #expect(store.state == before)
+    }
+}

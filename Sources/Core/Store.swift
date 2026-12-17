@@ -55,8 +55,21 @@ final class Store {
         let result = change()
         batching = false
         update()
-        register(name, undo: undoManager, back: old, forward: state)
+        if taskStart == nil { register(name, undo: undoManager, back: old, forward: state) }
         return result
+    }
+
+    /// The state at the start of a task of Claude. All changes of the task then become one undo step.
+    @ObservationIgnored private(set) var taskStart: UserState?
+
+    /// Starts a task. The actions until endTask make no undo steps of their own.
+    func beginTask() { taskStart = state }
+
+    /// Ends a task. All changes since beginTask become one undo step with the given name.
+    func endTask(name: String) {
+        guard let start = taskStart else { return }
+        taskStart = nil
+        register(name, undo: undoManager, back: start, forward: state)
     }
 
     private func register(_ name: String, undo: UndoManager?, back: UserState, forward: UserState) {

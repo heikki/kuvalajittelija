@@ -1,0 +1,139 @@
+import Foundation
+import SwiftUI
+
+/// Gives a task to Claude from the app.
+/// The app starts Claude Code (the claude command) with the MCP server of the app. Claude Code uses the subscription of the user.
+/// All changes of one task are one undo step "Clauden muutokset".
+@Observable
+final class AssistantTask {
+    enum Phase: Equatable { case idle, running, done(String), failed(String) }
+
+    var phase = Phase.idle
+    @ObservationIgnored private var process: Process?
+    @ObservationIgnored private let store: Store
+
+    init(store: Store) { self.store = store }
+
+    var running: Bool { phase == .running }
+
+    /// The default task after an import.
+    static func importTask(newGroups: [String], joins: [String: String]) -> String {
+        var t = "Uudet kuvat tuotiin juuri. Järjestä ne."
+        if !newGroups.isEmpty { t += "\nUudet ryhmät (avaimet): " + newGroups.joined(separator: ", ") + "." }
+        if !joins.isEmpty {
+            t += "\nNämä uudet kuvat menivät olemassa oleviin albumeihin (kuva → albumin avain): "
+                + joins.sorted { $0.key < $1.key }.map { "\($0.key) → \($0.value)" }.joined(separator: ", ") + "."
+        }
+        t += """
+
+        Katso kuvat. Anna uusille ryhmille kuvaavat nimet. Yhdistä ryhmät, jotka ovat samasta tapahtumasta, myös vanhoihin albumeihin. \
+        Siirrä väärään albumiin menneet kuvat oikeaan paikkaan tai irtokuviin. Älä muuta vanhoja albumeja muuten.
+        """
+        return t
+    }
+
+    /// Starts a task. The answer of Claude shows when the task ends.
+    func start(_ text: String) {
+        guard !running else { return }
+        guard let claude = Self.findClaude() else {
+            phase = .failed("Claude Codea ei löytynyt. Asenna se ja kirjaudu sisään komennolla claude.")
+            return
+        }
+        let config: [String: Any] = ["mcpServers": ["kuvalajittelija": ["command": Bundle.main.executablePath ?? "", "args": ["--mcp"]]]]
+        guard let json = try? JSONSerialization.data(withJSONObject: config), let configText = String(data: json, encoding: .utf8) else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: claude)
+        p.arguments = ["-p", text, "--mcp-config", configText, "--strict-mcp-config",
+                       "--allowedTools", "mcp__kuvalajittelija", "--output-format", "json"]
+        p.currentDirectoryURL = store.project.folder
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        p.standardInput = FileHandle.nullDevice
+        process = p
+        phase = .running
+        store.beginTask()
+        p.terminationHandler = { proc in
+            let o = out.fileHandleForReading.readDataToEndOfFile()
+            let e = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let status = proc.terminationStatus, reason = proc.terminationReason
+            Task { @MainActor in self.finish(o, e, status: status, cancelled: reason == .uncaughtSignal) }
+        }
+        do { try p.run() } catch {
+            finish(Data(), error.localizedDescription, status: 1, cancelled: false)
+        }
+    }
+
+    /// Stops the task. The changes until now stay, as one undo step.
+    func cancel() { process?.terminate() }
+
+    private func finish(_ out: Data, _ err: String, status: Int32, cancelled: Bool) {
+        process = nil
+        store.endTask(name: "Clauden muutokset")
+        let result = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any]
+        let text = result?["result"] as? String ?? ""
+        if cancelled { phase = .failed("Tehtävä keskeytettiin. Tehdyt muutokset voi perua komennolla Kumoa (⌘Z).") }
+        else if status != 0 || result?["is_error"] as? Bool == true { phase = .failed(text.isEmpty ? err.trimmingCharacters(in: .whitespacesAndNewlines) : text) }
+        else { phase = .done(text) }
+    }
+
+    /// Finds the claude command. The app gets no PATH of the shell, so ask the login shell and look in the usual places.
+    static func findClaude() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let usual = ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        if let found = usual.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) { return found }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-lc", "command -v claude"]
+        let out = Pipe()
+        p.standardOutput = out
+        try? p.run()
+        p.waitUntilExit()
+        let path = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }
+}
+
+/// The sheet where the user writes a task for Claude and sees the answer.
+struct AssistantSheet: View {
+    let task: AssistantTask
+    @Binding var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Anna Claudelle tehtävä").font(.headline)
+            Text("Claude katsoo kuvat ja muuttaa lajittelua. Kaikki tehtävän muutokset voi perua yhdellä komennolla Kumoa (⌘Z).")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $text)
+                .font(.body)
+                .frame(minHeight: 120)
+                .disabled(task.running)
+            switch task.phase {
+            case .idle: EmptyView()
+            case .running:
+                HStack { ProgressView().controlSize(.small); Text("Claude työskentelee…") }
+            case .done(let answer):
+                ScrollView { Text(answer).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 200)
+            case .failed(let why):
+                Label(why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                if task.running {
+                    Button("Keskeytä") { task.cancel() }
+                } else {
+                    Button("Sulje", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Aloita") { task.start(text) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .interactiveDismissDisabled(task.running)
+    }
+}
