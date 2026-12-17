@@ -881,3 +881,22 @@ func sampleData() -> PhotoData {
         #expect(store.state == before)
     }
 }
+
+@Suite struct Settings {
+    @Test func missingValuesKeepTheDefaults() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(GroupingSettings.read(from: folder) == GroupingSettings())
+        try Data(#"{"threshold": 1.1}"#.utf8).write(to: folder.appendingPathComponent(GroupingSettings.fileName))
+        let s = GroupingSettings.read(from: folder)
+        #expect(s.threshold == 1.1)
+        #expect(s.timeBonus == GroupingSettings().timeBonus)
+    }
+
+    @Test func timeBonusFallsWithTime() {
+        let s = GroupingSettings()
+        #expect(s.timeBonus(0, 0) == s.timeBonus)
+        #expect(s.timeBonus(0, 600) < s.timeBonus / 2)
+        #expect(s.timeBonus(nil, 0) == 0)
+    }
+}
