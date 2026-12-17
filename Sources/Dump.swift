@@ -23,13 +23,9 @@ extension AppModel {
 
     /// The place of each photo in the source albums of the project, in the order of Photos.
     private func sourceOrder() -> [String: Int] {
+        let scan = SourceScan(albums: project.data()?["sources"] as? [String] ?? [])
         var order: [String: Int] = [:]
-        for id in project.data()?["sources"] as? [String] ?? [] {
-            for a in Library.assets(inAlbum: id).1 {
-                let n = Library.name(of: a)
-                if order[n] == nil { order[n] = order.count }
-            }
-        }
+        for (i, n) in scan.names.enumerated() { order[n] = i }
         return order
     }
 

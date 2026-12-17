@@ -1,0 +1,320 @@
+import AppKit
+import Photos
+import Vision
+
+/// The work of the app with the Photos library: the import, the sync at the start and the export.
+extension AppModel {
+    // MARK: Import
+
+    func importAlbums() {
+        guard !busy else { return }
+        Task { @MainActor in
+            guard await Library.requestAccess() else {
+                alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
+                return
+            }
+            let albums = Library.albums().filter { $0.count > 0 && !Library.isExported($0) }
+            guard !albums.isEmpty else { alert("Ei albumeja", "Kuvakirjastossa ei ole albumeja."); return }
+            importChoice = albums
+        }
+    }
+
+    /// The albums of the current project. The import sheet selects them at the start.
+    var sourceAlbums: Set<String> { Set(project.data()?["sources"] as? [String] ?? []) }
+
+    /// Sample albums for the picture of the import sheet. The albums in the export folder do not show.
+    static func sampleAlbums() -> [Library.Album] {
+        let paths = ["Lomat", "Suku / 1950-luku / Häät", "Suku / 1950-luku / Kesä mökillä", "Suku / 1960-luku / Joulu",
+                     "Suku / 1960-luku / Koulukuvat", "Suku / 1960-luku / Lapset pihalla", "Skannatut", "Kuvalajittelija / 1960-luku / Heinäseiväs",
+                     "kuvalajittelija / Joulu", "Matkat / Lappi 1972", "Matkat / Tukholma 1968"]
+        return paths.enumerated().map { i, p in
+            Library.Album(id: "a\(i)", title: p.components(separatedBy: " / ").last!, path: p, count: 3 + i * 7)
+        }.filter { !Library.isExported($0) }
+    }
+
+    /// Imports the albums that the user chose in the sheet.
+    /// The import keeps the albums of the user and adds only the new photos. With startOver, it makes a new sorting.
+    /// The user can undo the import with one undo step. A copy of the project also goes to the backup folder.
+    func finishImport(_ chosen: [Library.Album], startOver: Bool) {
+        importChoice = nil
+        guard !busy, !chosen.isEmpty else { return }
+        busy = true
+        let keep = project.exists && !startOver
+        let albums = keep ? store.sorting.albums.map { (key: $0.key, photos: $0.photos) } : nil
+        Task { @MainActor in
+            let r = await runImport(chosen, keep: albums)
+            busy = false; statusText = ""
+            guard r.files.data != nil else { alert("Tuonti epäonnistui", "Kuvien tietoja ei voitu tallentaa."); return }
+            project.backUp("ennen-tuontia")
+            var target = keep ? store.state : UserState()
+            for (p, k) in r.joins { target.moves[p] = k }
+            store.replace(with: r.files, state: target, name: "Tuonti")
+            if keep { alert("Tuonti valmis", r.summary) }
+        }
+    }
+
+    /// The result of an import: the new project files, the new photos that go into albums, and the counts for the user.
+    struct ImportResult: Sendable {
+        var files: Project.Files
+        var joins: [String: String] = [:]
+        var summary = ""
+    }
+
+    /// Reads the chosen albums and groups their photos.
+    /// With the albums of the sorting now in keep, the groups and the names stay, and only the new photos get a place.
+    /// Without them, the import makes new groups of all photos.
+
+    /// Reads the chosen albums and groups their photos.
+    /// With the albums of the sorting now in keep, the groups and the names stay, and only the new photos get a place.
+    /// Without them, the import makes new groups of all photos.
+    @concurrent nonisolated func runImport(_ albums: [Library.Album], keep current: [(key: String, photos: [String])]?) async -> ImportResult {
+        var scan = SourceScan()
+        for album in albums {
+            await status("Luetaan albumia \(album.title)…")
+            scan.add(album: album.id)
+        }
+        if current == nil {
+            // The view gets the photos from the library, so the copies of an earlier import are not necessary.
+            try? FileManager.default.removeItem(at: project.thumbs)
+            try? FileManager.default.removeItem(at: project.bigs)
+        }
+        let info = await read(scan.assets)
+        var ids = current == nil ? [:] : project.ids
+        for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
+        var data: [String: Any] = current == nil ? [:] : project.data() ?? [:]
+        info.put(into: &data, names: scan.names)
+        data["title"] = albums.map(\.title).joined(separator: ", ")
+        data["albums"] = scan.albums
+        data["sources"] = albums.map(\.id); data["synced"] = Date().timeIntervalSince1970
+        await status("Ryhmitellään…")
+        let settings = GroupingSettings.read(from: project.folder)
+        var result = ImportResult(files: Project.Files(data: nil, ids: ids))
+        if let current {
+            let known = Set((data["groups"] as? [[String]] ?? []).flatMap { $0 } + (data["single"] as? [String] ?? []))
+            var byName: [String: Features] = [:]
+            for (i, n) in scan.names.enumerated() { if let f = info.features[i] { byName[n] = f } }
+            let fresh = scan.names.filter { !known.contains($0) }
+            let merge = ImportMerge.place(fresh: fresh, albums: current, threshold: settings.threshold) { a, b in
+                guard let fa = byName[a], let fb = byName[b] else { return nil }
+                return Grouping.distance(fa, fb, settings)
+            }
+            merge.write(into: &data, seen: scan.photos)
+            result.joins = merge.joins
+            let inGroups = merge.groups.reduce(0) { $0 + $1.count }
+            result.summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
+                "Uusia kuvia oli \(fresh.count). \(merge.joins.count) meni olemassa oleviin albumeihin, \(inGroups) uusiin ryhmiin (\(merge.groups.count) kpl) ja \(merge.single.count) irtokuviin. Voit perua tuonnin komennolla Kumoa (⌘Z)."
+        } else {
+            let ok = info.features.indices.filter { info.features[$0] != nil }
+            let (groups, single) = await Grouping.groups(ok.map { info.features[$0]! }, settings: settings)
+            let byIndex = { (list: [Int]) in list.map { scan.names[ok[$0]] }.sorted() }
+            let gs = groups.map(byIndex)
+            data["groups"] = gs
+            data["single"] = byIndex(single)
+            data["names"] = gs.indices.map { "Ryhmä \($0 + 1)" }
+        }
+        result.files.data = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+        return result
+    }
+
+    /// Reads the features, the tags and the caption of each photo.
+    /// A few photos at a time are read, one for each processor core.
+    @concurrent nonisolated func read(_ assets: [PHAsset]) async -> PhotoInfo {
+        var info = PhotoInfo(count: assets.count)
+        let all = await Parallel.map(assets, width: ProcessInfo.processInfo.activeProcessorCount, progress: { done in
+            if done % 10 == 0 { await self.status("Luetaan kuvia: \(done) / \(assets.count)") }
+        }) { a in
+            var f: Features?
+            var t: [String] = []
+            if let img = await Library.image(a, size: 512) {
+                f = await Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight, created: a.creationDate)
+                t = await Tags.of(img)
+            }
+            return (f, t, await Library.caption(a))
+        }
+        for (i, r) in all.enumerated() { (info.features[i], info.tags[i], info.captions[i]) = r }
+        return info
+    }
+
+    // MARK: Sync
+
+    /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
+    /// and reads the captions of all photos again, because the user can change a caption in Photos at any time.
+    /// The changes of the user stay. Gives true when the store must read the files again.
+    @concurrent nonisolated func runSync() async -> Bool {
+        let start = Date()
+        guard var data = project.data() else { return false }
+        var sources = data["sources"] as? [String] ?? []
+        if sources.isEmpty {
+            // A project from before this version names its albums only in the title.
+            let titles = Set((data["albums"] as? [String: [String]] ?? [:]).values.flatMap { $0 })
+            sources = Library.albums().filter { titles.contains($0.title) }.map(\.id)
+        }
+        guard !sources.isEmpty else { return false }
+        await status("Tarkistetaan albumeja…")
+        let scan = SourceScan(albums: sources)
+        guard !scan.assets.isEmpty else { return false }
+        var single = data["single"] as? [String] ?? []
+        let known = Set((data["groups"] as? [[String]] ?? []).flatMap { $0 } + single)
+        let fresh = scan.assets.indices.filter { !known.contains(scan.names[$0]) }
+        let freshNames = fresh.map { scan.names[$0] }
+        let info = await read(fresh.map { scan.assets[$0] })
+        info.put(into: &data, names: freshNames)
+        single += freshNames
+        var changed = !fresh.isEmpty
+        // Read the captions of the known photos. The fetch got the captions of Photos already, so this is fast.
+        // The caption of Photos wins. When Photos has no caption, the caption of the file is used.
+        // Thus an empty caption in Photos removes the caption only when the file has no caption too.
+        // Photos can give no caption for a photo that it imported without the caption, and then the file has the correct text.
+        // The file is read only for a photo that has no caption in Photos but has a caption in the project.
+        var cap = data["cap"] as? [String: String] ?? [:]
+        let isFresh = Set(fresh)
+        var captionChanges = 0
+        var fileCheck: [Int] = []
+        for i in scan.assets.indices where !isFresh.contains(i) {
+            let n = scan.names[i]
+            if let c = Library.photosCaption(scan.assets[i]) {
+                if cap[n] != c { cap[n] = c; captionChanges += 1 }
+            } else if cap[n] != nil {
+                fileCheck.append(i)
+            }
+        }
+        let fileCaps = await Parallel.map(fileCheck.map { scan.assets[$0] }, width: ProcessInfo.processInfo.activeProcessorCount) { a in
+            await Library.fileCaption(a)
+        }
+        for (k, i) in fileCheck.enumerated() where cap[scan.names[i]] != fileCaps[k] {
+            cap[scan.names[i]] = fileCaps[k]; captionChanges += 1
+        }
+        if captionChanges > 0 { changed = true }
+        // Write the counts and the time to the system log. "log show --predicate 'process == \"Kuvalajittelija\"'" shows them.
+        NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
+              scan.assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
+        let gone = known.subtracting(scan.photos).sorted()
+        if gone != (data["gone"] as? [String] ?? []) { changed = true }
+        var ids = project.ids
+        for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
+        data["single"] = single.sorted(); data["gone"] = gone; data["cap"] = cap; data["albums"] = scan.albums
+        data["sources"] = sources; data["synced"] = Date().timeIntervalSince1970
+        project.save(data: data, ids: ids)
+        return changed
+    }
+
+    // MARK: Export
+
+    func exportAlbums() {
+        guard !busy, project.exists else { return }
+        // End an edit first. The name or the year in the edit then goes to the store.
+        window?.makeFirstResponder(window?.contentView)
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            confirmExport(store.sorting.exportPlan())
+        }
+    }
+
+    func confirmExport(_ list: [ExportItem]) {
+        let folder = Library.exportFolder
+        let plans = list.map { e in
+            Library.Plan(name: e.name, folder: e.decade, ids: e.files.compactMap { project.ids[$0] })
+        }.filter { !$0.ids.isEmpty }
+        guard !plans.isEmpty else { alert("Ei albumeja", "Projektissa ei ole albumeja, joissa on kuvia."); return }
+        let a = NSAlert()
+        a.messageText = "Luodaanko \(plans.count) albumia Kuviin?"
+        a.informativeText = "Albumit tulevat kansioon ”\(folder)” vuosikymmenten alikansioihin. Kuvat ovat albumissa samassa järjestyksessä kuin aikajanalla. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
+        a.addButton(withTitle: "Luo albumit")
+        a.addButton(withTitle: "Kumoa")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        busy = true
+        status("Luodaan albumeja…")
+        Task {
+            do {
+                let r = try await Library.make(plans, folder: folder)
+                var text = "Kansioon ”\(folder)” tuli \(r.made) albumia."
+                if !r.updated.isEmpty { text += " \(r.updated.count) albumia oli jo olemassa, ja niiden kuvat ja järjestys päivitettiin." }
+                alert("Albumit luotu", text)
+            } catch {
+                alert("Albumien luonti epäonnistui", error.localizedDescription)
+            }
+            busy = false; statusText = ""
+        }
+    }
+}
+
+/// The photos of some source albums of Photos, each photo once, in the order of the albums.
+nonisolated struct SourceScan {
+    private(set) var assets: [PHAsset] = []
+    /// The names of the photos, in the order of the assets.
+    private(set) var names: [String] = []
+    /// The titles of the source albums of each photo.
+    private(set) var albums: [String: [String]] = [:]
+    /// The names of all photos.
+    private(set) var photos: Set<String> = []
+
+    init() {}
+
+    init(albums ids: [String]) {
+        for id in ids { add(album: id) }
+    }
+
+    /// Reads the photos of one album. A photo that an earlier album had is not added again.
+    mutating func add(album id: String) {
+        let (title, list) = Library.assets(inAlbum: id)
+        for a in list {
+            let n = Library.name(of: a)
+            albums[n, default: []].append(title)
+            if photos.insert(n).inserted { assets.append(a); names.append(n) }
+        }
+    }
+}
+
+/// What the app reads from each photo: the features of the grouping, the topic tags and the caption.
+nonisolated struct PhotoInfo: Sendable {
+    var features: [Features?]
+    var tags: [[String]]
+    var captions: [String?]
+
+    init(count: Int) {
+        features = Array(repeating: nil, count: count)
+        tags = Array(repeating: [], count: count)
+        captions = Array(repeating: nil, count: count)
+    }
+
+    /// Puts the print type, the tags and the caption of each photo in the photo data of data.json.
+    /// The names are the names of the photos, in the order of the info.
+    func put(into data: inout [String: Any], names: [String]) {
+        var type = data["type"] as? [String: Any] ?? [:]
+        var tagMap = data["tags"] as? [String: Any] ?? [:]
+        var captions = data["cap"] as? [String: String] ?? [:]
+        for (i, n) in names.enumerated() {
+            if let f = features[i] { type[n] = Self.type(f) }
+            if !tags[i].isEmpty { tagMap[n] = tags[i] }
+            if let c = self.captions[i] { captions[n] = c }
+        }
+        data["type"] = type; data["tags"] = tagMap; data["cap"] = captions
+    }
+
+    /// The print type of a photo in the form of data.json: the long side, the short side, the colour and the corners.
+    static func type(_ f: Features) -> [Any] {
+        let corner = f.cornerType.map { $0 == 1 ? "pyöreät kulmat" : "suorat kulmat" } ?? ""
+        return [Int(f.widthMM.rounded()), Int(f.heightMM.rounded()), f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corner]
+    }
+}
+
+/// Finds simple subject tags of a photo from the Vision scene labels. The view filters the loose photos by them.
+nonisolated enum Tags {
+    static let table: [(String, [String], Float)] = [
+        ("lapset", ["child", "baby"], 0.5),
+        ("talvi", ["snow", "frozen", "winter_sport"], 0.3),
+        ("juhla", ["wedding", "bouquet", "celebration", "ceremony", "flower_arrangement", "birthday_cake", "christmas_tree", "groom", "bride"], 0.3),
+        ("kesa", ["grass", "blue_sky", "forest", "lake", "water_body", "foliage"], 0.4),
+        ("vesi", ["water", "lake", "water_body"], 0.4),
+        ("sisalla", ["interior_room", "furniture", "table", "fireplace", "curtain", "bookshelf"], 0.4),
+        ("elaimet", ["animal", "dog", "horse", "mammal"], 0.3),
+        ("autot", ["car", "automobile", "vehicle", "conveyance"], 0.4),
+        ("joukko", ["crowd"], 0.4),
+    ]
+
+    static func of(_ img: CGImage) async -> [String] {
+        var c: [String: Float] = [:]
+        for o in (try? await ClassifyImageRequest().perform(on: img)) ?? [] { c[o.identifier] = o.confidence }
+        return table.filter { t in t.1.contains { (c[$0] ?? 0) >= t.2 } }.map(\.0)
+    }
+}

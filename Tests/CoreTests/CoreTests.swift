@@ -804,6 +804,17 @@ func sampleData() -> PhotoData {
 }
 
 @Suite struct Imports {
+    @Test func mergeWritesThePhotoData() {
+        var data: [String: Any] = ["groups": [["a1", "a2"]], "names": ["Ryhmä 1"], "single": ["s1"], "title": "Albumi"]
+        let merge = ImportMerge(joins: ["n4": "a1"], groups: [["n1", "n2"]], single: ["n3"])
+        merge.write(into: &data, seen: ["a1", "a2", "n1", "n2", "n3", "n4"])
+        #expect(data["groups"] as? [[String]] == [["a1", "a2"], ["n1", "n2"]])
+        #expect(data["names"] as? [String] == ["Ryhmä 1", "Ryhmä 2"])
+        #expect(data["single"] as? [String] == ["n3", "n4", "s1"])
+        #expect(data["gone"] as? [String] == ["s1"])
+        #expect(data["title"] as? String == "Albumi")
+    }
+
     /// The distance of two photos from a table of positions on a line. A photo without a position has no features.
     func distance(_ at: [String: Double]) -> (String, String) -> Double? {
         { a, b in
