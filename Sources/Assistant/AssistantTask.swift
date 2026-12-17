@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -7,8 +8,11 @@ import SwiftUI
 @Observable
 final class AssistantTask {
     enum Phase: Equatable { case idle, running, done(String), failed(String) }
+    /// Can the app use Claude Code: is the command there, and is the user logged in?
+    nonisolated enum Readiness: Equatable, Sendable { case checking, missing, loggedOut, loggingIn, ready }
 
     var phase = Phase.idle
+    var readiness = Readiness.checking
     @ObservationIgnored private var process: Process?
     @ObservationIgnored private let store: Store
 
@@ -30,6 +34,49 @@ final class AssistantTask {
         Siirrä väärään albumiin menneet kuvat oikeaan paikkaan tai irtokuviin. Älä muuta vanhoja albumeja muuten.
         """
         return t
+    }
+
+    /// Finds out if Claude Code is there and if the user is logged in.
+    /// "claude auth status" gives JSON with "loggedIn" and exits with 1 when the user is not logged in.
+    func check() {
+        guard readiness != .loggingIn else { return }
+        Task { @MainActor in readiness = await Self.readiness() }
+    }
+
+    @concurrent nonisolated static func readiness() async -> Readiness {
+        guard let claude = findClaude() else { return .missing }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: claude)
+        p.arguments = ["auth", "status", "--json"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return .missing }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return json?["loggedIn"] as? Bool == true ? .ready : .loggedOut
+    }
+
+    /// Starts the login of Claude Code in a Terminal window. The login opens a page in the browser.
+    /// The app then asks the status again every 2 seconds, for at most 5 minutes.
+    func logIn() {
+        guard let claude = Self.findClaude() else { readiness = .missing; return }
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("claude-kirjautuminen.command")
+        let text = "#!/bin/zsh\necho 'Kirjaudu Claudeen selaimessa. Voit sulkea tämän ikkunan, kun kirjautuminen on valmis.'\n'\(claude)' auth login --claudeai\n"
+        do {
+            try text.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        } catch { return }
+        NSWorkspace.shared.open(script)
+        readiness = .loggingIn
+        Task { @MainActor in
+            for _ in 0..<150 {
+                try? await Task.sleep(for: .seconds(2))
+                if await Self.readiness() == .ready { readiness = .ready; return }
+            }
+            readiness = .loggedOut
+        }
     }
 
     /// Starts a task. The answer of Claude shows when the task ends.
@@ -72,13 +119,15 @@ final class AssistantTask {
         store.endTask(name: "Clauden muutokset")
         let result = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any]
         let text = result?["result"] as? String ?? ""
+        // An old login gives an error. Ask the status again, so that the sheet shows the login button.
+        if status != 0 { check() }
         if cancelled { phase = .failed("Tehtävä keskeytettiin. Tehdyt muutokset voi perua komennolla Kumoa (⌘Z).") }
         else if status != 0 || result?["is_error"] as? Bool == true { phase = .failed(text.isEmpty ? err.trimmingCharacters(in: .whitespacesAndNewlines) : text) }
         else { phase = .done(text) }
     }
 
     /// Finds the claude command. The app gets no PATH of the shell, so ask the login shell and look in the usual places.
-    static func findClaude() -> String? {
+    nonisolated static func findClaude() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let usual = ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
         if let found = usual.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) { return found }
@@ -106,6 +155,31 @@ struct AssistantSheet: View {
             Text("Claude katsoo kuvat ja muuttaa lajittelua. Kaikki tehtävän muutokset voi perua yhdellä komennolla Kumoa (⌘Z).")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            switch task.readiness {
+            case .checking:
+                HStack { ProgressView().controlSize(.small); Text("Tarkistetaan Claude Codea…") }
+            case .missing:
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Claude Code ei ole asennettu tähän Maciin.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("Asenna se ja avaa sitten tämä ikkuna uudelleen.")
+                    Link("Claude Coden asennusohje", destination: URL(string: "https://code.claude.com/docs/en/setup")!)
+                }
+            case .loggedOut:
+                HStack {
+                    Label("Kirjaudu Claudeen, jotta Claude voi tehdä tehtäviä.", systemImage: "person.crop.circle.badge.exclamationmark")
+                    Spacer()
+                    Button("Kirjaudu Claudeen") { task.logIn() }
+                }
+            case .loggingIn:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Kirjaudu selaimessa. Tämä ikkuna huomaa kirjautumisen itse.")
+                    Spacer()
+                    Button("Kirjaudu uudelleen") { task.logIn() }
+                }
+            case .ready:
+                EmptyView()
+            }
             TextEditor(text: $text)
                 .font(.body)
                 .frame(minHeight: 120)
@@ -128,12 +202,13 @@ struct AssistantSheet: View {
                     Button("Sulje", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                     Button("Aloita") { task.start(text) }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || task.readiness != .ready)
                 }
             }
         }
         .padding(20)
         .frame(width: 560)
         .interactiveDismissDisabled(task.running)
+        .onAppear { task.check() }
     }
 }
