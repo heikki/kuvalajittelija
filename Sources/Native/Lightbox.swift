@@ -35,13 +35,8 @@ struct Lightbox: View {
     /// The open flight starts from the zoom that the time line read at the click.
     @State private var restZoom: CGFloat?
     @FocusState private var focused: Bool
-    /// The zoom of the photo over its fit size. One is the fit size. A pinch changes it.
-    @State private var zoom: CGFloat = 1
-    /// The move of the middle of the zoomed photo from the middle of the free area, in points.
-    @State private var pan: CGSize = .zero
-    /// The zoom and the move at the start of a pinch or a drag, or nil when no pinch or drag runs.
-    @State private var pinchStart: (zoom: CGFloat, pan: CGSize)?
-    @State private var dragStart: CGSize?
+    /// The zoom and the move of the photo. A pinch, a drag and a scroll change them.
+    @State private var zoomPan = ZoomPan()
     /// The full size image of the photo. It loads when the zoom goes past the pixels of the big image.
     @State private var sharp: NSImage?
     /// The photo whose full size image the lightbox asked for. The lightbox asks only once for each photo.
@@ -50,8 +45,6 @@ struct Lightbox: View {
     @State private var area: CGRect = .zero
     /// The monitor of the scroll events. A scroll with two fingers moves the zoomed photo.
     @State private var scrollMonitor: Any?
-
-    static let maxZoom: CGFloat = 8
 
     var body: some View {
         if let photo = ui.lightbox {
@@ -80,21 +73,16 @@ struct Lightbox: View {
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: open ? 0 : 6))
                 // The zoom grows the photo around the middle of its fit frame. The pan then moves it.
-                .scaleEffect(zoom)
-                .offset(pan)
+                .scaleEffect(zoomPan.zoom)
+                .offset(zoomPan.pan)
                 .position(x: r.midX, y: r.midY)
                 // A click on the photo closes the lightbox. A click on a zoomed photo does nothing, because it is often the start of a drag.
-                .onTapGesture { if !moving, zoom == 1 { close() } }
+                .onTapGesture { if !moving, !zoomPan.isZoomed { close() } }
                 // A drag with the mouse moves the zoomed photo.
                 .gesture(
                     DragGesture(minimumDistance: 2)
-                        .onChanged { v in
-                            guard zoom > 1 else { return }
-                            let s = dragStart ?? pan
-                            dragStart = s
-                            pan = clamp(CGSize(width: s.width + v.translation.width, height: s.height + v.translation.height), zoom: zoom, fit: end)
-                        }
-                        .onEnded { _ in dragStart = nil }
+                        .onChanged { v in zoomPan.drag(by: v.translation, fit: end, area: area) }
+                        .onEnded { _ in zoomPan.endDrag() }
                 )
                 // The same menu as on the small photo. The lightbox stays on the photo after a move.
                 .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui, close: close) }
@@ -157,28 +145,12 @@ struct Lightbox: View {
                 MagnifyGesture()
                     .onChanged { v in
                         guard open, !moving else { return }
-                        let s = pinchStart ?? (zoom, pan)
-                        pinchStart = s
-                        let z = min(Self.maxZoom * 1.15, max(0.5, s.zoom * v.magnification))
-                        let q = CGPoint(x: v.startLocation.x + area.minX - end.midX, y: v.startLocation.y + area.minY - end.midY)
-                        // The point of the photo under the fingers stays under the fingers.
-                        zoom = z
-                        pan = CGSize(width: q.x - (q.x - s.pan.width) * z / s.zoom, height: q.y - (q.y - s.pan.height) * z / s.zoom)
+                        let point = CGPoint(x: v.startLocation.x + area.minX, y: v.startLocation.y + area.minY)
+                        zoomPan.pinch(by: v.magnification, at: point, fit: end)
                         loadSharp(photo, shown: image, fit: end)
                     }
                     .onEnded { _ in
-                        pinchStart = nil
-                        withAnimation(.spring(duration: 0.3, bounce: 0)) {
-                            if zoom <= 1 {
-                                zoom = 1
-                                pan = .zero
-                            } else {
-                                let z = min(zoom, Self.maxZoom)
-                                // A zoom over the largest zoom springs back around the middle of the view.
-                                pan = clamp(CGSize(width: pan.width * z / zoom, height: pan.height * z / zoom), zoom: z, fit: end)
-                                zoom = z
-                            }
-                        }
+                        withAnimation(.spring(duration: 0.3, bounce: 0)) { zoomPan.endPinch(fit: end, area: area) }
                     }
             )
             .focusable()
@@ -223,26 +195,9 @@ struct Lightbox: View {
 
     // MARK: Zoom
 
-    /// The pan that keeps the zoomed photo in the lightbox. A photo that is larger than the lightbox covers it with no gaps.
-    /// A photo that is smaller than the lightbox stays in it.
-    func clamp(_ p: CGSize, zoom z: CGFloat, fit: CGRect) -> CGSize {
-        func limit(_ v: CGFloat, _ mid: CGFloat, _ length: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
-            // The limits of the middle of the photo.
-            let a = lo + length / 2 - mid, b = hi - length / 2 - mid
-            return min(max(a, b), max(min(a, b), v))
-        }
-        return CGSize(width: limit(p.width, fit.midX, fit.width * z, area.minX, area.maxX),
-                      height: limit(p.height, fit.midY, fit.height * z, area.minY, area.maxY))
-    }
-
     /// Shows the photo at the fit size at once.
     func resetZoom() {
-        withoutAnimation {
-            zoom = 1
-            pan = .zero
-            pinchStart = nil
-            dragStart = nil
-        }
+        withoutAnimation { zoomPan.reset() }
     }
 
     /// Loads the full size image when the zoomed photo needs more pixels than the shown image has.
@@ -251,7 +206,7 @@ struct Lightbox: View {
         guard sharp == nil, sharpAsked != photo, let shown else { return }
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let pixels = shown.representations.map { CGFloat($0.pixelsWide) }.max() ?? shown.size.width
-        guard fit.width * zoom * scale > pixels * 1.1 else { return }
+        guard fit.width * zoomPan.zoom * scale > pixels * 1.1 else { return }
         sharpAsked = photo
         Task {
             let image = await images.full(photo)
@@ -265,12 +220,12 @@ struct Lightbox: View {
     func watchScroll() {
         stopScroll()
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard ui.lightbox != nil, open, !moving, zoom > 1, pinchStart == nil else { return event }
+            guard ui.lightbox != nil, open, !moving, zoomPan.isZoomed, zoomPan.pinchStart == nil else { return event }
             // A wheel gives lines. A trackpad gives points.
             let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
             let fit = Self.fit((sharp ?? big ?? images.anyCached(ui.lightbox!))?.size ?? CGSize(width: 3, height: 2), in: box)
             withoutAnimation {
-                pan = clamp(CGSize(width: pan.width + event.scrollingDeltaX * k, height: pan.height + event.scrollingDeltaY * k), zoom: zoom, fit: fit)
+                zoomPan.move(by: CGSize(width: event.scrollingDeltaX * k, height: event.scrollingDeltaY * k), fit: fit, area: area)
             }
             return nil
         }
@@ -290,14 +245,9 @@ struct Lightbox: View {
             finish()
             return
         }
-        if zoom != 1 || pan != .zero {
+        if !zoomPan.isAtFit {
             // Go back to the fit size first, quickly. The close flight then starts from the fit frame.
-            pinchStart = nil
-            dragStart = nil
-            withAnimation(.easeOut(duration: 0.15)) {
-                zoom = 1
-                pan = .zero
-            }
+            withAnimation(.easeOut(duration: 0.15)) { zoomPan.reset() }
             Task {
                 try? await Task.sleep(for: .seconds(0.16))
                 if ui.lightbox == photo { flyOut(photo) }
@@ -365,19 +315,8 @@ struct Lightbox: View {
         return t
     }
 
-    /// The year of the photo. An album gives its year. A loose photo gives the year of the user, of its caption, or an estimate.
-    func year(_ photo: String) -> String {
-        let sorting = store.sorting
-        let place = sorting.place(of: photo)
-        if place != loosePlace, let album = sorting.album(place) {
-            return sorting.yearLabel(of: place, photos: album.photos).text
-        } else if let y = store.state.years[photo] {
-            return String(y)
-        } else if let d = sorting.captionDate(of: photo) {
-            return d.text
-        }
-        return "n. \(sorting.estimate(photo))"
-    }
+    /// The year of the photo, for example "1968" or "n. 1975".
+    func year(_ photo: String) -> String { store.sorting.yearLabel(ofPhoto: photo) }
 
     /// The caption of the photo in quotes, or nil when it has none or when it is only the year.
     func photoCaption(_ photo: String) -> String? {
@@ -437,113 +376,5 @@ struct Lightbox: View {
         }
         if j != i { ui.go(to: seq[j], repeated: repeated) }
         return true
-    }
-}
-
-/// A search field and a list of albums. The choice moves the photo to that album, to a new album or to the loose photos.
-struct MovePicker: View {
-    let photo: String
-    let store: Store
-    let done: () -> Void
-    @Environment(\.textScale) private var scale
-    @State private var query = ""
-    @FocusState private var focused: Bool
-
-    /// The place where a choice puts the photo.
-    enum Destination: Hashable {
-        case album(String)
-        case newAlbum(String)
-        case decade(Int)
-        case loose
-    }
-
-    struct Option: Identifiable {
-        let id: Destination
-        let text: String
-    }
-
-    var options: [Option] {
-        let sorting = store.sorting
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var list = sorting.sortedAlbums().map { a -> Option in
-            let year = sorting.yearLabel(of: a.key, photos: a.photos).text
-            return Option(id: .album(a.key), text: "\(year) · \(sorting.name(of: a.key)) (\(a.photos.count))")
-        }
-        if !q.isEmpty {
-            list = list.filter { $0.text.localizedCaseInsensitiveContains(q) }
-            // A decade, for example "1950", "50" or "50-luku", gives the loose photos of that decade first.
-            if let d = Self.decade(q) { list.insert(Option(id: .decade(d), text: "\(d)-luvun irtokuvat"), at: 0) }
-            list.append(Option(id: .newAlbum(q), text: "Uusi albumi: \(q)"))
-        }
-        list.append(Option(id: .loose, text: "Ei albumia (irtokuva)"))
-        return list
-    }
-
-    var body: some View {
-        let place = store.sorting.place(of: photo)
-        let now: Destination = place == loosePlace ? .loose : .album(place)
-        VStack(spacing: 6) {
-            TextField("Hae albumia, esim. rippi", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .font(.scaled(16, .regular, scale))
-                .focused($focused)
-                .onAppear { focused = true }
-                // Tab does not move the focus out of the lightbox.
-                .onKeyPress(.tab, phases: [.down, .repeat]) { _ in .handled }
-                .onSubmit { if let first = options.first { choose(first.id) } }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(options) { o in
-                        Button { choose(o.id) } label: {
-                            Text(o.text)
-                                .font(.scaled(13, .regular, scale))
-                                .fontWeight(o.id == now ? .bold : .regular)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(4)
-            }
-            .frame(maxHeight: 260)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.page))
-        }
-    }
-
-    /// Reads a decade from a search text: "1950", "195", "50", "50-luku" or "1950-luku".
-    static func decade(_ q: String) -> Int? {
-        let digits = q.prefix { $0.isASCII && $0.isNumber }
-        var rest = q.dropFirst(digits.count).lowercased()
-        if rest.hasPrefix("-") { rest.removeFirst() }
-        guard (2...4).contains(digits.count), ["", "luku", "l", "l.", "s"].contains(rest), var n = Int(digits) else { return nil }
-        switch digits.count {
-        case 2: n = n < 30 ? 2000 + n : 1900 + n
-        case 3: n *= 10
-        default: break
-        }
-        guard n % 10 == 0, (1850...2090).contains(n) else { return nil }
-        return n
-    }
-
-    func choose(_ destination: Destination) {
-        switch destination {
-        case .album(let key):
-            store.add([photo], to: key)
-        case .newAlbum(let name):
-            // A new album of an earlier choice has the key "new:" + the name. The photo goes to that album.
-            if store.sorting.album(newAlbumPrefix + name) != nil {
-                store.add([photo], to: newAlbumPrefix + name)
-            } else {
-                store.newAlbum([photo], name: name)
-            }
-        case .decade(let d):
-            store.move([photo], toDecade: d)
-        case .loose:
-            store.removeFromAlbum([photo])
-        }
-        done()
     }
 }

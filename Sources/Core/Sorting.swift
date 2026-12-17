@@ -181,6 +181,19 @@ struct Sorting {
         state.albums[key]?.userYearText ?? captionDate(ofAlbum: photos)?.text ?? ""
     }
 
+    /// The year of a photo as the views show it, for example "1968" or "n. 1975".
+    /// A photo in an album gives the label of the album.
+    /// A loose photo gives the year of the user, the date of its caption, or the estimate.
+    func yearLabel(ofPhoto photo: String) -> String {
+        let place = place(of: photo)
+        if place != loosePlace, let album = album(place) {
+            return yearLabel(of: place, photos: album.photos).text
+        }
+        if let y = state.years[photo] { return String(y) }
+        if let d = captionDate(of: photo) { return d.text }
+        return "n. \(estimate(photo))"
+    }
+
     /// The year of an album as the views show it: the year text, or the estimate, for example "n. 1975".
     /// isEstimate is true when the label is only the estimate.
     func yearLabel(of key: String, photos: [String]) -> (text: String, isEstimate: Bool) {
@@ -189,6 +202,22 @@ struct Sorting {
     }
 
     static func decade(_ year: Int) -> Int { Int((Double(year) / 10).rounded(.down)) * 10 }
+
+    /// Reads a decade from a search text: "1950", "195", "50", "50-luku" or "1950-luku".
+    /// Returns nil when the text is not a decade.
+    static func decade(searching q: String) -> Int? {
+        let digits = q.prefix { $0.isASCII && $0.isNumber }
+        var rest = q.dropFirst(digits.count).lowercased()
+        if rest.hasPrefix("-") { rest.removeFirst() }
+        guard (2...4).contains(digits.count), ["", "luku", "l", "l.", "s"].contains(rest), var n = Int(digits) else { return nil }
+        switch digits.count {
+        case 2: n = n < 30 ? 2000 + n : 1900 + n
+        case 3: n *= 10
+        default: break
+        }
+        guard n % 10 == 0, (1850...2090).contains(n) else { return nil }
+        return n
+    }
 
     /// The print type that most photos have. A tie goes to the first type.
     static func mainType(_ photos: [String], _ types: [String: PrintType]) -> String {
