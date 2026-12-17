@@ -91,53 +91,69 @@ let albumDragPrefix = "album:"
 
 /// The name of an open album. The name is a text, so that a right-click shows the menu of the album.
 /// A click on the name or the menu item "Nimeä uudelleen" puts the name in edit.
-/// Return, or a click outside the field, keeps the name. Escape cancels the edit.
 struct NameField: View {
     @Environment(\.textScale) private var scale
     let key: String
     let store: Store
     let ui: TimelineState
+
+    var body: some View {
+        InlineEdit(placeholder: "Albumin nimi", text: { store.sorting.name(of: key) },
+                   save: { store.rename(album: key, to: $0) }) { begin in
+            Text(store.sorting.name(of: key))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { begin(true) }
+                .onAppear { if ui.renaming == key { ui.renaming = nil; begin(false) } }
+                .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; begin(false) } }
+        }
+        .font(.scaled(16, .semibold, scale))
+    }
+}
+
+/// A view that changes to a text field for an edit. The label starts the edit.
+/// Return, or a click outside the field, saves the text. Escape cancels the edit.
+/// The edit has the look of a text field with a focus ring, so that it differs from the label.
+struct InlineEdit<Label: View>: View {
+    let placeholder: String
+    var width: CGFloat? = nil
+    /// The text at the start of the edit.
+    let text: () -> String
+    /// Saves the text at the end of the edit.
+    let save: (String) -> Void
+    /// The view outside the edit. It gets the function that starts the edit.
+    /// With true, the caret goes to the place of the click. With false, it goes to the end of the text.
+    @ViewBuilder let label: (_ begin: @escaping (_ atClick: Bool) -> Void) -> Label
     @State private var editing = false
-    @State private var text = ""
-    /// The place of the click that started the edit, on the screen. The caret goes to that place.
+    @State private var draft = ""
+    /// The place of the click that started the edit, on the screen.
     @State private var click: NSPoint?
     @FocusState private var focused: Bool
 
     var body: some View {
-        Group {
-            if editing {
-                // The edit has the look of a text field with a focus ring, so that it differs from the plain name.
-                TextField("Albumin nimi", text: $text)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focused)
-                    .onAppear { focused = true; FieldEdit.placeCaret(at: click) }
-                    .onSubmit(save)
-                    .onChange(of: focused) { _, now in if !now { save() } }
-                    .onExitCommand { editing = false }
-                    .endEditOnOutsideClick { focused = false }
-            } else {
-                Text(store.sorting.name(of: key))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { click = NSEvent.mouseLocation; edit() }
+        if editing {
+            TextField(placeholder, text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: width)
+                .focused($focused)
+                .onAppear { focused = true; FieldEdit.placeCaret(at: click) }
+                .onSubmit(end)
+                .onChange(of: focused) { _, now in if !now { end() } }
+                .onExitCommand { editing = false }
+                .endEditOnOutsideClick { focused = false }
+        } else {
+            label { atClick in
+                click = atClick ? NSEvent.mouseLocation : nil
+                draft = text()
+                editing = true
             }
         }
-        .font(.scaled(16, .semibold, scale))
-        .onAppear { if ui.renaming == key { ui.renaming = nil; click = nil; edit() } }
-        .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; click = nil; edit() } }
     }
 
-    func edit() {
-        text = store.sorting.name(of: key)
-        editing = true
-    }
-
-    func save() {
+    private func end() {
         guard editing else { return }
         editing = false
-        let n = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n != store.sorting.name(of: key) else { return }
-        store.rename(album: key, to: n)
+        save(draft)
     }
 }
 
@@ -201,14 +217,10 @@ private struct OutsideClick: ViewModifier {
 }
 
 /// The year of an open album as a button. A click puts the year in edit, for example "24.6.1976" or "n. 1977".
+/// A text with no possible year gives a beep.
 struct YearField: View {
-    @Environment(\.textScale) private var scale
     let album: Album
     let store: Store
-    @State private var editing = false
-    @State private var text = ""
-    @State private var click: NSPoint?
-    @FocusState private var focused: Bool
 
     /// The year text of an album, or the estimate when the user gave no year.
     static func label(_ album: Album, _ sorting: Sorting) -> String {
@@ -217,30 +229,12 @@ struct YearField: View {
     }
 
     var body: some View {
-        if editing {
-            TextField("24.6.1976 tai n. 1977", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 150)
-                .focused($focused)
-                .onAppear { focused = true; FieldEdit.placeCaret(at: click) }
-                .onSubmit { save() }
-                .onChange(of: focused) { _, now in if !now { save() } }
-                .onExitCommand { editing = false }
-                .endEditOnOutsideClick { focused = false }
-        } else {
-            Button(Self.label(album, store.sorting)) {
-                click = NSEvent.mouseLocation
-                text = store.state.albums[album.key]?.userYearText ?? ""
-                editing = true
-            }
-            .buttonStyle(.borderless)
-            .help("Muuta vuotta")
+        InlineEdit(placeholder: "24.6.1976 tai n. 1977", width: 150,
+                   text: { store.state.albums[album.key]?.userYearText ?? "" },
+                   save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) { begin in
+            Button(Self.label(album, store.sorting)) { begin(true) }
+                .buttonStyle(.borderless)
+                .help("Muuta vuotta")
         }
-    }
-
-    func save() {
-        guard editing else { return }
-        editing = false
-        if !store.setYear(album: album.key, from: text) { NSSound.beep() }
     }
 }
