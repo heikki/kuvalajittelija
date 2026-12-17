@@ -825,3 +825,42 @@ func sampleData() -> PhotoData {
         #expect(store.sorting.albums.map(\.key).contains("c1"))
     }
 }
+
+@Suite struct Changes {
+    @Test func readsTheChanges() throws {
+        #expect(try Change(json: ["op": "rename", "album": "a1", "name": "Juhannus"]) == .rename(album: "a1", name: "Juhannus"))
+        #expect(throws: ChangeError.missing("name")) { try Change(json: ["op": "rename", "album": "a1"]) }
+        #expect(throws: ChangeError.unknownOperation("delete")) { try Change(json: ["op": "delete"]) }
+    }
+
+    @Test func allChangesAreOneUndoStep() throws {
+        let (store, undo) = try Undo().store()
+        let before = store.state
+        let made = try store.apply([
+            .rename(album: "a1", name: "Juhannus"),
+            .setYear(album: "a1", year: "n. 1968"),
+            .merge(source: "b1", target: "a1", name: nil),
+            .newAlbum(photos: ["s1"], name: "Joulu"),
+            .move(photos: ["s2"], album: "new:Joulu"),
+        ], name: "Clauden muutokset")
+        #expect(made == ["new:Joulu"])
+        #expect(store.sorting.name(of: "a1") == "Juhannus")
+        #expect(store.photos(in: .album("a1")) == ["a1", "a2", "a3", "b1", "b2"])
+        #expect(store.photos(in: .album("new:Joulu")) == ["s1", "s2"])
+        #expect(undo.undoActionName == "Clauden muutokset")
+        undo.undo()
+        #expect(store.state == before)
+    }
+
+    @Test func aWrongChangeMakesNoChange() throws {
+        let (store, _) = try Undo().store()
+        let before = store.state
+        #expect(throws: ChangeError.unknownAlbum("x")) {
+            try store.apply([.rename(album: "a1", name: "Juhannus"), .merge(source: "x", target: "a1", name: nil)], name: "Clauden muutokset")
+        }
+        #expect(throws: ChangeError.badYear("joskus")) {
+            try store.apply([.setYear(album: "a1", year: "joskus")], name: "Clauden muutokset")
+        }
+        #expect(store.state == before)
+    }
+}
