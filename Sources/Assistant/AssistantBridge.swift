@@ -45,7 +45,7 @@ nonisolated enum AssistantBridge {
 
     /// Copies the input to the socket and the socket to the output until one side closes.
     private static func pipe(_ c: NWConnection) -> Never {
-        func receive() {
+        @Sendable func receive() {
             c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, done, error in
                 if let data, !data.isEmpty { FileHandle.standardOutput.write(data) }
                 if done || error != nil { exit(0) }
