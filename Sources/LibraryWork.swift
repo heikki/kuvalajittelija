@@ -20,7 +20,7 @@ extension AppModel {
     }
 
     /// The albums of the current project. The import sheet selects them at the start.
-    var sourceAlbums: Set<String> { Set(project.data()?["sources"] as? [String] ?? []) }
+    var sourceAlbums: Set<String> { Set(project.data()?.sources ?? []) }
 
     /// Sample albums for the picture of the import sheet. The albums in the export folder do not show.
     static func sampleAlbums() -> [Library.Album] {
@@ -75,16 +75,17 @@ extension AppModel {
         let info = await read(scan.assets)
         var ids = current == nil ? [:] : project.ids
         for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
-        var data: [String: Any] = current == nil ? [:] : project.data() ?? [:]
+        var data = current == nil ? PhotoData() : project.data() ?? PhotoData()
         info.put(into: &data, names: scan.names)
-        data["title"] = albums.map(\.title).joined(separator: ", ")
-        data["albums"] = scan.albums
-        data["sources"] = albums.map(\.id); data["synced"] = Date().timeIntervalSince1970
+        data.title = albums.map(\.title).joined(separator: ", ")
+        data.albums = scan.albums
+        data.sources = albums.map(\.id)
+        data.synced = Date().timeIntervalSince1970
         await status("Ryhmitellään…")
         let settings = GroupingSettings.read(from: project.folder)
         var result = ImportResult(files: Project.Files(data: nil, ids: ids))
         if let current {
-            let known = Set((data["groups"] as? [[String]] ?? []).flatMap { $0 } + (data["single"] as? [String] ?? []))
+            let known = Set(data.groups.flatMap { $0 } + data.single)
             var byName: [String: Features] = [:]
             for (i, n) in scan.names.enumerated() { if let f = info.features[i] { byName[n] = f } }
             let fresh = scan.names.filter { !known.contains($0) }
@@ -102,11 +103,11 @@ extension AppModel {
             let (groups, single) = await Grouping.groups(ok.map { info.features[$0]! }, settings: settings)
             let byIndex = { (list: [Int]) in list.map { scan.names[ok[$0]] }.sorted() }
             let gs = groups.map(byIndex)
-            data["groups"] = gs
-            data["single"] = byIndex(single)
-            data["names"] = gs.indices.map { "Ryhmä \($0 + 1)" }
+            data.groups = gs
+            data.single = byIndex(single)
+            data.names = gs.indices.map { "Ryhmä \($0 + 1)" }
         }
-        result.files.data = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+        result.files.data = data.file
         return result
     }
 
@@ -137,18 +138,18 @@ extension AppModel {
     @concurrent nonisolated func runSync() async -> Bool {
         let start = Date()
         guard var data = project.data() else { return false }
-        var sources = data["sources"] as? [String] ?? []
+        var sources = data.sources
         if sources.isEmpty {
             // A project from before this version names its albums only in the title.
-            let titles = Set((data["albums"] as? [String: [String]] ?? [:]).values.flatMap { $0 })
+            let titles = Set(data.albums.values.flatMap { $0 })
             sources = Library.albums().filter { titles.contains($0.title) }.map(\.id)
         }
         guard !sources.isEmpty else { return false }
         await status("Tarkistetaan albumeja…")
         let scan = SourceScan(albums: sources)
         guard !scan.assets.isEmpty else { return false }
-        var single = data["single"] as? [String] ?? []
-        let known = Set((data["groups"] as? [[String]] ?? []).flatMap { $0 } + single)
+        var single = data.single
+        let known = Set(data.groups.flatMap { $0 } + single)
         let fresh = scan.assets.indices.filter { !known.contains(scan.names[$0]) }
         let freshNames = fresh.map { scan.names[$0] }
         let info = await read(fresh.map { scan.assets[$0] })
@@ -160,7 +161,7 @@ extension AppModel {
         // Thus an empty caption in Photos removes the caption only when the file has no caption too.
         // Photos can give no caption for a photo that it imported without the caption, and then the file has the correct text.
         // The file is read only for a photo that has no caption in Photos but has a caption in the project.
-        var cap = data["cap"] as? [String: String] ?? [:]
+        var cap = data.captions
         let isFresh = Set(fresh)
         var captionChanges = 0
         var fileCheck: [Int] = []
@@ -183,11 +184,15 @@ extension AppModel {
         NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
               scan.assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
         let gone = known.subtracting(scan.photos).sorted()
-        if gone != (data["gone"] as? [String] ?? []) { changed = true }
+        if gone != data.gone { changed = true }
         var ids = project.ids
         for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
-        data["single"] = single.sorted(); data["gone"] = gone; data["cap"] = cap; data["albums"] = scan.albums
-        data["sources"] = sources; data["synced"] = Date().timeIntervalSince1970
+        data.single = single.sorted()
+        data.gone = gone
+        data.captions = cap
+        data.albums = scan.albums
+        data.sources = sources
+        data.synced = Date().timeIntervalSince1970
         project.save(data: data, ids: ids)
         return changed
     }
@@ -271,22 +276,24 @@ nonisolated struct PhotoInfo: Sendable {
 
     /// Puts the print type, the tags and the caption of each photo in the photo data of data.json.
     /// The names are the names of the photos, in the order of the info.
-    func put(into data: inout [String: Any], names: [String]) {
-        var type = data["type"] as? [String: Any] ?? [:]
-        var tagMap = data["tags"] as? [String: Any] ?? [:]
-        var captions = data["cap"] as? [String: String] ?? [:]
+    func put(into data: inout PhotoData, names: [String]) {
+        var types: [String: PrintType] = [:]
+        var tagMap = data.tags
+        var captions = data.captions
         for (i, n) in names.enumerated() {
-            if let f = features[i] { type[n] = Self.type(f) }
+            if let f = features[i] { types[n] = Self.type(f) }
             if !tags[i].isEmpty { tagMap[n] = tags[i] }
             if let c = self.captions[i] { captions[n] = c }
         }
-        data["type"] = type; data["tags"] = tagMap; data["cap"] = captions
+        data.addTypes(types)
+        data.tags = tagMap
+        data.captions = captions
     }
 
-    /// The print type of a photo in the form of data.json: the long side, the short side, the colour and the corners.
-    static func type(_ f: Features) -> [Any] {
+    /// The print type of a photo: the sides in whole millimetres, the colour and the corners.
+    static func type(_ f: Features) -> PrintType {
         let corner = f.cornerType.map { $0 == 1 ? "pyöreät kulmat" : "suorat kulmat" } ?? ""
-        return [Int(f.widthMM.rounded()), Int(f.heightMM.rounded()), f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corner]
+        return PrintType(long: f.widthMM.rounded(), short: f.heightMM.rounded(), colour: f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corners: corner)
     }
 }
 

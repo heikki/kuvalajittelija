@@ -828,14 +828,47 @@ func sampleData() -> PhotoData {
 
 @Suite struct Imports {
     @Test func mergeWritesThePhotoData() {
-        var data: [String: Any] = ["groups": [["a1", "a2"]], "names": ["Ryhmä 1"], "single": ["s1"], "title": "Albumi"]
+        var data = PhotoData(json: ["groups": [["a1", "a2"]], "names": ["Ryhmä 1"], "single": ["s1"], "title": "Albumi"])
         let merge = ImportMerge(joins: ["n4": "a1"], groups: [["n1", "n2"]], single: ["n3"])
         merge.write(into: &data, seen: ["a1", "a2", "n1", "n2", "n3", "n4"])
-        #expect(data["groups"] as? [[String]] == [["a1", "a2"], ["n1", "n2"]])
-        #expect(data["names"] as? [String] == ["Ryhmä 1", "Ryhmä 2"])
-        #expect(data["single"] as? [String] == ["n3", "n4", "s1"])
-        #expect(data["gone"] as? [String] == ["s1"])
-        #expect(data["title"] as? String == "Albumi")
+        #expect(data.groups == [["a1", "a2"], ["n1", "n2"]])
+        #expect(data.names == ["Ryhmä 1", "Ryhmä 2"])
+        #expect(data.single == ["n3", "n4", "s1"])
+        #expect(data.gone == ["s1"])
+        #expect(data.json["title"] == "Albumi")
+        #expect(data.json["gone"] == ["s1"])
+    }
+
+    @Test func photoDataKeepsTheFile() throws {
+        let text = #"{"cap":{"b1":"Häät 1953"},"extra":{"x":[1,2.5,true,null]},"single":["s1"],"type":{"a1":[88,125,"värikuva"],"bad":[1]}}"#
+        var data = try #require(PhotoData(file: Data(text.utf8)))
+        #expect(data.types["a1"] == PrintType(long: 88, short: 125, colour: "värikuva"))
+        #expect(data.types["bad"] == nil)
+        // A file that does not change is written back in the same form.
+        #expect(String(decoding: try #require(data.file), as: UTF8.self) == text)
+        data.addTypes(["s1": PrintType(long: 60, short: 60, colour: "mustavalkoinen", corners: "suorat kulmat")])
+        data.synced = 12.5
+        let again = try #require(PhotoData(file: try #require(data.file)))
+        #expect(again.types["s1"]?.corners == "suorat kulmat")
+        #expect(again.types["a1"] == data.types["a1"])
+        #expect(again.json["extra"] == data.json["extra"])
+        #expect(again.synced == 12.5)
+        #expect(again.json["type"]?["a1"] == [88, 125, "värikuva"])
+    }
+
+    @Test func stateDocumentsReadTheirValues() {
+        var info = AlbumInfo(name: "Juhannus")
+        _ = info.setYear(from: "n. 24.6.1968")
+        info.order = ["a2", "a1"]
+        let state = UserState(json: [
+            "groups": ["a1": info.json(key: "a1", at: "now"), "x": "not an object"],
+            "moves": ["s1": ["to": "a1"], "s2": ["to": ""]],
+            "years": ["s1": ["year": 1961], "s2": ["year": "1972"], "s3": ["year": 0]],
+        ])
+        #expect(state.albums == ["a1": info])
+        #expect(state.moves == ["s1": "a1"])
+        #expect(state.years == ["s1": 1961, "s2": 1972])
+        #expect(AlbumInfo(json: ["year": 1968]).year == "1968")
     }
 
     /// The distance of two photos from a table of positions on a line. A photo without a position has no features.
