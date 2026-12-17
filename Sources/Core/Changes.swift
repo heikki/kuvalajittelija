@@ -10,23 +10,23 @@ enum Change: Equatable {
     case loose(photos: [String])
 
     /// Reads a change from its JSON form, for example {"op": "rename", "album": "IMG_0012", "name": "Juhannus 1968"}.
-    init(json: [String: Any]) throws(ChangeError) {
+    init(json: JSONValue) throws(ChangeError) {
         func text(_ key: String) throws(ChangeError) -> String {
-            guard let v = json[key] as? String, !v.trimmingCharacters(in: .whitespaces).isEmpty else { throw .missing(key) }
+            guard let v = json[key]?.string, !v.trimmingCharacters(in: .whitespaces).isEmpty else { throw .missing(key) }
             return v
         }
         func list(_ key: String) throws(ChangeError) -> [String] {
-            guard let v = json[key] as? [String], !v.isEmpty else { throw .missing(key) }
+            guard let v = json[key]?.strings, !v.isEmpty else { throw .missing(key) }
             return v
         }
-        switch json["op"] as? String {
+        switch json["op"]?.string {
         case "rename": self = .rename(album: try text("album"), name: try text("name"))
         case "set_year": self = .setYear(album: try text("album"), year: try text("year"))
-        case "merge": self = .merge(source: try text("source"), target: try text("target"), name: json["name"] as? String)
+        case "merge": self = .merge(source: try text("source"), target: try text("target"), name: json["name"]?.string)
         case "move": self = .move(photos: try list("photos"), album: try text("album"))
         case "new_album": self = .newAlbum(photos: try list("photos"), name: try text("name"))
         case "loose": self = .loose(photos: try list("photos"))
-        default: throw .unknownOperation(json["op"] as? String ?? "")
+        default: throw .unknownOperation(json["op"]?.string ?? "")
         }
     }
 }

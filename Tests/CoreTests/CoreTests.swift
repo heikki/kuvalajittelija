@@ -1004,3 +1004,34 @@ func sampleData() -> PhotoData {
         #expect(ZoomPan.clamp(CGSize(width: 500, height: 0), zoom: 1, fit: fit, area: area) == CGSize(width: 100, height: 0))
     }
 }
+
+@Suite struct MCPMessages {
+    @Test func readsTheHeadAndTheArgumentsOfACall() throws {
+        let line = Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"move","arguments":{"changes":[{"op":"loose","photos":["s1"]}]}}}"#.utf8)
+        let head = try JSONDecoder().decode(MCP.Head.self, from: line)
+        #expect(head.id == .number(7) && head.method == "tools/call")
+        let call = try #require(try JSONDecoder().decode(MCP.Request<MCP.CallParams>.self, from: line).params)
+        #expect(call.name == "move")
+        let change = try #require(call.arguments?["changes"].flatMap { if case .array(let a) = $0 { a.first } else { nil } })
+        #expect(try Change(json: change) == .loose(photos: ["s1"]))
+        let note = try JSONDecoder().decode(MCP.Head.self, from: Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+        #expect(note.id == nil)
+        #expect(try JSONDecoder().decode(MCP.Head.self, from: Data(#"{"id":"a","method":"ping"}"#.utf8)).id == .text("a"))
+    }
+
+    @Test func writesAnswersAsOneLine() throws {
+        let d = try #require(MCP.line(MCP.Response(id: .text("x"), result: MCP.ToolResult.text("a/b", error: true))))
+        #expect(d.last == 0x0A && d.dropLast().firstIndex(of: 0x0A) == nil)
+        let json = try JSONDecoder().decode(JSONValue.self, from: d)
+        #expect(json["jsonrpc"] == "2.0" && json["id"] == "x")
+        #expect(json["result"]?["isError"] == true)
+        #expect(json["result"]?["content"] == [["type": "text", "text": "a/b"]])
+        let error = try JSONDecoder().decode(JSONValue.self, from: try #require(MCP.line(MCP.ErrorResponse.unknownMethod("x", id: .number(1)))))
+        #expect(error["error"]?["code"] == -32601 && error["id"] == 1)
+    }
+
+    @Test func changesNeedTexts() {
+        #expect(throws: ChangeError.missing("photos")) { try Change(json: ["op": "loose", "photos": ["s1", 2]]) }
+        #expect(throws: ChangeError.missing("album")) { try Change(json: ["op": "move", "photos": ["s1"], "album": 3]) }
+    }
+}
