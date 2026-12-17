@@ -12,6 +12,8 @@ nonisolated struct Features: Sendable {
     let chroma: Double
     let tone: (Double, Double, Double)
     let cornerMM: Double
+    /// The time of the scan in seconds, if Photos has it.
+    var created: Double?
 
     /// 1 for round corners, 0 for square corners, nil when the corner is not clear.
     var cornerType: Int? {
@@ -26,7 +28,7 @@ nonisolated enum Grouping {
     static let dpi = 1200.0
 
     /// Finds the features of a photo from a small image and the pixel size of the full scan.
-    static func features(_ img: CGImage, pixelWidth: Int, pixelHeight: Int) async -> Features? {
+    static func features(_ img: CGImage, pixelWidth: Int, pixelHeight: Int, created: Date? = nil) async -> Features? {
         var req = GenerateImageFeaturePrintRequest()
         req.cropAndScaleAction = .scaleToFit
         guard let fp = try? await req.perform(on: img) else { return nil }
@@ -34,7 +36,7 @@ nonisolated enum Grouping {
         let mm = 25.4 / dpi
         let a = Double(pixelWidth) * mm, b = Double(pixelHeight) * mm
         let corner = corners(img, mmPerPixel: max(a, b) / Double(max(img.width, img.height)))
-        return Features(print: fp, widthMM: max(a, b), heightMM: min(a, b), chroma: c, tone: t, cornerMM: corner)
+        return Features(print: fp, widthMM: max(a, b), heightMM: min(a, b), chroma: c, tone: t, cornerMM: corner, created: created?.timeIntervalSince1970)
     }
 
     /// Finds the mean colour and the mean colour strength of a small copy.
@@ -77,37 +79,38 @@ nonisolated enum Grouping {
         return Double(list[1] + list[2]) / 2 * mmPerPixel * 2.squareRoot()
     }
 
-    static func distance(_ a: Features, _ b: Features) -> Double {
+    static func distance(_ a: Features, _ b: Features, _ s: GroupingSettings = GroupingSettings()) -> Double {
         // The distance of the Swift API is the square of the Euclidean distance of the old API.
         // The threshold of the groups comes from the old distance, so take the square root.
         let d = ((try? a.print.distance(to: b.print)) ?? 0).squareRoot()
         // Prints from one film come from one lab order. They have the same size to a part of a mm.
         let m = max(abs(a.widthMM - b.widthMM), abs(a.heightMM - b.heightMM))
-        var paper = max(0, m - 0.6) * 0.5
+        var paper = max(0, m - 0.6) * s.paperWeight
         if m > 3 { paper += 1.5 }
         // The lab cut the corners of one order in the same way.
         if let ca = a.cornerType, let cb = b.cornerType, ca != cb { paper += 0.5 }
         // A colour photo and a black and white photo seldom come from the same session.
-        let bw = abs(min(a.chroma, 0.15) - min(b.chroma, 0.15)) * 3
+        let bw = abs(min(a.chroma, 0.15) - min(b.chroma, 0.15)) * s.colourWeight
         let cast = abs(a.tone.0 - b.tone.0) + abs(a.tone.1 - b.tone.1) + abs(a.tone.2 - b.tone.2)
-        return d + paper + bw + cast * 0.5
+        // The user scans the photos of one session one after the other.
+        return d + paper + bw + cast * s.castWeight - s.timeBonus(a.created, b.created)
     }
 
     /// Joins the two nearest groups until the nearest pair is farther apart than the threshold.
     /// Gives the groups of two or more photos, largest first, and the photos without a group.
-    @concurrent static func groups(_ f: [Features], threshold: Double = 0.9) async -> ([[Int]], [Int]) {
-        groups(distances: await distances(f), threshold: threshold)
+    @concurrent static func groups(_ f: [Features], settings: GroupingSettings) async -> ([[Int]], [Int]) {
+        groups(distances: await distances(f, settings), threshold: settings.threshold)
     }
 
     /// Finds the distance of each pair of photos. Each task finds one row.
-    @concurrent static func distances(_ f: [Features]) async -> [[Double]] {
+    @concurrent static func distances(_ f: [Features], _ s: GroupingSettings) async -> [[Double]] {
         let n = f.count
         // The rows come back in any order.
         return await withTaskGroup(of: (Int, [Double]).self) { tasks in
             for i in 0..<n {
                 tasks.addTask {
                     var row = [Double](repeating: 0, count: n)
-                    for j in 0..<n where j != i { row[j] = distance(f[i], f[j]) }
+                    for j in 0..<n where j != i { row[j] = distance(f[i], f[j], s) }
                     return (i, row)
                 }
             }

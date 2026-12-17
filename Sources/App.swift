@@ -134,7 +134,10 @@ final class AppModel {
                 if ProcessInfo.processInfo.environment["KL_SHEET"] == "import" { importChoice = Self.sampleAlbums() }
                 snap(to: path); return
             }
-            assistant.onChanges = { [weak self] summary in self?.showNote("Claude: " + summary) }
+            assistant.onChanges = { [weak self] summary in
+                guard let self else { return }
+                showNote("Claude: " + summary)
+            }
             assistant.start()
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
             if project.exists { await startSync() }
@@ -300,6 +303,7 @@ final class AppModel {
         data["albums"] = source; data["type"] = type; data["tags"] = tagMap; data["cap"] = captions
         data["sources"] = albums.map(\.id); data["synced"] = Date().timeIntervalSince1970
         await status("Ryhmitellään…")
+        let settings = GroupingSettings.read(from: project.folder)
         var result = ImportResult(files: Project.Files(data: nil, ids: ids))
         if let current {
             var groups = data["groups"] as? [[String]] ?? []
@@ -309,9 +313,9 @@ final class AppModel {
             var byName: [String: Features] = [:]
             for i in assets.indices { if let f = features[i] { byName[names[i]] = f } }
             let fresh = names.filter { !known.contains($0) }
-            let merge = ImportMerge.place(fresh: fresh, albums: current, threshold: 0.9) { a, b in
+            let merge = ImportMerge.place(fresh: fresh, albums: current, threshold: settings.threshold) { a, b in
                 guard let fa = byName[a], let fb = byName[b] else { return nil }
-                return Grouping.distance(fa, fb)
+                return Grouping.distance(fa, fb, settings)
             }
             var number = ImportMerge.nextGroupNumber(groupNames)
             for g in merge.groups { groups.append(g); groupNames.append("Ryhmä \(number)"); number += 1 }
@@ -325,7 +329,7 @@ final class AppModel {
                 "Uusia kuvia oli \(fresh.count). \(merge.joins.count) meni olemassa oleviin albumeihin, \(inGroups) uusiin ryhmiin (\(merge.groups.count) kpl) ja \(merge.single.count) irtokuviin. Voit perua tuonnin komennolla Kumoa (⌘Z)."
         } else {
             let ok = features.indices.filter { features[$0] != nil }
-            let (groups, single) = await Grouping.groups(ok.map { features[$0]! })
+            let (groups, single) = await Grouping.groups(ok.map { features[$0]! }, settings: settings)
             let byIndex = { (list: [Int]) in list.map { names[ok[$0]] }.sorted() }
             let gs = groups.map(byIndex)
             data["groups"] = gs
@@ -353,7 +357,7 @@ final class AppModel {
             var f: Features?
             var t: [String] = []
             if let img = await Library.image(a, size: 512) {
-                f = await Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight)
+                f = await Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight, created: a.creationDate)
                 t = await Tags.of(img)
             }
             return (f, t, await Library.caption(a))

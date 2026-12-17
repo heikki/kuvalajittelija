@@ -31,6 +31,10 @@ final class AssistantServer {
         }
         l.start(queue: .main)
         listener = l
+        // Remove the socket at the end, so that Claude does not find a socket without an app.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            unlink(path)
+        }
     }
 
     private func accept(_ c: NWConnection) {
