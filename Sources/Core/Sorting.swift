@@ -140,9 +140,10 @@ struct Sorting {
 
     /// Estimates the year of a photo. The order: the year of the user, the caption, the typical year of the print type,
     /// and last the print size and colour. Prints of one size were made in one period.
-    func estimate(_ photo: String) -> Int {
+    /// Set useCaption to false to ignore the caption.
+    func estimate(_ photo: String, useCaption: Bool = true) -> Int {
         if let y = state.years[photo] { return y }
-        if let d = captionDates[photo] { return d.year }
+        if useCaption, let d = captionDates[photo] { return d.year }
         guard let t = data.types[photo] else { return 1975 }
         if let y = typeYears[t.name], y != 0 { return y }
         let l = t.long
@@ -151,13 +152,14 @@ struct Sorting {
     }
 
     /// The estimated year of an album: the median of the estimates of the photos that the grouping found.
+    /// The captions of the photos do not change the estimate of the album.
     func estimate(album key: String, photos: [String]) -> Int {
-        let v = (originals[key] ?? photos).map(estimate).sorted()
+        let v = (originals[key] ?? photos).map { estimate($0, useCaption: false) }.sorted()
         return v.isEmpty ? 1975 : v[v.count / 2]
     }
 
     /// The year of an album: the year of the user or the estimate.
-    /// An album does not take the date of a caption. Only the user gives a date to an album.
+    /// An album does not take the date or the year of a caption. Only the user gives a date to an album.
     func year(of key: String, photos: [String]) -> Int {
         state.albums[key]?.userYear ?? estimate(album: key, photos: photos)
     }
