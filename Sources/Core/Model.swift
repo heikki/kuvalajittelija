@@ -135,7 +135,7 @@ struct CaptionDate: Equatable {
 }
 
 /// Writes a number as JavaScript writes it: 52 and not 52.0.
-func jsNumber(_ value: Double) -> String {
+nonisolated func jsNumber(_ value: Double) -> String {
     value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
 }
 
@@ -146,7 +146,7 @@ nonisolated func jsLess(_ a: String, _ b: String) -> Bool {
 }
 
 /// Reads an integer as the JavaScript parseInt reads it: the digits at the start, after spaces and a sign.
-func jsParseInt(_ text: String) -> Int? {
+nonisolated func jsParseInt(_ text: String) -> Int? {
     var s = Substring(text.drop { $0.isWhitespace })
     var sign = 1
     if let c = s.first, c == "-" || c == "+" { sign = c == "-" ? -1 : 1; s = s.dropFirst() }
