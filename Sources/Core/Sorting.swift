@@ -138,21 +138,6 @@ struct Sorting {
 
     func captionDate(of photo: String) -> CaptionDate? { captionDates[photo] }
 
-    /// The date that most captions of an album give. A full date wins over a year.
-    func captionDate(ofAlbum photos: [String]) -> CaptionDate? {
-        var counts: [String: (date: CaptionDate, n: Int, first: Int)] = [:]
-        for (i, p) in photos.enumerated() {
-            guard let d = captionDates[p] else { continue }
-            counts[d.text, default: (d, 0, i)].n += 1
-        }
-        return counts.values.min { a, b in
-            if a.date.isFull != b.date.isFull { return a.date.isFull }
-            if a.n != b.n { return a.n > b.n }
-            if a.date.sort != b.date.sort { return a.date.sort < b.date.sort }
-            return a.first < b.first
-        }?.date
-    }
-
     /// Estimates the year of a photo. The order: the year of the user, the caption, the typical year of the print type,
     /// and last the print size and colour. Prints of one size were made in one period.
     func estimate(_ photo: String) -> Int {
@@ -171,14 +156,15 @@ struct Sorting {
         return v.isEmpty ? 1975 : v[v.count / 2]
     }
 
-    /// The year of an album: the year of the user, the date of the captions, or the estimate.
+    /// The year of an album: the year of the user or the estimate.
+    /// An album does not take the date of a caption. Only the user gives a date to an album.
     func year(of key: String, photos: [String]) -> Int {
-        state.albums[key]?.userYear ?? captionDate(ofAlbum: photos)?.year ?? estimate(album: key, photos: photos)
+        state.albums[key]?.userYear ?? estimate(album: key, photos: photos)
     }
 
     /// The year text of an album on the page, for example "n. 1976" or "24.6.1976". Empty when there is only an estimate.
     func yearText(of key: String, photos: [String]) -> String {
-        state.albums[key]?.userYearText ?? captionDate(ofAlbum: photos)?.text ?? ""
+        state.albums[key]?.userYearText ?? ""
     }
 
     /// The year of a photo as the views show it, for example "1968" or "n. 1975".
@@ -237,11 +223,7 @@ struct Sorting {
     /// The albums with photos in time order.
     func sortedAlbums() -> [Album] {
         func key(_ a: Album) -> Double {
-            if let info = state.albums[a.key], info.userYear != nil {
-                if let s = info.sort, s != 0 { return s }
-            } else if let c = captionDate(ofAlbum: a.photos), c.sort != 0 {
-                return c.sort
-            }
+            if let info = state.albums[a.key], info.userYear != nil, let s = info.sort, s != 0 { return s }
             return Double(year(of: a.key, photos: a.photos)) + 0.5
         }
         return albumsWithPhotos
@@ -269,13 +251,13 @@ struct Sorting {
         }
     }
 
-    /// The albums for the export to Photos, in year order. The date is the date of the user or of the captions.
+    /// The albums for the export to Photos, in year order. The date is the date of the user.
     func exportPlan() -> [ExportItem] {
         albumsWithPhotos.enumerated()
             .map { (i: $0.offset, album: $0.element, year: year(of: $0.element.key, photos: $0.element.photos)) }
             .sorted { $0.year != $1.year ? $0.year < $1.year : $0.i < $1.i }
             .map { e in
-                let date = state.albums[e.album.key]?.userDate ?? captionDate(ofAlbum: e.album.photos)?.text ?? ""
+                let date = state.albums[e.album.key]?.userDate ?? ""
                 return ExportItem(name: name(of: e.album.key), decade: decadeTitle(Self.decade(e.year)), date: date, files: e.album.photos)
             }
     }

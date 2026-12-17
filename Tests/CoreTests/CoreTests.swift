@@ -75,7 +75,8 @@ func sampleData() -> PhotoData {
     @Test func yearsComeFromCaptionsAndPrints() {
         let s = Sorting(data: sampleData(), state: UserState())
         #expect(s.year(of: "b1", photos: ["b1", "b2"]) == 1953)
-        #expect(s.yearText(of: "b1", photos: ["b1", "b2"]) == "23.5.1953")
+        // The captions give only an estimate. An album does not take the date of a caption.
+        #expect(s.yearText(of: "b1", photos: ["b1", "b2"]) == "")
         #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1975)
         #expect(s.estimate("s2") == 1978)
         #expect(s.sortedAlbums().map(\.key) == ["b1", "a1"])
@@ -93,7 +94,7 @@ func sampleData() -> PhotoData {
         let user = s.yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
         #expect(user.text == "n. 24.6.1968" && !user.isEstimate)
         let caption = s.yearLabel(of: "b1", photos: ["b1", "b2"])
-        #expect(caption.text == "23.5.1953" && !caption.isEstimate)
+        #expect(caption.text == "n. 1953" && caption.isEstimate)
         let estimate = Sorting(data: sampleData(), state: UserState()).yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
         #expect(estimate.text == "n. 1975" && estimate.isEstimate)
         #expect(s.exportPlan().first { $0.name == "Juhannus" }?.date == "24.6.1968")
@@ -165,7 +166,7 @@ func sampleData() -> PhotoData {
         #expect(t[1].years.map(\.year) == [1975])
         #expect(t[1].loose == ["s1", "s2"])
         #expect(s.exportPlan() == [
-            ExportItem(name: "Ryhmä 2", decade: "1950-luku", date: "23.5.1953", files: ["b1", "b2"]),
+            ExportItem(name: "Ryhmä 2", decade: "1950-luku", date: "", files: ["b1", "b2"]),
             ExportItem(name: "Ryhmä 1", decade: "1970-luku", date: "", files: ["a1", "a2", "a3"]),
         ])
     }
