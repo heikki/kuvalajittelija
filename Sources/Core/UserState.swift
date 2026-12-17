@@ -37,6 +37,14 @@ struct AlbumInfo: Equatable {
         return y
     }
 
+    /// The date that the user gave, for example "24.6.1976" or "1976", without the mark of an approximate year.
+    /// Nil when the user gave no possible year.
+    var userDate: String? { userYear.map { date.isEmpty ? String($0) : date } }
+
+    /// The year that the user gave as the page shows it, for example "n. 1976" or "24.6.1976".
+    /// Nil when the user gave no possible year.
+    var userYearText: String? { userDate.map { (approx ? "n. " : "") + $0 } }
+
     func json(key: String, at time: String) -> [String: Any] {
         var d: [String: Any] = ["name": name, "status": status, "note": note, "key": key, "at": time]
         if !year.isEmpty || !date.isEmpty { d["year"] = year; d["date"] = date; d["approx"] = approx }

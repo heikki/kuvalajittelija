@@ -99,7 +99,7 @@ nonisolated enum Grouping {
     /// Joins the two nearest groups until the nearest pair is farther apart than the threshold.
     /// Gives the groups of two or more photos, largest first, and the photos without a group.
     @concurrent static func groups(_ f: [Features], settings: GroupingSettings) async -> ([[Int]], [Int]) {
-        groups(distances: await distances(f, settings), threshold: settings.threshold)
+        Linkage.groups(distances: await distances(f, settings), threshold: settings.threshold)
     }
 
     /// Finds the distance of each pair of photos. Each task finds one row.
@@ -118,9 +118,5 @@ nonisolated enum Grouping {
             for await (i, row) in tasks { d[i] = row }
             return d
         }
-    }
-
-    static func groups(distances d: [[Double]], threshold: Double) -> ([[Int]], [Int]) {
-        Linkage.groups(distances: d, threshold: threshold)
     }
 }

@@ -80,6 +80,34 @@ func sampleData() -> PhotoData {
         #expect(s.sortedAlbums().map(\.key) == ["b1", "a1"])
     }
 
+    @Test func yearLabels() {
+        var state = UserState()
+        var info = AlbumInfo(name: "Juhannus")
+        _ = info.setYear(from: "n. 24.6.1968")
+        state.albums["a1"] = info
+        let s = Sorting(data: sampleData(), state: state)
+        #expect(info.userDate == "24.6.1968")
+        #expect(info.userYearText == "n. 24.6.1968")
+        #expect(AlbumInfo().userYearText == nil)
+        let user = s.yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
+        #expect(user.text == "n. 24.6.1968" && !user.isEstimate)
+        let caption = s.yearLabel(of: "b1", photos: ["b1", "b2"])
+        #expect(caption.text == "23.5.1953" && !caption.isEstimate)
+        let estimate = Sorting(data: sampleData(), state: UserState()).yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
+        #expect(estimate.text == "n. 1975" && estimate.isEstimate)
+        #expect(s.exportPlan().first { $0.name == "Juhannus" }?.date == "24.6.1968")
+    }
+
+    @Test func albumsByKeyAndName() {
+        var state = UserState()
+        state.albums["b1"] = AlbumInfo(name: "Aamu")
+        let s = Sorting(data: sampleData(), state: state)
+        #expect(s.album("b1") == Album(key: "b1", photos: ["b1", "b2"]))
+        #expect(s.album("x") == nil)
+        #expect(s.albumsByName().map(\.name) == ["Aamu", "Ryhmä 1"])
+        #expect(s.albumsByName(except: "b1").map(\.key) == ["a1"])
+    }
+
     @Test func userYearDatesTheSameTypes() {
         var state = UserState()
         var info = AlbumInfo(name: "Kesä")
@@ -145,7 +173,7 @@ func sampleData() -> PhotoData {
         let store = try store()
         store.rename(album: "a1", to: "Juhannus")
         #expect(store.setYear(album: "a1", from: "n. 1968"))
-        store.add("b2", to: "a1")
+        store.add(["b2"], to: "a1")
         store.merge("b1", into: "a1")
         let again = Store(project: Project(folder: store.project.folder))
         #expect(again.sorting.albums.first == Album(key: "a1", photos: ["a1", "a2", "a3", "b2", "b1"]))
@@ -180,14 +208,14 @@ func sampleData() -> PhotoData {
         let albums = store.sorting.albums, plan = store.sorting.exportPlan()
         #expect(store.sorting.timeline().last?.loose == ["s1", "s2"])
         let decade = try #require(store.timeline.last?.decade)
-        store.put("s2", in: .loose(decade: decade), order: ["s2", "s1"])
+        store.put(["s2"], in: .loose(decade: decade), order: ["s2", "s1"])
         #expect(store.sorting.timeline().last?.loose == ["s2", "s1"])
         // The order of the loose photos is no album and no place.
         #expect(store.sorting.albums == albums)
         #expect(store.sorting.exportPlan() == plan)
         #expect(store.sorting.place(of: "s1") == loosePlace)
         // A new loose photo comes after the photos in the order of the user.
-        store.removeFromAlbum("b2")
+        store.removeFromAlbum(["b2"])
         let again = Store(project: Project(folder: store.project.folder))
         #expect(again.sorting.loose.contains("b2"))
         #expect(Array(again.sorting.timeline().flatMap(\.loose).filter { $0 != "b2" }) == ["s2", "s1"])
@@ -197,12 +225,12 @@ func sampleData() -> PhotoData {
     @Test func moveToDecade() throws {
         let store = try store()
         // A photo in an album leaves the album and gets the middle year of an empty decade.
-        store.move("a2", toDecade: 1920)
+        store.move(["a2"], toDecade: 1920)
         #expect(store.sorting.place(of: "a2") == loosePlace)
         #expect(store.sorting.estimate("a2") == 1925)
         #expect(store.sorting.timeline().first { $0.decade == 1920 }?.loose == ["a2"])
         // A photo from the same decade keeps its year. The caption of b1 gives 1953.
-        store.move("b1", toDecade: 1950)
+        store.move(["b1"], toDecade: 1950)
         #expect(store.sorting.place(of: "b1") == loosePlace)
         #expect(store.sorting.estimate("b1") == 1953)
     }
@@ -244,7 +272,7 @@ func sampleData() -> PhotoData {
     @Test func photoFromAnotherAlbumGoesToItsPlace() throws {
         let (store, undo) = try Undo().store()
         let before = store.state
-        Undo().act(undo) { store.put("b2", in: .album("a1"), order: ["a1", "b2", "a2", "a3"]) }
+        Undo().act(undo) { store.put(["b2"], in: .album("a1"), order: ["a1", "b2", "a2", "a3"]) }
         #expect(store.photos(in: .album("a1")) == ["a1", "b2", "a2", "a3"])
         #expect(store.photos(in: .album("b1")) == ["b1"])
         #expect(undo.undoActionName == "Siirto albumiin")
@@ -254,7 +282,7 @@ func sampleData() -> PhotoData {
 
     @Test func newOrderInTheSameAlbum() throws {
         let (store, undo) = try Undo().store()
-        Undo().act(undo) { store.put("a3", in: .album("a1"), order: ["a3", "a1", "a2"]) }
+        Undo().act(undo) { store.put(["a3"], in: .album("a1"), order: ["a3", "a1", "a2"]) }
         #expect(store.photos(in: .album("a1")) == ["a3", "a1", "a2"])
         #expect(store.sorting.place(of: "a3") == "a1")
         #expect(undo.undoActionName == "Järjestyksen muutos")
@@ -263,7 +291,7 @@ func sampleData() -> PhotoData {
     @Test func sameOrderIsNoChange() throws {
         let (store, undo) = try Undo().store()
         let before = store.state
-        Undo().act(undo) { store.put("a2", in: .album("a1"), order: ["a1", "a2", "a3"]) }
+        Undo().act(undo) { store.put(["a2"], in: .album("a1"), order: ["a1", "a2", "a3"]) }
         // The undo manager keeps the empty group. The group has no action name.
         #expect(undo.undoActionName.isEmpty)
         #expect(store.state == before)
@@ -273,7 +301,7 @@ func sampleData() -> PhotoData {
         let (store, undo) = try Undo().store()
         let before = store.state
         // b1 is from 1953. The loose photos s1 and s2 are from 1975.
-        Undo().act(undo) { store.put("b1", in: .loose(decade: 1970), order: ["s1", "b1", "s2"]) }
+        Undo().act(undo) { store.put(["b1"], in: .loose(decade: 1970), order: ["s1", "b1", "s2"]) }
         #expect(store.sorting.place(of: "b1") == loosePlace)
         #expect(store.sorting.estimate("b1") == 1975)
         #expect(store.photos(in: .loose(decade: 1970)) == ["s1", "b1", "s2"])
@@ -286,9 +314,9 @@ func sampleData() -> PhotoData {
     @Test func eachActionIsOneUndo() throws {
         let (store, undo) = try Undo().store()
         let actions: [(String, () -> Void)] = [
-            ("Siirto albumiin", { store.add("s1", to: "a1") }),
-            ("Poisto albumista", { store.removeFromAlbum("a2") }),
-            ("Siirto vuosikymmenelle", { store.move("a3", toDecade: 1920) }),
+            ("Siirto albumiin", { store.add(["s1"], to: "a1") }),
+            ("Poisto albumista", { store.removeFromAlbum(["a2"]) }),
+            ("Siirto vuosikymmenelle", { store.move(["a3"], toDecade: 1920) }),
             ("Nimen muutos", { store.rename(album: "a1", to: "Juhannus") }),
             ("Vuoden muutos", { store.setYear(album: "a1", from: "n. 1968") }),
             ("Uusi albumi", { store.newAlbum(["b2"]) }),
