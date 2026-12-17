@@ -70,6 +70,27 @@ nonisolated struct ImportMerge: Equatable {
         return result
     }
 
+    /// Puts the places in the photo data of data.json. The new groups get the next default names "Ryhmä N".
+    /// The single photos and the photos that go into albums become single photos. The moves of the user put the latter into their albums.
+    /// The photos of the data that the source albums do not have now (seen) become gone.
+    func write(into data: inout [String: Any], seen: Set<String>) {
+        var groups = data["groups"] as? [[String]] ?? []
+        var names = data["names"] as? [String] ?? []
+        var single = data["single"] as? [String] ?? []
+        let known = Set(groups.flatMap { $0 } + single)
+        var number = Self.nextGroupNumber(names)
+        for g in self.groups {
+            groups.append(g)
+            names.append("Ryhmä \(number)")
+            number += 1
+        }
+        single += self.single + joins.keys
+        data["groups"] = groups
+        data["names"] = names
+        data["single"] = single.sorted()
+        data["gone"] = known.subtracting(seen).sorted()
+    }
+
     /// The next free number for a default group name "Ryhmä N".
     static func nextGroupNumber(_ names: [String]) -> Int {
         names.compactMap(Project.defaultNameNumber).max().map { $0 + 1 } ?? 1
