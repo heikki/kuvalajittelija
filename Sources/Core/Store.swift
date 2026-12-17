@@ -9,6 +9,9 @@ final class Store {
     @ObservationIgnored let project: Project
     /// The undo manager of the window. A change without its own undo manager uses this one.
     @ObservationIgnored var undoManager: UndoManager?
+    /// Runs before each action of the user. The view takes the focus from the search field here,
+    /// so that ⌘Z goes to the undo manager of the window and not to the text of the field.
+    @ObservationIgnored var willChange: () -> Void = {}
     private(set) var data = PhotoData()
     private(set) var state = UserState()
     /// The albums and the loose photos now. The store makes it again after each change.
@@ -47,6 +50,7 @@ final class Store {
     /// The actions below call this once. The steps inside an action change only the state.
     /// At the end, the action writes the changed documents and makes the sorting again.
     private func perform<T>(_ name: String, _ change: () -> T) -> T {
+        willChange()
         let old = state
         let result = change()
         write(from: old)
@@ -97,6 +101,7 @@ final class Store {
     /// Puts the result of an import in the project as one action that the user can undo.
     /// The undo writes back the photo data, the ids and the changes of the user from before the import.
     func replace(with forward: Project.Files, state target: UserState, name: String) {
+        willChange()
         let back = project.files()
         let backState = state
         apply(forward, target)

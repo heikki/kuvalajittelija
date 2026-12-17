@@ -158,6 +158,16 @@ func sampleData() -> PhotoData {
         return Store(project: project)
     }
 
+    @Test func eachActionCallsWillChange() throws {
+        let store = try store()
+        var calls = 0
+        store.willChange = { calls += 1 }
+        store.rename(album: "a1", to: "Juhannus")
+        store.add(["s1"], to: "a1")
+        store.add(["s1"], to: "a1")
+        #expect(calls == 2)
+    }
+
     @Test func newAlbumAndDelete() throws {
         let store = try store()
         let key = store.newAlbum(["a2", "s1"])

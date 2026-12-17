@@ -73,19 +73,19 @@ final class TimelineAnchor: NSView {
                 let start = photo.flatMap { p in ui?.frames.frame(p) }
                 // Hide the photo before the drop. The drop of SwiftUI can draw the page at once,
                 // and the page then does not draw again until the drag picture arrives.
-                if let ui, let photo, target != nil { ui.land(photo) }
+                if let ui, let photo, target != nil { ui.dragging.land(photo) }
                 typealias Drop = @convention(c) (NSView, Selector, NSDraggingInfo) -> Bool
                 let done = originalDrop.map { unsafeBitCast($0, to: Drop.self)(view, sel, info) } ?? false
                 guard done, ui != nil, photo != nil, let host = TimelineAnchor.shown, host.window === view.window else {
-                    if ui?.landing != nil { ui?.landing = nil }
+                    if ui?.dragging.landing != nil { ui?.dragging.landing = nil }
                     return done
                 }
                 // The app flies the picture itself, so that the photo shows in the same frame as the picture goes away.
                 // AppKit removed its picture before the page showed the photo, so the place was empty for a moment.
                 if let ui, let photo, let target, let start,
-                   let from = ui.picture(at: host.convert(info.draggingLocation, from: nil), size: start.size) {
+                   let from = ui.dragging.picture(at: host.convert(info.draggingLocation, from: nil), size: start.size) {
                     hide(info, at: view.convert(step(from, toward: target), from: host), in: view)
-                    ui.flyDrop(photo, from: from, to: target)
+                    ui.dragging.flyDrop(photo, from: from, to: target)
                 } else if let target {
                     fly(info, to: view.convert(target, from: host), in: view)
                 }
@@ -139,8 +139,8 @@ extension NSDraggingSession {
     /// After the exchange of the methods, this name calls the original method of AppKit.
     @objc func kl_setStartLocation(_ point: NSPoint) {
         kl_setStartLocation(point)
-        guard let ui = TimelineState.current, ui.drag.liftedPhoto != nil, !ui.returnsItself else { return }
+        guard let ui = TimelineState.current, ui.drag.liftedPhoto != nil, !ui.dragging.returnsItself else { return }
         animatesToStartingPositionsOnCancelOrFail = false
-        ui.returnsItself = true
+        ui.dragging.returnsItself = true
     }
 }

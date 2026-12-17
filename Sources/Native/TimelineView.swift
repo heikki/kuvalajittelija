@@ -10,53 +10,19 @@ struct TimelineView: View {
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui = TimelineState()
     @State private var headers = DecadePositions()
-    /// Sets the size of the small photos during a pinch. The pinch point is the pointer, or the middle of the page.
-    /// The photo nearest to the pinch point stays under it.
-    /// A pinch that starts over the side bar changes only the photos of the side bar. The side bar keeps its width, and its photos go into new rows.
-    func pinch(to size: Double, sidebar: Bool = false) {
-        if !ui.pinching {
-            ui.pinching = true
-            ui.pinchesSidebar = sidebar
-            let f = ui.frames
-            // Each strip keeps the content at its visible left edge in place.
-            for strip in f.allStrips where strip.inSidebar == sidebar { strip.startPinch() }
-            ui.anchor = PinchAnchor(at: sidebar ? f.sidebarPinchPoint : f.pinchPoint, in: f, inSidebar: sidebar)
-        }
-        if ui.pinchesSidebar {
-            ui.sidebarScale = min(LooseSidebar.sizes.upperBound, max(LooseSidebar.sizes.lowerBound, size)) / looseSize
-        } else {
-            ui.pinchScale = min(180, max(48, size)) / thumbSize
-        }
-    }
-
-    /// The stored size of the photos that a new pinch changes: the side bar under the pointer, else the page.
-    func pinchBase() -> (size: Double, sidebar: Bool) {
-        let sidebar = ui.pinching ? ui.pinchesSidebar : ui.frames.pointerInSidebar
-        return (sidebar ? looseSize : thumbSize, sidebar)
-    }
+    /// The stored size of the photos that a pinch changes: the side bar, or the page.
+    func storedSize(sidebar: Bool) -> Double { sidebar ? looseSize : thumbSize }
 
     /// Stores the new size at the end of a pinch. The photos load their images for the new size.
     /// The measure does not keep its size, so that it does not change the settings of the user.
     func endPinch(keep: Bool) {
-        guard ui.pinching else { return }
+        guard ui.pinch.isActive else { return }
+        let sidebar = ui.pinch.inSidebar
         withoutAnimation {
-            if ui.pinchesSidebar {
-                let size = (looseSize * ui.sidebarScale / 4).rounded() * 4
-                if keep { looseSize = size }
-                ui.sidebarScale = 1
-            } else {
-                let size = (thumbSize * ui.pinchScale / 4).rounded() * 4
-                if keep { thumbSize = size }
-                ui.pinchScale = 1
-            }
-            ui.pinching = false
+            let size = ui.pinch.end(stored: storedSize(sidebar: sidebar))
+            if keep { if sidebar { looseSize = size } else { thumbSize = size } }
         }
         ui.updateHover()
-        // The rounded size moves the photos a little. The anchor stays for this last layout.
-        Task {
-            try? await Task.sleep(for: .seconds(0.3))
-            if !ui.pinching { ui.anchor = nil }
-        }
     }
 
     var body: some View {
@@ -89,7 +55,7 @@ struct TimelineView: View {
                     .padding(.horizontal, 24)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background {
-                        ScrollViewAccess { scroll in ui.scrollPageTo = { y in scroll()?.scrollAtOnce(y: y) } }
+                        ScrollViewAccess { scroll in ui.pinch.scrollPageTo = { y in scroll()?.scrollAtOnce(y: y) } }
                     }
                     .padding(.bottom, 60)
                     // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
@@ -104,10 +70,11 @@ struct TimelineView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear {
                     TimelineState.current = ui
+                    store.willChange = { [ui] in ui.endSearch() }
                     ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
                     ui.pageBlocks = { [ui, store] in ui.blocks(store) }
                     ui.watchEscape()
-                    if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.anchorDrift() } }
+                    if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.pinch.drift() } }
                 }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
@@ -132,14 +99,15 @@ struct TimelineView: View {
                 .onChanged { v in
                     // A pinch in the lightbox zooms the big photo, not the small photos.
                     guard ui.lightbox == nil else { return }
-                    let base = pinchBase()
-                    pinch(to: base.size * v.magnification, sidebar: base.sidebar)
+                    let sidebar = ui.pinch.changesSidebar
+                    let stored = storedSize(sidebar: sidebar)
+                    ui.pinch.change(to: stored * v.magnification, stored: stored, sidebar: sidebar)
                 }
                 .onEnded { _ in endPinch(keep: true) }
         )
         .perfPinch { size in
             if let size {
-                pinch(to: size, sidebar: PerfProbe.sidebar)
+                ui.pinch.change(to: size, stored: storedSize(sidebar: PerfProbe.sidebar), sidebar: PerfProbe.sidebar)
             } else {
                 endPinch(keep: false)
             }

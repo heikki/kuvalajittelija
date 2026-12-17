@@ -19,7 +19,7 @@ struct PhotoStrip: View {
     /// True for a decade of the loose photos in the side bar. A pinch over the side bar changes its photos, a pinch over the page does not.
     var inSidebar = false
 
-    var scale: CGFloat { ui.scale(inSidebar: inSidebar) }
+    var scale: CGFloat { ui.pinch.scale(inSidebar: inSidebar) }
     /// The name of the strip in the drop previews and at the row edges. The loose photo strips of the decades share one place, so their names have the decade.
     var key: String { place == loosePlace ? "loose:\(decade ?? 0)" : place }
 
@@ -54,7 +54,7 @@ struct PhotoStrip: View {
             frame.inSidebar = inSidebar
             frame.rect = r
             // During a pinch, the strip of the anchor photo keeps the photo under the pinch point.
-            if let a = ui.anchor, frame.places[a.photo] != nil { ui.keepAnchor() }
+            if let a = ui.pinch.anchor, frame.places[a.photo] != nil { ui.pinch.keepAnchor() }
         }
         .onScrollGeometryChange(for: CGRect.self) {
             CGRect(x: $0.contentOffset.x, y: $0.contentSize.width - $0.containerSize.width, width: $0.contentSize.width, height: 0)
@@ -63,7 +63,7 @@ struct PhotoStrip: View {
             frame.maxOffset = max(0, v.minY)
             frame.contentWidth = v.width
             // During a pinch, the photos of the strip stay in place. Only a change of the content moves the scroll.
-            if ui.anchor != nil, v.width != old.width { frame.keepScroll() }
+            if ui.pinch.anchor != nil, v.width != old.width { frame.keepScroll() }
             ui.updateHover()
         }
         .background { Color.clear.id(pageID) }
@@ -174,7 +174,7 @@ struct StripLayout<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let live = ui.scale(inSidebar: inSidebar)
+        let live = ui.pinch.scale(inSidebar: inSidebar)
         // During a pinch, only the strips near the visible part of the page or of the side bar change their size.
         // The other strips change at the end of the pinch. A new layout of all strips on each frame is too slow.
         let scale = live == 1 || ui.frames.isNearView(strip, scale: live) ? live : 1
