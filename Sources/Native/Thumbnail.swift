@@ -27,17 +27,8 @@ struct PhotoPicture: View {
 
     var body: some View {
         let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaleEffect(whole ? 1 : 1.25)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Rectangle().fill(.quaternary).clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-        }
+        PhotoImage(image: image, zoom: whole ? 1 : 1.25)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
         // The ideal size fits the photo in the square of the stored size. The layout of the strip can give another size
         // with the same shape. A pinch does this, so that the view of the photo does not change.
         .frame(minWidth: 0, idealWidth: fit.width, maxWidth: .infinity, minHeight: 0, idealHeight: fit.height, maxHeight: .infinity)
@@ -55,6 +46,21 @@ struct PhotoPicture: View {
         guard s.width > 0, s.height > 0 else { return CGSize(width: side, height: side) }
         let k = side / max(s.width, s.height)
         return CGSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
+    }
+}
+
+/// The image of a photo in the size of its frame, or a grey place while the image loads.
+/// A zoom over 1 shows the middle of the photo larger. The views clip it to their frame.
+struct PhotoImage: View {
+    let image: NSImage?
+    var zoom: CGFloat = 1
+
+    var body: some View {
+        if let image {
+            Image(nsImage: image).resizable().interpolation(.high).scaleEffect(zoom)
+        } else {
+            Rectangle().fill(.quaternary)
+        }
     }
 }
 

@@ -8,13 +8,7 @@ struct ReturnFlight: View {
 
     var body: some View {
         if let r = ui.dragging.returning {
-            Group {
-                if let image = images.anyCached(r.photo) {
-                    Image(nsImage: image).resizable().interpolation(.high).scaleEffect(r.whole ? 1 : 1.25)
-                } else {
-                    Rectangle().fill(.quaternary)
-                }
-            }
+            PhotoImage(image: images.anyCached(r.photo), zoom: r.whole ? 1 : 1.25)
             .frame(width: r.rect.width, height: r.rect.height)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .position(x: r.rect.midX, y: r.rect.midY)
