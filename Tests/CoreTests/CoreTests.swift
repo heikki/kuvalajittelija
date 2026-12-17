@@ -848,7 +848,8 @@ func sampleData() -> PhotoData {
         #expect(String(decoding: try #require(data.file), as: UTF8.self) == text)
         data.addTypes(["s1": PrintType(long: 60, short: 60, colour: "mustavalkoinen", corners: "suorat kulmat")])
         data.synced = 12.5
-        let again = try #require(PhotoData(file: try #require(data.file)))
+        let file = try #require(data.file)
+        let again = try #require(PhotoData(file: file))
         #expect(again.types["s1"]?.corners == "suorat kulmat")
         #expect(again.types["a1"] == data.types["a1"])
         #expect(again.json["extra"] == data.json["extra"])
