@@ -111,7 +111,7 @@ struct PhotoStrip: View {
                     .layoutValue(key: PhotoKey.self, value: photo)
             } else {
                 // A photo from another place keeps a free place of its size.
-                Thumbnail(photo: photo, images: images, size: size).opacity(0)
+                PhotoPicture(photo: photo, images: images, size: size).opacity(0)
                     .overlay { DropSlot() }
                     .layoutValue(key: SlotKey.self, value: true)
             }
@@ -135,7 +135,7 @@ struct PhotoStrip: View {
     func photoSize(_ photo: String) -> CGSize {
         if photos.contains(photo), let s = ui.frames.size(photo) { return s }
         let side = size * scale
-        if let image = images.cached(photo, points: size) { return Thumbnail.fit(image.size, in: side) }
+        if let image = images.cached(photo, points: size) { return PhotoPicture.fit(image.size, in: side) }
         return ui.frames.size(photo) ?? CGSize(width: side, height: side)
     }
 
