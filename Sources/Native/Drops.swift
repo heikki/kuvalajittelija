@@ -37,7 +37,7 @@ struct EdgeDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         if let source = albumDrag {
             ui.dragging.endDrag()
-            ui.join(source, into: album.key, store)
+            ui.join(source, into: album.key)
             return true
         }
         guard ui.drag.photo != nil else { return false }
@@ -138,7 +138,7 @@ struct ReorderDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         if let source = albumDrag {
             strip.ui.dragging.endDrag()
-            strip.ui.join(source, into: strip.place, strip.store)
+            strip.ui.join(source, into: strip.place)
             return true
         }
         guard let photo = strip.ui.drag.photo else { return false }

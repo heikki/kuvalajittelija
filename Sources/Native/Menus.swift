@@ -10,7 +10,7 @@ struct AlbumMenu: View {
         Button("Nimeä uudelleen") { ui.rename(key) }
         Menu("Yhdistä albumiin") {
             ForEach(store.sorting.albumsByName(except: key), id: \.key) { a in
-                Button(a.name) { ui.join(key, into: a.key, store) }
+                Button(a.name) { ui.join(key, into: a.key) }
             }
         }
         Divider()

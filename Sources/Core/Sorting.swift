@@ -42,6 +42,8 @@ struct Sorting {
     let base: [String: String]
     /// All albums in the order of data.json, then the new albums. An album can be empty.
     let albums: [Album]
+    /// The albums that have photos, in the order of albums. The views and the export show only these.
+    let albumsWithPhotos: [Album]
     /// The photos in no album, in name order.
     let loose: [String]
     /// The typical year of each print type, from the years that the user gave to albums.
@@ -96,13 +98,14 @@ struct Sorting {
             return Album(key: k, photos: sorted)
         }
         self.loose = loose.sorted(by: jsLess)
+        albumsWithPhotos = albums.filter { !$0.photos.isEmpty }
         var albumIndex: [String: Int] = [:]
         for (i, a) in albums.enumerated() { albumIndex[a.key] = i }
         self.albumIndex = albumIndex
 
         // A year that the user gives to an album also dates the prints of the same type.
         var years: [String: [Int]] = [:]
-        for a in albums where !a.photos.isEmpty {
+        for a in albumsWithPhotos {
             if let y = state.albums[a.key]?.userYear {
                 years[Self.mainType(originals[a.key] ?? a.photos, data.types), default: []].append(y)
             }
@@ -118,7 +121,7 @@ struct Sorting {
     /// The albums with photos as keys and names, in the order of the names. The menus show this list.
     /// The album with the key of except is not in the list.
     func albumsByName(except: String? = nil) -> [(key: String, name: String)] {
-        albums.filter { !$0.photos.isEmpty && $0.key != except }
+        albumsWithPhotos.filter { $0.key != except }
             .map { (key: $0.key, name: name(of: $0.key)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -212,7 +215,7 @@ struct Sorting {
             }
             return Double(year(of: a.key, photos: a.photos)) + 0.5
         }
-        return albums.filter { !$0.photos.isEmpty }
+        return albumsWithPhotos
             .map { ($0, key($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : jsLess($0.0.key, $1.0.key) }
             .map(\.0)
@@ -239,7 +242,7 @@ struct Sorting {
 
     /// The albums for the export to Photos, in year order. The date is the date of the user or of the captions.
     func exportPlan() -> [ExportItem] {
-        albums.enumerated().filter { !$0.element.photos.isEmpty }
+        albumsWithPhotos.enumerated()
             .map { (i: $0.offset, album: $0.element, year: year(of: $0.element.key, photos: $0.element.photos)) }
             .sorted { $0.year != $1.year ? $0.year < $1.year : $0.i < $1.i }
             .map { e in

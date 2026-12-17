@@ -21,13 +21,18 @@ final class TimelineState {
     /// The pinch of the small photos.
     @ObservationIgnored let pinch: Pinch
 
-    init() {
+    /// The albums and the loose photos of the project.
+    @ObservationIgnored let store: Store
+
+    init(store: Store) {
+        self.store = store
         let frames = PhotoFrames(), drag = DragSession()
         self.frames = frames
         self.drag = drag
         pinch = Pinch(frames: frames)
         dragging = Dragging(drag: drag, frames: frames)
         dragging.endSearch = { [weak self] in self?.endSearch() }
+        store.willChange = { [weak self] in self?.endSearch() }
     }
     /// The filter of the albums by name and topic. The top bar sets it.
     /// The filter is a state of the view. It is not a change of the user, so undo does not go back through it.
@@ -43,28 +48,28 @@ final class TimelineState {
     }
 
     /// The decades of the page: the albums that the filter shows. The loose photos are in the side bar.
-    func timeline(_ store: Store) -> [Decade] {
+    func timeline() -> [Decade] {
         let sorting = store.sorting
-        return filter.apply(to: store.timeline) { sorting.name(of: $0) }.albumsOnly
+        return filter.apply(to: store.timeline) { sorting.name(of: $0) }
     }
 
     /// The filter of the loose photos in the side bar. The menu of the side bar sets it.
     var looseFilter = LooseFilter()
 
     /// The loose photos that the side bar shows, by decade.
-    func looseSections(_ store: Store) -> [LooseFilter.Section] {
+    func looseSections() -> [LooseFilter.Section] {
         looseFilter.sections(store.timeline, store.sorting)
     }
 
     /// The shown loose photos of the decade of a photo, in the order of the side bar. The lightbox moves a photo in this list.
-    func looseGroup(of photo: String, _ store: Store) -> [String] {
+    func looseGroup(of photo: String) -> [String] {
         let d = Sorting.decade(store.sorting.estimate(photo))
-        return looseSections(store).first { $0.decade == d }?.photos ?? [photo]
+        return looseSections().first { $0.decade == d }?.photos ?? [photo]
     }
 
     /// Puts some loose photos into a decade in one action, with the shown photos of the decade in the given order.
     /// The hidden photos keep their places.
-    func putLoose(_ group: [String], decade: Int, shown order: [String], _ store: Store) {
+    func putLoose(_ group: [String], decade: Int, shown order: [String]) {
         let all = store.photos(in: .loose(decade: decade))
         store.put(group, in: .loose(decade: decade), order: LooseFilter.merge(all, shown: order))
     }
@@ -76,8 +81,6 @@ final class TimelineState {
     @ObservationIgnored private(set) var selection = PhotoSelection()
     /// The photos whose selection mark changes.
     @ObservationIgnored let selectionEvents = PassthroughSubject<Set<String>, Never>()
-    /// The albums of the page and the loose photos of the side bar, in the order of the page. The time line sets it.
-    @ObservationIgnored var pageBlocks: () -> [[String]] = { [] }
     @ObservationIgnored private var escape: Any?
 
     /// Changes the selection and tells the photos whose mark changes.
@@ -96,7 +99,7 @@ final class TimelineState {
         if flags.contains(.command) {
             select { $0.toggle(photo) }
         } else if flags.contains(.shift) {
-            let group = pageBlocks().first { $0.contains(photo) } ?? [photo]
+            let group = blocks().first { $0.contains(photo) } ?? [photo]
             select { $0.extend(to: photo, in: group) }
         } else if !selection.isEmpty {
             select { $0.clear() }
@@ -107,7 +110,7 @@ final class TimelineState {
 
     /// The photos that a drag or the menu of a photo moves: the selection in the order of the page, or only the photo.
     func group(of photo: String) -> [String] {
-        selection.group(of: photo, in: pageBlocks())
+        selection.group(of: photo, in: blocks())
     }
 
     /// Esc clears the selection. A text field and the lightbox keep their own Esc.
@@ -189,21 +192,22 @@ final class TimelineState {
     }
 
     /// The albums in the order of the page, then the decades of the side bar, with their photos.
-    func blocks(_ store: Store) -> [[String]] {
-        timeline(store).flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } } + looseSections(store).map(\.photos)
+    /// The selection uses this order.
+    func blocks() -> [[String]] {
+        timeline().flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } } + looseSections().map(\.photos)
     }
 
     /// The photos that the arrow keys go through: the album of the photo, or all loose photos that the side bar shows.
-    func sequence(of photo: String, _ store: Store) -> [String] {
+    func sequence(of photo: String) -> [String] {
         let sorting = store.sorting
         let place = sorting.place(of: photo)
         if place != loosePlace { return sorting.album(place)?.photos ?? [photo] }
-        let shown = looseSections(store).flatMap(\.photos)
+        let shown = looseSections().flatMap(\.photos)
         return shown.contains(photo) ? shown : [photo]
     }
 
     /// Joins an album to another album and opens the result.
-    func join(_ source: String, into target: String, _ store: Store) {
+    func join(_ source: String, into target: String) {
         guard source != target else { return }
         store.merge(source, into: target)
         if openAlbum != target { toggle(album: target) }

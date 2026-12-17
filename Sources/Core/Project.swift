@@ -48,25 +48,20 @@ nonisolated final class Project: @unchecked Sendable {
     func thumb(_ name: String) -> URL { thumbs.appendingPathComponent(name + ".jpg") }
     func big(_ name: String) -> URL { bigs.appendingPathComponent(name + ".jpg") }
 
-    /// Keeps one document of state.json. The path is "collection/id".
-    func put(path: String, value: Any) {
-        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return }
-        lock.lock()
-        state[parts[0], default: [:]][parts[1]] = value
-        let snapshot = state
-        lock.unlock()
-        write(snapshot, to: stateURL)
+    /// One document of state.json: its collection, for example "moves", its id, and its value. A nil value removes the document.
+    struct Document {
+        let collection: String
+        let id: String
+        let value: Any?
     }
 
-    /// Removes one document of state.json. The path is "collection/id".
-    func remove(path: String) {
-        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return }
-        lock.lock()
-        state[parts[0]]?[parts[1]] = nil
-        let snapshot = state
-        lock.unlock()
+    /// Keeps or removes some documents of state.json, and writes the file once.
+    func set(_ documents: [Document]) {
+        guard !documents.isEmpty else { return }
+        let snapshot = lock.withLock {
+            for d in documents { state[d.collection, default: [:]][d.id] = d.value }
+            return state
+        }
         write(snapshot, to: stateURL)
     }
 

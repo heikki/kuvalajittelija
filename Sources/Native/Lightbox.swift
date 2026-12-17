@@ -360,7 +360,7 @@ struct Lightbox: View {
         } else {
             t = sorting.name(of: place)
         }
-        let seq = ui.sequence(of: photo, store)
+        let seq = ui.sequence(of: photo)
         if seq.count > 1, let i = seq.firstIndex(of: photo) { t += " · \(i + 1)/\(seq.count)" }
         return t
     }
@@ -401,19 +401,19 @@ struct Lightbox: View {
         guard !moving else { return false }
         if press.key == .upArrow || press.key == .downArrow {
             // Up and down: the first photo of the album or loose photo block above or below, in the order of the page.
-            let blocks = ui.blocks(store)
+            let blocks = ui.blocks()
             guard let b = blocks.firstIndex(where: { $0.contains(photo) }) else { return true }
             let t = b + (press.key == .downArrow ? 1 : -1)
             if t >= 0, t < blocks.count, let first = blocks[t].first { ui.go(to: first, repeated: repeated) }
             return true
         }
-        let seq = ui.sequence(of: photo, store)
+        let seq = ui.sequence(of: photo)
         guard let i = seq.firstIndex(of: photo) else { return false }
         let place = store.sorting.place(of: photo)
         if press.modifiers.contains(.option), press.key == .leftArrow || press.key == .rightArrow {
             // The loose photos of a decade and an album keep their own orders.
             // A loose photo moves among the shown loose photos of its decade.
-            let group = place == loosePlace ? ui.looseGroup(of: photo, store) : seq
+            let group = place == loosePlace ? ui.looseGroup(of: photo) : seq
             guard let k = group.firstIndex(of: photo) else { return true }
             let t = k + (press.key == .rightArrow ? 1 : -1)
             guard t >= 0, t < group.count else { return true }
@@ -421,7 +421,7 @@ struct Lightbox: View {
             order.remove(at: k)
             order.insert(photo, at: t)
             if place == loosePlace {
-                ui.putLoose([photo], decade: Sorting.decade(store.sorting.estimate(photo)), shown: order, store)
+                ui.putLoose([photo], decade: Sorting.decade(store.sorting.estimate(photo)), shown: order)
             } else {
                 store.put([photo], in: .album(place), order: order)
             }

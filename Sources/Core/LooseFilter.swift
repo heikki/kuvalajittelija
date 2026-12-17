@@ -100,10 +100,3 @@ struct LooseFilter: Equatable {
         return result.map { set.contains($0) ? next.next()! : $0 }
     }
 }
-
-extension [Decade] {
-    /// The time line without the loose photos. A decade with no albums goes away.
-    var albumsOnly: [Decade] {
-        compactMap { $0.years.isEmpty ? nil : Decade(decade: $0.decade, years: $0.years, loose: []) }
-    }
-}
