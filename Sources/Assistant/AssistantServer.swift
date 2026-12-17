@@ -138,7 +138,7 @@ final class AssistantServer {
                     do { changes.append(try Change(json: j)) } catch { return text("Change \(i + 1): \(error)", error: true) }
                 }
                 guard !changes.isEmpty else { return text("Give at least one change.", error: true) }
-                let made = try store.apply(changes, name: "Clauden muutokset")
+                let made = try store.apply(changes, name: "Muutokset")
                 if !summary.isEmpty { onChanges?(summary) }
                 return text("Done: \(changes.count) changes as one undo step." + (made.isEmpty ? "" : " New album keys: " + made.joined(separator: ", ")))
             } catch {
