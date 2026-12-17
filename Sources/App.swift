@@ -41,9 +41,7 @@ struct RootView: View {
             ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,
                         onImport: model.finishImport)
         }
-        .sheet(isPresented: Binding(get: { model.assistantText != nil }, set: { if !$0 { model.assistantText = nil } })) {
-            AssistantSheet(task: model.assistantTask, text: Binding(get: { model.assistantText ?? "" }, set: { model.assistantText = $0 }))
-        }
+
         .task { model.start() }
     }
 }
@@ -60,9 +58,6 @@ struct AppCommands: Commands {
             Divider()
             Button("Näytä projektikansio") { NSWorkspace.shared.open(model.project.folder) }
             Button("Lue projekti uudelleen") { model.store.reload() }.keyboardShortcut("r")
-        }
-        CommandMenu("Claude") {
-            Button("Anna Claudelle tehtävä…") { model.openAssistant() }.keyboardShortcut("k")
         }
         // The side bar item of SwiftUI has the same shortcut ⌃⌘S, so the item of the loose photos replaces it.
         CommandGroup(replacing: .sidebar) {
@@ -87,10 +82,6 @@ final class AppModel {
     let images: PhotoImages
     /// The MCP server for Claude.
     @ObservationIgnored let assistant: AssistantServer
-    /// The task of Claude that the user gives in the app.
-    let assistantTask: AssistantTask
-    /// The text of the task sheet. The sheet is open when this is not nil.
-    var assistantText: String?
     /// The status of the work, below the title of the window.
     var statusText = ""
     /// The albums of the import sheet. The sheet is open when this is not nil.
@@ -107,7 +98,6 @@ final class AppModel {
         store = Store(project: project)
         images = PhotoImages(project: project)
         assistant = AssistantServer(store: store)
-        assistantTask = AssistantTask(store: store)
     }
 
     /// The window of the time line.
@@ -136,7 +126,7 @@ final class AppModel {
             }
             assistant.onChanges = { [weak self] summary in
                 guard let self else { return }
-                showNote("Claude: " + summary)
+                showNote(summary)
             }
             assistant.start()
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
@@ -176,11 +166,6 @@ final class AppModel {
 
     func status(_ text: String) {
         statusText = text
-    }
-
-    /// Opens the task sheet of Claude. A running task shows its progress.
-    func openAssistant() {
-        if assistantText == nil { assistantText = "" }
     }
 
     /// Shows a note below the title for a while, when no work runs.
@@ -231,7 +216,7 @@ final class AppModel {
     /// Imports the albums that the user chose in the sheet.
     /// The import keeps the albums of the user and adds only the new photos. With startOver, it makes a new sorting.
     /// The user can undo the import with one undo step. A copy of the project also goes to the backup folder.
-    func finishImport(_ chosen: [Library.Album], startOver: Bool, askClaude: Bool) {
+    func finishImport(_ chosen: [Library.Album], startOver: Bool) {
         importChoice = nil
         guard !busy, !chosen.isEmpty else { return }
         busy = true
@@ -245,14 +230,7 @@ final class AppModel {
             var target = keep ? store.state : UserState()
             for (p, k) in r.joins { target.moves[p] = k }
             store.replace(with: r.files, state: target, name: "Tuonti")
-            if askClaude && (!r.newGroups.isEmpty || !r.joins.isEmpty) {
-                // Claude gets the new photos as its own task. The user can undo the task and the import one at a time.
-                let task = AssistantTask.importTask(newGroups: r.newGroups, joins: r.joins)
-                assistantText = task
-                assistantTask.start(task)
-            } else if keep {
-                alert("Tuonti valmis", r.summary)
-            }
+            if keep { alert("Tuonti valmis", r.summary) }
         }
     }
 
@@ -260,8 +238,6 @@ final class AppModel {
     struct ImportResult: Sendable {
         var files: Project.Files
         var joins: [String: String] = [:]
-        /// The keys of the new groups.
-        var newGroups: [String] = []
         var summary = ""
     }
 
@@ -323,7 +299,6 @@ final class AppModel {
             data["groups"] = groups; data["names"] = groupNames; data["single"] = single.sorted()
             data["gone"] = known.subtracting(seen).sorted()
             result.joins = merge.joins
-            result.newGroups = merge.groups.compactMap(\.first)
             let inGroups = merge.groups.reduce(0) { $0 + $1.count }
             result.summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
                 "Uusia kuvia oli \(fresh.count). \(merge.joins.count) meni olemassa oleviin albumeihin, \(inGroups) uusiin ryhmiin (\(merge.groups.count) kpl) ja \(merge.single.count) irtokuviin. Voit perua tuonnin komennolla Kumoa (⌘Z)."
@@ -492,10 +467,9 @@ struct ImportSheet: View {
     let preselected: Set<String>
     /// True when a sorting exists. The import then keeps it and adds only the new photos, or starts again on request.
     let hasProject: Bool
-    /// Imports the chosen albums. The flags: the import starts a new sorting, and Claude sorts the new photos after the import.
-    let onImport: ([Library.Album], Bool, Bool) -> Void
+    /// Imports the chosen albums. The flag is true when the import starts a new sorting.
+    let onImport: ([Library.Album], Bool) -> Void
     @State private var chosen = Set<String>()
-    @AppStorage("importAsksClaude") private var askClaude = false
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
 
@@ -542,10 +516,6 @@ struct ImportSheet: View {
             }
             .toggleStyle(.checkbox)
             .frame(minHeight: 200, idealHeight: 360)
-            if hasProject {
-                Toggle("Anna Clauden järjestää uudet kuvat tuonnin jälkeen", isOn: $askClaude)
-                    .toggleStyle(.checkbox)
-            }
             HStack {
                 Button("Valitse kaikki") { chosen = Set(albums.map(\.id)) }
                 Button("Ei mitään") { chosen = [] }
@@ -554,7 +524,7 @@ struct ImportSheet: View {
                     Button("Aloita alusta…") { confirming = true }.disabled(chosen.isEmpty)
                 }
                 Button("Kumoa", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Tuo") { onImport(selected, false, askClaude) }
+                Button("Tuo") { onImport(selected, false) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(chosen.isEmpty)
             }
@@ -563,7 +533,7 @@ struct ImportSheet: View {
         .frame(width: 520, height: 560)
         .onAppear { chosen = preselected.intersection(albums.map(\.id)) }
         .confirmationDialog("Aloitetaanko lajittelu alusta?", isPresented: $confirming) {
-            Button("Aloita alusta", role: .destructive) { onImport(selected, true, false) }
+            Button("Aloita alusta", role: .destructive) { onImport(selected, true) }
             Button("Kumoa", role: .cancel) {}
         } message: {
             Text("Kaikki kuvat ryhmitellään uudelleen. Albumien nimet, vuodet ja siirrot poistuvat. Voit perua tämän komennolla Kumoa (⌘Z), ja kopio nykyisestä lajittelusta tallentuu kansioon varmuuskopiot.")

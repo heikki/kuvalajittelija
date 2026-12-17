@@ -74,9 +74,7 @@ extension Store {
             }
         }
         var made: [String] = []
-        // In a task the store makes one undo step at the end of the task.
-        let group = taskStart == nil
-        if group { undoManager?.beginUndoGrouping() }
+        undoManager?.beginUndoGrouping()
         for c in changes {
             switch c {
             case .rename(let a, let n): rename(album: a, to: n)
@@ -87,10 +85,8 @@ extension Store {
             case .loose(let p): removeFromAlbum(p)
             }
         }
-        if group {
-            undoManager?.setActionName(name)
-            undoManager?.endUndoGrouping()
-        }
+        undoManager?.setActionName(name)
+        undoManager?.endUndoGrouping()
         return made
     }
 }
