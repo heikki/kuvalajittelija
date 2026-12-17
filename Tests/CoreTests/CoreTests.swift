@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Core
@@ -96,6 +97,30 @@ func sampleData() -> PhotoData {
         let estimate = Sorting(data: sampleData(), state: UserState()).yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
         #expect(estimate.text == "n. 1975" && estimate.isEstimate)
         #expect(s.exportPlan().first { $0.name == "Juhannus" }?.date == "24.6.1968")
+    }
+
+    @Test func photoYearLabels() {
+        var state = UserState()
+        state.years["s1"] = 1961
+        let s = Sorting(data: sampleData(), state: state)
+        #expect(s.yearLabel(ofPhoto: "b2") == "23.5.1953")
+        #expect(s.yearLabel(ofPhoto: "a2") == "n. 1975")
+        #expect(s.yearLabel(ofPhoto: "s1") == "1961")
+        #expect(s.yearLabel(ofPhoto: "s2") == "n. 1978")
+    }
+
+    @Test func decadesFromSearchText() {
+        #expect(Sorting.decade(searching: "1950") == 1950)
+        #expect(Sorting.decade(searching: "195") == 1950)
+        #expect(Sorting.decade(searching: "50") == 1950)
+        #expect(Sorting.decade(searching: "10") == 2010)
+        #expect(Sorting.decade(searching: "50-luku") == 1950)
+        #expect(Sorting.decade(searching: "1950-LUKU") == 1950)
+        #expect(Sorting.decade(searching: "50s") == 1950)
+        #expect(Sorting.decade(searching: "1955") == nil)
+        #expect(Sorting.decade(searching: "5") == nil)
+        #expect(Sorting.decade(searching: "1700") == nil)
+        #expect(Sorting.decade(searching: "häät") == nil)
     }
 
     @Test func albumsByKeyAndName() {
@@ -931,5 +956,51 @@ func sampleData() -> PhotoData {
         #expect(s.timeBonus(0, 0) == s.timeBonus)
         #expect(s.timeBonus(0, 600) < s.timeBonus / 2)
         #expect(s.timeBonus(nil, 0) == 0)
+    }
+}
+
+@Suite struct Zooms {
+    let fit = CGRect(x: 0, y: 0, width: 100, height: 100)
+
+    @Test func pinchKeepsThePointUnderTheFingers() {
+        var z = ZoomPan()
+        z.pinch(by: 2, at: CGPoint(x: 100, y: 50), fit: fit)
+        #expect(z.zoom == 2 && z.pan == CGSize(width: -50, height: 0))
+        z.pinch(by: 3, at: CGPoint(x: 100, y: 50), fit: fit)
+        #expect(z.zoom == 3 && z.pan == CGSize(width: -100, height: 0))
+        z.endPinch(fit: fit, area: fit)
+        #expect(z.pinchStart == nil && z.zoom == 3 && z.pan == CGSize(width: -100, height: 0))
+    }
+
+    @Test func pinchSpringsBack() {
+        var z = ZoomPan()
+        z.pinch(by: 0.6, at: CGPoint(x: 20, y: 20), fit: fit)
+        z.endPinch(fit: fit, area: fit)
+        #expect(z.isAtFit)
+        z.pinch(by: 20, at: CGPoint(x: 50, y: 50), fit: fit)
+        #expect(z.zoom == ZoomPan.maxZoom * 1.15)
+        z.endPinch(fit: fit, area: fit)
+        #expect(z.zoom == ZoomPan.maxZoom && z.pan == .zero)
+    }
+
+    @Test func dragMovesOnlyAZoomedPhotoInTheArea() {
+        var z = ZoomPan()
+        z.drag(by: CGSize(width: 30, height: 0), fit: fit, area: fit)
+        #expect(z.isAtFit)
+        z.pinch(by: 2, at: CGPoint(x: 50, y: 50), fit: fit)
+        z.endPinch(fit: fit, area: fit)
+        z.drag(by: CGSize(width: 30, height: 0), fit: fit, area: fit)
+        z.drag(by: CGSize(width: 500, height: -10), fit: fit, area: fit)
+        #expect(z.pan == CGSize(width: 50, height: -10))
+        z.endDrag()
+        z.move(by: CGSize(width: -20, height: 0), fit: fit, area: fit)
+        #expect(z.pan == CGSize(width: 30, height: -10))
+        z.reset()
+        #expect(z.isAtFit && !z.isZoomed)
+    }
+
+    @Test func smallPhotoStaysInTheArea() {
+        let area = CGRect(x: -100, y: 0, width: 300, height: 100)
+        #expect(ZoomPan.clamp(CGSize(width: 500, height: 0), zoom: 1, fit: fit, area: area) == CGSize(width: 100, height: 0))
     }
 }
