@@ -65,11 +65,13 @@ final class TimelineState {
         return looseSections().first { $0.decade == d }?.photos ?? [photo]
     }
 
-    /// Puts some loose photos into a decade in one action, with the shown photos of the decade in the given order.
-    /// The hidden photos keep their places.
-    func putLoose(_ group: [String], decade: Int, shown order: [String]) {
-        let all = store.photos(in: .loose(decade: decade))
-        store.put(group, in: .loose(decade: decade), order: LooseFilter.merge(all, shown: order))
+    /// Puts some photos into a place in one action, with the shown photos of the place in the given order.
+    /// The side bar can hide some loose photos of a decade. They keep their places.
+    func put(_ group: [String], in place: Place, shown order: [String]) {
+        switch place {
+        case .album: store.put(group, in: place, order: order)
+        case .loose: store.put(group, in: place, order: LooseFilter.merge(store.photos(in: place), shown: order))
+        }
     }
 
     // MARK: Selection

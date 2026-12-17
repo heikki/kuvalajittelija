@@ -127,18 +127,29 @@ final class AppModel {
             }
             assistant.start()
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
-            if project.exists { await startSync() }
+            if project.exists { startSync() }
         }
     }
 
-    func startSync() async {
-        guard !busy, await Library.requestAccess() else { return }
+    func startSync() {
+        run {
+            guard await Library.requestAccess() else { return }
+            if await self.runSync() { self.store.reload() }
+            // Load the photos that did not come at the start.
+            self.images.accessChanged()
+        }
+    }
+
+    /// Runs a long work of the app: an import, a sync or an export. No other work starts while it runs.
+    /// The status text goes away at the end.
+    func run(_ work: @escaping @MainActor () async -> Void) {
+        guard !busy else { return }
         busy = true
-        let changed = await runSync()
-        busy = false; statusText = ""
-        if changed { store.reload() }
-        // Load the photos that did not come at the start.
-        images.accessChanged()
+        Task { @MainActor in
+            await work()
+            busy = false
+            statusText = ""
+        }
     }
 
     /// Writes a picture of the window and quits. KL_SNAP=<file> starts it. KL_WAIT=<seconds> sets the wait (default 6).
