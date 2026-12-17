@@ -168,12 +168,15 @@ struct Sorting {
     }
 
     /// The year of a photo as the views show it, for example "1968" or "n. 1975".
-    /// A photo in an album gives the label of the album.
+    /// A photo in an album gives the date that the user gave to the album.
+    /// Without that date, the photo gives the date of its caption, or the estimate of the album.
     /// A loose photo gives the year of the user, the date of its caption, or the estimate.
     func yearLabel(ofPhoto photo: String) -> String {
         let place = place(of: photo)
         if place != loosePlace, let album = album(place) {
-            return yearLabel(of: place, photos: album.photos).text
+            let label = yearLabel(of: place, photos: album.photos)
+            if label.isEstimate, let d = captionDate(of: photo) { return d.text }
+            return label.text
         }
         if let y = state.years[photo] { return String(y) }
         if let d = captionDate(of: photo) { return d.text }
