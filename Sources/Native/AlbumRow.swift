@@ -71,12 +71,12 @@ struct AlbumRow: View {
         }
         // An album that would join this album shows a faint frame around it.
         .overlay {
-            if ui.drag.isHighlighted("merge:" + album.key) {
+            if ui.dragging.isHighlighted("merge:" + album.key) {
                 RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
             }
         }
-        .opacity(ui.drag.liftedAlbum == album.key ? 0.4 : 1)
+        .opacity(ui.dragging.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
         // A click that starts, ends or moves in an edit of the name or the year does not close the album.
         .onTapGesture { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }

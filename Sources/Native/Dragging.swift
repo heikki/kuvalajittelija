@@ -3,27 +3,77 @@ import SwiftUI
 
 /// The steps of a drag on the page: the start, the highlights of the drop targets, the wait of the drop preview and the end.
 /// After a drop, the drag picture flies to the free place of the photo. After a cancel, it flies back to the photo.
-/// The drop targets and the drag steps of AppKit (TimelineAnchor) call it.
+/// The drop targets and the drag steps of AppKit (TimelineAnchor) call it. The views read the drag only from it.
 @Observable
 final class Dragging {
-    @ObservationIgnored let drag: DragSession
+    @ObservationIgnored private let drag = DragSession()
     @ObservationIgnored private let frames: PhotoFrames
     /// Takes the focus from the search field. The time line sets it.
     @ObservationIgnored var endSearch: () -> Void = {}
     /// The photo that the drag picture flies to after a drop. The photo shows when the drag picture arrives.
     var landing: String?
 
-    init(drag: DragSession, frames: PhotoFrames) {
-        self.drag = drag
+    init(frames: PhotoFrames) {
         self.frames = frames
+    }
+
+    // MARK: The dragged item
+    // Each value comes from the observed session, so a view draws again only when its value changes.
+
+    /// The dragged photo. It stays after a release without a drop, until the next drag, because the drop call can come after the release.
+    var photo: String? { drag.photo }
+    /// The dragged album.
+    var album: String? { drag.album }
+    /// The photos that a photo drag moves, in the order of the page.
+    var group: [String] { drag.group }
+    /// The edge of an album row under the pointer.
+    var edge: DropEdge? { drag.edge }
+    /// True while the drag goes on.
+    var isActive: Bool { drag.isActive }
+    var liftedPhoto: String? { drag.liftedPhoto }
+    var liftedAlbum: String? { drag.liftedAlbum }
+    func isLifted(_ photo: String) -> Bool { drag.isLifted(photo) }
+    func isHighlighted(_ key: String) -> Bool { drag.isHighlighted(key) }
+
+    func leaveEdge(of album: String) {
+        drag.leaveEdge(of: album)
     }
 
     /// Looks for the release of the mouse button during the drag.
     @ObservationIgnored private var watch: Timer?
 
     /// The change of a drag preview that waits for its turn, and the album strip of the change.
-    @ObservationIgnored var previewPending: Task<Void, Never>?
-    @ObservationIgnored var previewOwner: String?
+    @ObservationIgnored private var previewPending: Task<Void, Never>?
+    @ObservationIgnored private var previewOwner: String?
+
+    /// True when a change of the preview of the strip waits for its turn.
+    func previewWaits(in strip: String) -> Bool { previewOwner == strip }
+
+    /// Changes the preview of a strip. The first change comes at once. A quick next change waits until the interval is over.
+    /// Only the last change of the wait is done, so a fast pass over many photos gives one smooth move.
+    /// A drag that ends in the wait does not change the preview.
+    func schedulePreview(in strip: String, apply: @escaping () -> Void) {
+        cancelPreview()
+        guard let photo = drag.photo else { return }
+        let change = { [weak self] in
+            guard let self else { return }
+            self.previewPending = nil
+            self.previewOwner = nil
+            guard self.drag.photo == photo else { return }
+            self.drag.previewChanged(at: ProcessInfo.processInfo.systemUptime)
+            apply()
+        }
+        let wait = drag.previewWait(at: ProcessInfo.processInfo.systemUptime)
+        if wait <= 0 {
+            change()
+        } else {
+            previewPending = Task {
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                change()
+            }
+            previewOwner = strip
+        }
+    }
 
     /// Cancels the change of the preview that waits.
     /// With a place, only a change of the strip at that place is cancelled. The pointer can enter the next strip before it leaves the last one.

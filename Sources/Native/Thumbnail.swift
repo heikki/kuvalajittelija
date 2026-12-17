@@ -92,7 +92,7 @@ struct Thumbnail: View {
                         .overlay(RoundedRectangle(cornerRadius: 3).inset(by: 3).strokeBorder(Color.page.opacity(0.8), lineWidth: 1))
                 }
             }
-            .opacity(ui.lightbox == photo || ui.drag.isLifted(photo) || ui.dragging.landing == photo ? 0 : 1)
+            .opacity(ui.lightbox == photo || ui.dragging.isLifted(photo) || ui.dragging.landing == photo ? 0 : 1)
             .contentShape(Rectangle())
             .onTapGesture { ui.click(photo) }
             .onReceive(ui.selectionEvents) { changed in
@@ -113,11 +113,11 @@ struct Thumbnail: View {
             .onReceive(ui.hoverEvents) { p, inside in
                 guard p == photo else { return }
                 hovering = inside
-                guard !ui.drag.isActive else { return }
+                guard !ui.dragging.isActive else { return }
                 zoom(inside)
             }
             // After the drag, the zoom follows the pointer again.
-            .onChange(of: ui.drag.isActive) { _, now in
+            .onChange(of: ui.dragging.isActive) { _, now in
                 if !now, whole != hovering { zoom(hovering) }
             }
             .perfHover(photo) { zoom($0) }
