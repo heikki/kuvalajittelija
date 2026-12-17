@@ -188,7 +188,7 @@ struct AssistantTools {
     func albumList() -> String {
         let s = store.sorting
         var lines: [String] = []
-        for a in s.albums where !a.photos.isEmpty {
+        for a in s.albumsWithPhotos {
             let year = s.yearLabel(of: a.key, photos: a.photos)
             let types = Dictionary(grouping: a.photos.compactMap { s.data.types[$0]?.name }, by: { $0 }).mapValues(\.count)
                 .sorted { $0.value > $1.value }.prefix(2).map { "\($0.key) ×\($0.value)" }.joined(separator: "; ")

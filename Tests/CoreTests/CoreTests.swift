@@ -492,7 +492,7 @@ func sampleData() -> PhotoData {
         #expect(AlbumFilter(topic: "rippi").topicCounts(names).map(\.count) == [3, 1, 0, 2])
     }
 
-    @Test func timelineKeepsLoosePhotos() {
+    @Test func timelineShowsOnlyAlbums() {
         let a = Album(key: "a", photos: ["a1"]), b = Album(key: "b", photos: ["b1"])
         let timeline = [
             Decade(decade: 1950, years: [YearRow(year: 1953, albums: [a]), YearRow(year: 1955, albums: [b])], loose: []),
@@ -501,11 +501,11 @@ func sampleData() -> PhotoData {
         ]
         let names = ["a": "Häät", "b": "Joulu"]
         let shown = AlbumFilter(topic: "hää|vihki").apply(to: timeline) { names[$0]! }
-        #expect(shown.map(\.decade) == [1950, 1960])
+        #expect(shown.map(\.decade) == [1950])
         #expect(shown[0].years.map(\.year) == [1953])
-        #expect(shown[1].years.isEmpty)
-        #expect(shown[1].loose == ["s1"])
-        #expect(AlbumFilter().apply(to: timeline) { names[$0]! } == timeline)
+        let all = AlbumFilter().apply(to: timeline) { names[$0]! }
+        #expect(all.map(\.decade) == [1950, 1960, 1970])
+        #expect(all.allSatisfy { $0.loose.isEmpty })
     }
 }
 
@@ -798,8 +798,9 @@ func sampleData() -> PhotoData {
         let s = sorting()
         let t = s.timeline()
         #expect(t.count == 3)
-        #expect(t.albumsOnly.map(\.decade) == [Sorting.decade(s.estimate(album: "a1", photos: ["a1", "a2"]))])
-        #expect(t.albumsOnly.allSatisfy { $0.loose.isEmpty })
+        let albums = AlbumFilter().apply(to: t) { s.name(of: $0) }
+        #expect(albums.map(\.decade) == [Sorting.decade(s.estimate(album: "a1", photos: ["a1", "a2"]))])
+        #expect(albums.allSatisfy { $0.loose.isEmpty })
     }
 }
 

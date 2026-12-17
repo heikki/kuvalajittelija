@@ -51,7 +51,7 @@ struct LooseSidebar: View {
     }
 
     func panel(_ count: Int) -> some View {
-        let sections = ui.looseSections(store)
+        let sections = ui.looseSections()
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(verbatim: "Irtokuvat (\(count))").font(.scaled(18, .bold, scale))

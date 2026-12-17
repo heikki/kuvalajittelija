@@ -154,7 +154,7 @@ struct PhotoStrip: View {
     /// The side bar can hide some loose photos of the decade. They keep their places.
     func drop(_ group: [String], order: [String]) {
         if place == loosePlace {
-            ui.putLoose(group, decade: decade ?? 0, shown: order, store)
+            ui.putLoose(group, decade: decade ?? 0, shown: order)
         } else {
             store.put(group, in: .album(place), order: order)
         }

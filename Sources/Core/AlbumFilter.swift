@@ -71,16 +71,15 @@ struct AlbumFilter: Equatable {
         }
     }
 
-    /// The time line with only the albums that show. A year with no albums goes away.
-    /// The loose photos stay, as on the earlier web page. A decade with no years and no loose photos goes away.
+    /// The albums of the time line that show, without the loose photos. The side bar shows the loose photos.
+    /// A year with no albums goes away, and a decade with no years goes away.
     func apply(to timeline: [Decade], name: (String) -> String) -> [Decade] {
-        guard isOn else { return timeline }
-        return timeline.compactMap { d in
-            let years = d.years.compactMap { row -> YearRow? in
+        timeline.compactMap { d in
+            let years = !isOn ? d.years : d.years.compactMap { row -> YearRow? in
                 let albums = row.albums.filter { matches(name($0.key)) }
                 return albums.isEmpty ? nil : YearRow(year: row.year, albums: albums)
             }
-            return years.isEmpty && d.loose.isEmpty ? nil : Decade(decade: d.decade, years: years, loose: d.loose)
+            return years.isEmpty ? nil : Decade(decade: d.decade, years: years, loose: [])
         }
     }
 }

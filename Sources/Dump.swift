@@ -9,7 +9,7 @@ import Photos
 extension AppModel {
     func dump(to path: String) {
         let sorting = store.sorting
-        let albums: [[String: Any]] = sorting.albums.filter { !$0.photos.isEmpty }.map {
+        let albums: [[String: Any]] = sorting.albumsWithPhotos.map {
             ["key": $0.key, "name": sorting.name(of: $0.key), "photos": $0.photos]
         }
         let photos = sorting.photos

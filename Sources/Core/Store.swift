@@ -81,19 +81,18 @@ final class Store {
     /// This is the only place that knows the paths of the documents in state.json.
     private func write(from old: UserState) {
         let now = Self.now()
-        for p in Set(old.moves.keys).union(state.moves.keys) where old.moves[p] != state.moves[p] {
-            if let to = state.moves[p] { project.put(path: "moves/" + p, value: ["to": to, "at": now]) }
-            else { project.remove(path: "moves/" + p) }
+        var documents: [Project.Document] = []
+        /// Adds a document for each key whose value changed. A key without a value removes its document.
+        func changes<V: Equatable>(_ collection: String, _ old: [String: V], _ new: [String: V],
+                                   id: (String) -> String = { $0 }, json: (String, V) -> Any) {
+            for k in Set(old.keys).union(new.keys) where old[k] != new[k] {
+                documents.append(Project.Document(collection: collection, id: id(k), value: new[k].map { json(k, $0) }))
+            }
         }
-        for k in Set(old.albums.keys).union(state.albums.keys) where old.albums[k] != state.albums[k] {
-            let path = "groups/" + UserState.documentID(k)
-            if let info = state.albums[k] { project.put(path: path, value: info.json(key: k, at: now)) }
-            else { project.remove(path: path) }
-        }
-        for p in Set(old.years.keys).union(state.years.keys) where old.years[p] != state.years[p] {
-            if let y = state.years[p] { project.put(path: "years/" + p, value: ["year": y]) }
-            else { project.remove(path: "years/" + p) }
-        }
+        changes("moves", old.moves, state.moves) { _, to in ["to": to, "at": now] }
+        changes("groups", old.albums, state.albums, id: UserState.documentID) { k, info in info.json(key: k, at: now) }
+        changes("years", old.years, state.years) { _, year in ["year": year] }
+        project.set(documents)
     }
 
     // MARK: Import
@@ -241,7 +240,7 @@ final class Store {
     func delete(album key: String) {
         let photos = photos(in: .album(key))
         let prev = state.albums[key]?.prev ?? [:]
-        let existing = Set(sorting.albums.filter { !$0.photos.isEmpty }.map(\.key))
+        let existing = Set(sorting.albumsWithPhotos.map(\.key))
         perform("Albumin poisto") {
             for p in photos {
                 var to = prev[p] ?? loosePlace

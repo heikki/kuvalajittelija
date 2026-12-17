@@ -8,8 +8,14 @@ struct TimelineView: View {
     @AppStorage("thumbSize") private var thumbSize: Double = 64
     @AppStorage(LooseSidebar.sizeKey) private var looseSize: Double = LooseSidebar.defaultSize
     @AppStorage("textScale") private var textScale: Double = 1
-    @State private var ui = TimelineState()
+    @State private var ui: TimelineState
     @State private var headers = DecadePositions()
+
+    init(store: Store, images: PhotoImages) {
+        self.store = store
+        self.images = images
+        _ui = State(initialValue: TimelineState(store: store))
+    }
     /// The stored size of the photos that a pinch changes: the side bar, or the page.
     func storedSize(sidebar: Bool) -> Double { sidebar ? looseSize : thumbSize }
 
@@ -26,7 +32,7 @@ struct TimelineView: View {
     }
 
     var body: some View {
-        let timeline = ui.timeline(store)
+        let timeline = ui.timeline()
         ScrollViewReader { scroll in
         // The top bar and the time line of the albums on the left, the loose photos in the side bar on the right.
         // The side bar has the full height of the window, as an inspector.
@@ -70,9 +76,7 @@ struct TimelineView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.page = $0 }
                 .onAppear {
                     TimelineState.current = ui
-                    store.willChange = { [ui] in ui.endSearch() }
                     ui.scrollPage = { id, anchor in scroll.scrollTo(id, anchor: anchor) }
-                    ui.pageBlocks = { [ui, store] in ui.blocks(store) }
                     ui.watchEscape()
                     if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.pinch.drift() } }
                 }
@@ -165,7 +169,7 @@ struct TopBar: View {
 
     var body: some View {
         let sorting = store.sorting
-        let albums = sorting.albums.filter { !$0.photos.isEmpty }
+        let albums = sorting.albumsWithPhotos
         let inAlbums = albums.reduce(0) { $0 + $1.photos.count }
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
