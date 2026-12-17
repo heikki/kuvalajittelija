@@ -69,16 +69,6 @@ nonisolated final class Project: @unchecked Sendable {
 
     var backups: URL { folder.appendingPathComponent("varmuuskopiot", isDirectory: true) }
 
-    /// True when the project has work of the user that an import removes: a change in state.json,
-    /// or a group name that is not a default name "Ryhmä N" of the import.
-    var hasUserWork: Bool {
-        if lock.withLock({ state.values.contains { !$0.isEmpty } }) { return true }
-        let names = data()?["names"] as? [String] ?? []
-        return names.contains { !Self.isDefaultName($0) }
-    }
-
-    static func isDefaultName(_ name: String) -> Bool { defaultNameNumber(name) != nil }
-
     /// The number N of a default group name "Ryhmä N", or nil for another name.
     static func defaultNameNumber(_ name: String) -> Int? {
         name.hasPrefix("Ryhmä ") ? Int(name.dropFirst("Ryhmä ".count)) : nil
@@ -102,20 +92,6 @@ nonisolated final class Project: @unchecked Sendable {
             return nil
         }
         return to
-    }
-
-    /// Starts a new project from the result of an import. The changes of the old project go away.
-    /// The old files go to the backup folder first.
-    func reset(data: [String: Any], ids: [String: String]) {
-        backUp("ennen-tuontia")
-        lock.lock()
-        state = ["groups": [:], "moves": [:], "years": [:]]
-        photoIds = ids
-        let s = state
-        lock.unlock()
-        write(data, to: dataURL)
-        write(ids, to: idsURL)
-        write(s, to: stateURL)
     }
 
     /// Keeps new photo data and keeps the changes of the user.

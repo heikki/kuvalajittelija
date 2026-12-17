@@ -359,11 +359,8 @@ struct Lightbox: View {
             var order = group
             order.remove(at: k)
             order.insert(photo, at: t)
-            if place == loosePlace {
-                ui.putLoose([photo], decade: Sorting.decade(store.sorting.estimate(photo)), shown: order)
-            } else {
-                store.put([photo], in: .album(place), order: order)
-            }
+            let target: Place = place == loosePlace ? .loose(decade: Sorting.decade(store.sorting.estimate(photo))) : .album(place)
+            ui.put([photo], in: target, shown: order)
             return true
         }
         var j = i

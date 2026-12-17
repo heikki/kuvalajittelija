@@ -37,13 +37,11 @@ extension AppModel {
     /// The user can undo the import with one undo step. A copy of the project also goes to the backup folder.
     func finishImport(_ chosen: [Library.Album], startOver: Bool) {
         importChoice = nil
-        guard !busy, !chosen.isEmpty else { return }
-        busy = true
+        guard !chosen.isEmpty else { return }
         let keep = project.exists && !startOver
         let albums = keep ? store.sorting.albums.map { (key: $0.key, photos: $0.photos) } : nil
-        Task { @MainActor in
+        run { [self] in
             let r = await runImport(chosen, keep: albums)
-            busy = false; statusText = ""
             guard r.files.data != nil else { alert("Tuonti epäonnistui", "Kuvien tietoja ei voitu tallentaa."); return }
             project.backUp("ennen-tuontia")
             var target = keep ? store.state : UserState()
@@ -59,10 +57,6 @@ extension AppModel {
         var joins: [String: String] = [:]
         var summary = ""
     }
-
-    /// Reads the chosen albums and groups their photos.
-    /// With the albums of the sorting now in keep, the groups and the names stay, and only the new photos get a place.
-    /// Without them, the import makes new groups of all photos.
 
     /// Reads the chosen albums and groups their photos.
     /// With the albums of the sorting now in keep, the groups and the names stay, and only the new photos get a place.
@@ -222,9 +216,8 @@ extension AppModel {
         a.addButton(withTitle: "Luo albumit")
         a.addButton(withTitle: "Kumoa")
         guard a.runModal() == .alertFirstButtonReturn else { return }
-        busy = true
-        status("Luodaan albumeja…")
-        Task {
+        run { [self] in
+            status("Luodaan albumeja…")
             do {
                 let r = try await Library.make(plans, folder: folder)
                 var text = "Kansioon ”\(folder)” tuli \(r.made) albumia."
@@ -233,7 +226,6 @@ extension AppModel {
             } catch {
                 alert("Albumien luonti epäonnistui", error.localizedDescription)
             }
-            busy = false; statusText = ""
         }
     }
 }

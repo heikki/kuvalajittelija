@@ -220,22 +220,19 @@ func sampleData() -> PhotoData {
     @Test func importKeepsACopy() throws {
         let store = try store()
         let project = store.project
-        #expect(!project.hasUserWork)
         store.rename(album: "a1", to: "Juhannus")
-        #expect(project.hasUserWork)
         let before = try Data(contentsOf: project.stateURL)
-        project.reset(data: ["groups": [], "single": [], "names": []], ids: [:])
+        project.backUp("ennen-tuontia")
         let copies = try FileManager.default.contentsOfDirectory(at: project.backups, includingPropertiesForKeys: nil)
         #expect(copies.count == 1)
         #expect(copies.first?.lastPathComponent.hasPrefix("ennen-tuontia-") == true)
         #expect(try Data(contentsOf: copies[0].appendingPathComponent("state.json")) == before)
-        #expect(!project.hasUserWork)
     }
 
     @Test func defaultNames() {
-        #expect(Project.isDefaultName("Ryhmä 7"))
-        #expect(!Project.isDefaultName("Ryhmäkuva"))
-        #expect(!Project.isDefaultName("Ryhmä pihalla"))
+        #expect(Project.defaultNameNumber("Ryhmä 7") == 7)
+        #expect(Project.defaultNameNumber("Ryhmäkuva") == nil)
+        #expect(Project.defaultNameNumber("Ryhmä pihalla") == nil)
     }
 
     @Test func looseOrder() throws {
