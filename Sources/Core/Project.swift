@@ -11,7 +11,7 @@ import Foundation
 /// The lock guards the state and the ids, so the class is safe in all threads.
 nonisolated final class Project: @unchecked Sendable {
     let folder: URL
-    private var state: [String: [String: Any]] = ["groups": [:], "moves": [:], "years": [:]]
+    private var state: [String: [String: JSONValue]] = ["groups": [:], "moves": [:], "years": [:]]
     private var photoIds: [String: String] = [:]
     private let lock = NSLock()
 
@@ -32,10 +32,10 @@ nonisolated final class Project: @unchecked Sendable {
     init(folder: URL) {
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let d = try? Data(contentsOf: stateURL), let s = try? JSONSerialization.jsonObject(with: d) as? [String: [String: Any]] {
+        if let d = try? Data(contentsOf: stateURL), let s = try? JSONDecoder().decode([String: [String: JSONValue]].self, from: d) {
             for (k, v) in s { state[k] = v }
         }
-        if let d = try? Data(contentsOf: idsURL), let m = try? JSONSerialization.jsonObject(with: d) as? [String: String] { photoIds = m }
+        if let d = try? Data(contentsOf: idsURL), let m = try? JSONDecoder().decode([String: String].self, from: d) { photoIds = m }
     }
 
     var dataURL: URL { folder.appendingPathComponent("data.json") }
@@ -52,7 +52,7 @@ nonisolated final class Project: @unchecked Sendable {
     struct Document {
         let collection: String
         let id: String
-        let value: Any?
+        let value: JSONValue?
     }
 
     /// Keeps or removes some documents of state.json, and writes the file once.
@@ -65,7 +65,7 @@ nonisolated final class Project: @unchecked Sendable {
         write(snapshot, to: stateURL)
     }
 
-    func snapshot() -> [String: [String: Any]] { lock.lock(); defer { lock.unlock() }; return state }
+    func snapshot() -> [String: [String: JSONValue]] { lock.withLock { state } }
 
     var backups: URL { folder.appendingPathComponent("varmuuskopiot", isDirectory: true) }
 
@@ -95,9 +95,9 @@ nonisolated final class Project: @unchecked Sendable {
     }
 
     /// Keeps new photo data and keeps the changes of the user.
-    func save(data: [String: Any], ids: [String: String]) {
+    func save(data: PhotoData, ids: [String: String]) {
         lock.withLock { photoIds = ids }
-        write(data, to: dataURL)
+        try? data.file?.write(to: dataURL, options: .atomic)
         write(ids, to: idsURL)
     }
 
@@ -116,13 +116,13 @@ nonisolated final class Project: @unchecked Sendable {
         write(files.ids, to: idsURL)
     }
 
-    func data() -> [String: Any]? {
+    /// The photo data of data.json, or nil when the project has no data.
+    func data() -> PhotoData? {
         guard let d = try? Data(contentsOf: dataURL) else { return nil }
-        return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        return PhotoData(file: d)
     }
 
-    func write(_ value: Any, to url: URL) {
-        guard let d = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { return }
-        try? d.write(to: url, options: .atomic)
+    func write(_ value: some Encodable, to url: URL) {
+        try? JSONValue.file(value)?.write(to: url, options: .atomic)
     }
 }

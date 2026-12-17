@@ -7,38 +7,69 @@ let looseOrderKey = "loose:order"
 let newAlbumPrefix = "new:"
 
 /// The photo data of a project: the result of the import and of the sync (data.json).
-struct PhotoData {
-    var title = ""
+/// The data keeps the whole file. A change of a value goes back to the file. The keys that this version does not know stay in the file.
+nonisolated struct PhotoData: Equatable, Sendable {
+    /// The file as JSON values.
+    private(set) var json: [String: JSONValue]
+
+    var title: String { didSet { json["title"] = JSONValue(title) } }
     /// The groups that the grouping found. The first photo of a group is the key of its album.
-    var groups: [[String]] = []
+    var groups: [[String]] { didSet { json["groups"] = JSONValue(groups) } }
     /// The photos that the grouping put in no group.
-    var single: [String] = []
+    var single: [String] { didSet { json["single"] = JSONValue(single) } }
     /// The first names of the groups, in the order of the groups.
-    var names: [String] = []
-    var types: [String: PrintType] = [:]
-    var tags: [String: [String]] = [:]
-    var captions: [String: String] = [:]
+    var names: [String] { didSet { json["names"] = JSONValue(names) } }
+    /// The print type of each photo. addTypes changes it.
+    private(set) var types: [String: PrintType]
+    var tags: [String: [String]] { didSet { json["tags"] = JSONValue(tags) } }
+    var captions: [String: String] { didSet { json["cap"] = JSONValue(captions) } }
     /// The photos that the source albums do not have now.
-    var gone: [String] = []
+    var gone: [String] { didSet { json["gone"] = JSONValue(gone) } }
+    /// The Photos ids of the source albums.
+    var sources: [String] { didSet { json["sources"] = JSONValue(sources) } }
+    /// The titles of the source albums of each photo.
+    var albums: [String: [String]] { didSet { json["albums"] = JSONValue(albums) } }
+    /// The time of the last import or sync, in seconds from 1970.
+    var synced: Double? { didSet { json["synced"] = synced.map(JSONValue.number) } }
 
-    init() {}
+    init(json: [String: JSONValue] = [:]) {
+        self.json = json
+        func read<T: Decodable>(_ key: String, _ empty: T) -> T { (try? json[key]?.decode(T.self)) ?? empty }
+        title = json["title"]?.string ?? ""
+        groups = read("groups", [])
+        single = read("single", [])
+        names = read("names", [])
+        types = (json["type"]?.object ?? [:]).compactMapValues(PrintType.init(json:))
+        tags = read("tags", [:])
+        captions = read("cap", [:])
+        gone = read("gone", [])
+        sources = read("sources", [])
+        albums = read("albums", [:])
+        synced = json["synced"]?.number
+    }
 
-    init(json: [String: Any]) {
-        title = json["title"] as? String ?? ""
-        groups = json["groups"] as? [[String]] ?? []
-        single = json["single"] as? [String] ?? []
-        names = json["names"] as? [String] ?? []
-        for (photo, value) in json["type"] as? [String: [Any]] ?? [:] {
-            if let type = PrintType(json: value) { types[photo] = type }
+    /// Reads data.json. Gives nil when the file is not a JSON object.
+    init?(file: Data) {
+        guard let json = JSONValue.object(from: file) else { return nil }
+        self.init(json: json)
+    }
+
+    /// The bytes of data.json.
+    var file: Data? { JSONValue.file(json) }
+
+    /// Adds or changes the print types of some photos.
+    mutating func addTypes(_ new: [String: PrintType]) {
+        var o = json["type"]?.object ?? [:]
+        for (photo, type) in new {
+            types[photo] = type
+            o[photo] = type.json
         }
-        tags = json["tags"] as? [String: [String]] ?? [:]
-        captions = json["cap"] as? [String: String] ?? [:]
-        gone = json["gone"] as? [String] ?? []
+        json["type"] = .object(o)
     }
 }
 
 /// The size, the colour and the corners of a paper print.
-struct PrintType: Hashable {
+nonisolated struct PrintType: Hashable, Sendable {
     /// The long side in millimetres.
     var long: Double
     /// The short side in millimetres.
@@ -52,11 +83,13 @@ struct PrintType: Hashable {
         self.long = long; self.short = short; self.colour = colour; self.corners = corners
     }
 
-    init?(json: [Any]) {
-        guard json.count >= 3, let long = (json[0] as? NSNumber)?.doubleValue, let short = (json[1] as? NSNumber)?.doubleValue,
-              let colour = json[2] as? String else { return nil }
-        self.init(long: long, short: short, colour: colour, corners: json.count > 3 ? json[3] as? String ?? "" : "")
+    /// Reads the form of data.json: the long side, the short side, the colour and the corners.
+    init?(json: JSONValue) {
+        guard case .array(let a) = json, a.count >= 3, let long = a[0].number, let short = a[1].number, let colour = a[2].string else { return nil }
+        self.init(long: long, short: short, colour: colour, corners: a.count > 3 ? a[3].string ?? "" : "")
     }
+
+    var json: JSONValue { [.number(long), .number(short), .string(colour), .string(corners)] }
 
     var isBlackAndWhite: Bool { colour == "mustavalkoinen" }
 

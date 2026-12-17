@@ -25,7 +25,7 @@ final class Store {
 
     /// Reads the project files again, for example after an import or a sync.
     func reload() {
-        data = PhotoData(json: project.data() ?? [:])
+        data = project.data() ?? PhotoData()
         state = UserState(json: project.snapshot())
         update()
     }
@@ -84,14 +84,14 @@ final class Store {
         var documents: [Project.Document] = []
         /// Adds a document for each key whose value changed. A key without a value removes its document.
         func changes<V: Equatable>(_ collection: String, _ old: [String: V], _ new: [String: V],
-                                   id: (String) -> String = { $0 }, json: (String, V) -> Any) {
+                                   id: (String) -> String = { $0 }, json: (String, V) -> JSONValue) {
             for k in Set(old.keys).union(new.keys) where old[k] != new[k] {
                 documents.append(Project.Document(collection: collection, id: id(k), value: new[k].map { json(k, $0) }))
             }
         }
-        changes("moves", old.moves, state.moves) { _, to in ["to": to, "at": now] }
+        changes("moves", old.moves, state.moves) { _, to in ["to": .string(to), "at": .string(now)] }
         changes("groups", old.albums, state.albums, id: UserState.documentID) { k, info in info.json(key: k, at: now) }
-        changes("years", old.years, state.years) { _, year in ["year": year] }
+        changes("years", old.years, state.years) { _, year in ["year": .number(Double(year))] }
         project.set(documents)
     }
 
@@ -109,7 +109,7 @@ final class Store {
 
     private func apply(_ files: Project.Files, _ target: UserState) {
         project.restore(files)
-        data = PhotoData(json: files.data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:])
+        data = files.data.flatMap(PhotoData.init(file:)) ?? PhotoData()
         restore(target)
     }
 

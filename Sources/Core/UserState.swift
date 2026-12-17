@@ -19,16 +19,16 @@ struct AlbumInfo: Equatable {
 
     init(name: String = "") { self.name = name }
 
-    init(json: [String: Any]) {
-        name = json["name"] as? String ?? ""
-        status = json["status"] as? String ?? ""
-        note = json["note"] as? String ?? ""
-        if let y = json["year"] as? String { year = y } else if let y = json["year"] as? NSNumber { year = jsNumber(y.doubleValue) }
-        date = json["date"] as? String ?? ""
-        sort = (json["sort"] as? NSNumber)?.doubleValue
-        approx = json["approx"] as? Bool ?? false
-        order = json["order"] as? [String] ?? []
-        prev = json["prev"] as? [String: String] ?? [:]
+    init(json: JSONValue) {
+        name = json["name"]?.string ?? ""
+        status = json["status"]?.string ?? ""
+        note = json["note"]?.string ?? ""
+        if let y = json["year"]?.string { year = y } else if let y = json["year"]?.number { year = jsNumber(y) }
+        date = json["date"]?.string ?? ""
+        sort = json["sort"]?.number
+        approx = json["approx"]?.bool ?? false
+        order = json["order"]?.strings ?? []
+        prev = (json["prev"]?.object ?? [:]).compactMapValues(\.string)
     }
 
     /// The year that the user gave, if it is a possible year.
@@ -45,13 +45,13 @@ struct AlbumInfo: Equatable {
     /// Nil when the user gave no possible year.
     var userYearText: String? { userDate.map { (approx ? "n. " : "") + $0 } }
 
-    func json(key: String, at time: String) -> [String: Any] {
-        var d: [String: Any] = ["name": name, "status": status, "note": note, "key": key, "at": time]
-        if !year.isEmpty || !date.isEmpty { d["year"] = year; d["date"] = date; d["approx"] = approx }
-        if let sort { d["sort"] = sort }
-        if !order.isEmpty { d["order"] = order }
-        if !prev.isEmpty { d["prev"] = prev }
-        return d
+    func json(key: String, at time: String) -> JSONValue {
+        var d: [String: JSONValue] = ["name": .string(name), "status": .string(status), "note": .string(note), "key": .string(key), "at": .string(time)]
+        if !year.isEmpty || !date.isEmpty { d["year"] = .string(year); d["date"] = .string(date); d["approx"] = .bool(approx) }
+        if let sort { d["sort"] = .number(sort) }
+        if !order.isEmpty { d["order"] = JSONValue(order) }
+        if !prev.isEmpty { d["prev"] = JSONValue(prev) }
+        return .object(d)
     }
 
     /// Reads a year from the text of the user, for example "24.6.1976", "6.1976", "1976" or "n. 1977".
@@ -85,17 +85,17 @@ struct UserState: Equatable {
 
     init() {}
 
-    init(json: [String: [String: Any]]) {
-        for (id, value) in json["groups"] ?? [:] {
-            guard let v = value as? [String: Any] else { continue }
-            albums[v["key"] as? String ?? id] = AlbumInfo(json: v)
+    /// Reads the documents of state.json, by collection and id.
+    init(json: [String: [String: JSONValue]]) {
+        for (id, value) in json["groups"] ?? [:] where value.object != nil {
+            albums[value["key"]?.string ?? id] = AlbumInfo(json: value)
         }
         for (photo, value) in json["moves"] ?? [:] {
-            if let to = (value as? [String: Any])?["to"] as? String, !to.isEmpty { moves[photo] = to }
+            if let to = value["to"]?.string, !to.isEmpty { moves[photo] = to }
         }
         for (photo, value) in json["years"] ?? [:] {
-            let y = (value as? [String: Any])?["year"]
-            if let n = (y as? NSNumber)?.intValue ?? (y as? String).flatMap(jsParseInt), n != 0 { years[photo] = n }
+            let y = value["year"]
+            if let n = y?.int ?? y?.string.flatMap(jsParseInt), n != 0 { years[photo] = n }
         }
     }
 
