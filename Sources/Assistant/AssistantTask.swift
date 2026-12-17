@@ -90,8 +90,11 @@ final class AssistantTask {
         guard let json = try? JSONSerialization.data(withJSONObject: config), let configText = String(data: json, encoding: .utf8) else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: claude)
-        p.arguments = ["-p", text, "--mcp-config", configText, "--strict-mcp-config",
-                       "--allowedTools", "mcp__kuvalajittelija", "--output-format", "json"]
+        // Claude gets only the tools of the app: no built-in tools, no other MCP servers, no skills.
+        // A tool that is not allowed is refused without a question. The session is not saved.
+        p.arguments = ["-p", text, "--mcp-config", configText, "--strict-mcp-config", "--tools", "",
+                       "--allowedTools", "mcp__kuvalajittelija", "--permission-mode", "dontAsk",
+                       "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"]
         p.currentDirectoryURL = store.project.folder
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
