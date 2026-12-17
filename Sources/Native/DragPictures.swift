@@ -7,7 +7,7 @@ struct ReturnFlight: View {
     let images: PhotoImages
 
     var body: some View {
-        if let r = ui.returning {
+        if let r = ui.dragging.returning {
             Group {
                 if let image = images.anyCached(r.photo) {
                     Image(nsImage: image).resizable().interpolation(.high).scaleEffect(r.whole ? 1 : 1.25)

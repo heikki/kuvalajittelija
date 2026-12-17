@@ -7,8 +7,6 @@ import SwiftUI
 final class TimelineState {
     /// The state of the time line in the window. The window reads the drop place from it.
     @ObservationIgnored static weak var current: TimelineState?
-    /// The photo that the drag picture flies to after a drop. The photo shows when the drag picture arrives.
-    var landing: String?
 
     /// The open album. One album can be open at a time.
     var openAlbum: String?
@@ -17,17 +15,20 @@ final class TimelineState {
     var lightbox: String?
     /// The drag of a photo or of an album. The old place of a dragged photo looks empty for the whole drag,
     /// so the photo never shows in two places. The small photos do not zoom under the pointer during a drag.
-    @ObservationIgnored let drag = DragSession()
-    /// The size of the small photos during a pinch, as a multiple of the stored size. It is 1 when no pinch goes on.
-    /// Only the layouts of the strips read it. Thus a pinch makes the layout again, but not the views of the photos.
-    var pinchScale: CGFloat = 1
-    /// The size of the small photos of the side bar during a pinch over the side bar, as a multiple of the stored size of the side bar.
-    var sidebarScale: CGFloat = 1
-    @ObservationIgnored var pinching = false
-    /// True when the pinch started over the side bar. Then the pinch changes only the photos of the side bar.
-    @ObservationIgnored var pinchesSidebar = false
-    /// The photo that stays under the pinch point.
-    @ObservationIgnored var anchor: PinchAnchor?
+    @ObservationIgnored let drag: DragSession
+    /// The steps of a drag in the view and the flights of the drag picture.
+    @ObservationIgnored let dragging: Dragging
+    /// The pinch of the small photos.
+    @ObservationIgnored let pinch: Pinch
+
+    init() {
+        let frames = PhotoFrames(), drag = DragSession()
+        self.frames = frames
+        self.drag = drag
+        pinch = Pinch(frames: frames)
+        dragging = Dragging(drag: drag, frames: frames)
+        dragging.endSearch = { [weak self] in self?.endSearch() }
+    }
     /// The filter of the albums by name and topic. The top bar sets it.
     /// The filter is a state of the view. It is not a change of the user, so undo does not go back through it.
     var filter = AlbumFilter()
@@ -36,7 +37,7 @@ final class TimelineState {
 
     /// Removes the focus from the search field.
     /// Then ⌘Z and ⇧⌘Z go to the undo manager of the window, not to the text of the field.
-    /// Call this before each change of the user outside the field.
+    /// The store calls this before each change of the user. Other steps that leave the field call it too.
     func endSearch() {
         if searching { searching = false }
     }
@@ -122,11 +123,6 @@ final class TimelineState {
 
     /// Scrolls the side bar to a view id with an anchor. The side bar sets it.
     @ObservationIgnored var scrollSidebar: (String, UnitPoint) -> Void = { _, _ in }
-    /// Scrolls the side bar by a vertical distance at once. The side bar sets it.
-    @ObservationIgnored var scrollSidebarBy: (CGFloat) -> Void = { _ in }
-
-    /// Scrolls the page to a content offset. The time line sets it.
-    @ObservationIgnored var scrollPageTo: (CGFloat) -> Void = { _ in }
 
     /// The small photo under the pointer. The page finds it, not each photo, because a hover area for each photo
     /// makes each scroll and each layout of the page slower.
@@ -137,7 +133,7 @@ final class TimelineState {
     /// Finds the small photo under the pointer and tells the photos about a change.
     /// The pointer moves, the page scrolls, a strip scrolls or the layout changes. During a pinch nothing changes.
     func updateHover() {
-        guard !pinching else { return }
+        guard !pinch.isActive else { return }
         let now = lightbox == nil ? frames.photoUnderPointer : nil
         guard now != hovered else { return }
         if let old = hovered { hoverEvents.send((old, false)) }
@@ -145,196 +141,12 @@ final class TimelineState {
         if let now { hoverEvents.send((now, true)) }
     }
 
-    func anchorDrift() -> CGFloat? { anchor?.drift(in: frames) }
-
-    /// Scrolls the page so that the anchor photo of the pinch stays under the pinch point.
-    /// The strips call this after their layout, when the photo has its new place.
-    func keepAnchor() {
-        guard let a = anchor, let dy = anchorDrift() else { return }
-        guard abs(dy) > 0.25 else { return }
-        if a.inSidebar { scrollSidebarBy(dy) } else { scrollPageTo(frames.scroll + dy) }
-    }
-
-    func scale(inSidebar: Bool) -> CGFloat { inSidebar ? sidebarScale : pinchScale }
-    /// Looks for the release of the mouse button during the drag.
-    @ObservationIgnored private var watch: Timer?
-
-    /// The change of a drag preview that waits for its turn, and the album strip of the change.
-    @ObservationIgnored var previewPending: Task<Void, Never>?
-    @ObservationIgnored var previewOwner: String?
-
-    /// Cancels the change of the preview that waits.
-    /// With a place, only a change of the strip at that place is cancelled. The pointer can enter the next strip before it leaves the last one.
-    func cancelPreview(of place: String? = nil) {
-        if let place, previewOwner != place { return }
-        previewPending?.cancel()
-        previewPending = nil
-        previewOwner = nil
-    }
-
-    func startAlbumDrag(_ key: String) {
-        endSearch()
-        drag.begin(.album(key))
-        TimelineAnchor.shown?.watchDrops()
-        watchRelease()
-    }
-
-    func startDrag(_ photo: String) {
-        endSearch()
-        returning = nil
-        returnsItself = false
-        grab = nil
-        drag.begin(.photo(photo), group: group(of: photo))
-        TimelineAnchor.shown?.watchDrops()
-        // A photo drag that ends without a drop flies back to the photo (flyBack).
-        // The watch of the mouse button stays for a drag that AppKit returns itself.
-        TimelineAnchor.takeReturns()
-        watchRelease()
-    }
-
-    // MARK: Return of a cancelled drag
-
-    /// True when AppKit does not return the picture of the photo drag. The app then flies it back itself.
-    @ObservationIgnored var returnsItself = false
-    /// The place of the pointer in the dragged photo at the start of the drag.
-    @ObservationIgnored var grab: CGPoint?
-
-    /// The picture of a cancelled photo drag on its flight back to the photo.
-    struct Return: Equatable {
-        let photo: String
-        var rect: CGRect
-        let whole: Bool
-    }
-    var returning: Return?
-
-    /// Flies the drag picture from the pointer back to the photo. The photo shows, without animation, exactly when the picture arrives.
-    /// Without the place of the picture or of the photo, the photo shows at once.
-    /// The pointer is in the space of the time line.
-    private func flyBack(pointer: CGPoint) {
-        guard let photo = drag.liftedPhoto, let to = frames.frame(photo), let from = picture(at: pointer, size: to.size) else { release(); return }
-        stopWatch()
-        cancelPreview()
-        fly(photo, from: from, to: to) { self.release() }
-    }
-
-    /// The place of the drag picture when the pointer is at a point of the time line.
-    /// The picture keeps the place of the pointer in the photo (grab), so its top left corner is at the pointer minus the grab.
-    func picture(at pointer: CGPoint, size: CGSize) -> CGRect? {
-        guard let grab else { return nil }
-        return CGRect(origin: CGPoint(x: pointer.x - grab.x, y: pointer.y - grab.y), size: size)
-    }
-
-    /// Flies the drag picture of a dropped photo from the pointer to its free place.
-    /// The drop hid the photo (land). The photo shows, without animation, exactly when the picture arrives.
-    /// AppKit removes its drag picture at the drop, so no frame shows the empty place without a picture.
-    func flyDrop(_ photo: String, from: CGRect, to: CGRect) {
-        fly(photo, from: from, to: to) {
-            if self.landing == photo { self.landing = nil }
-        }
-    }
-
-    /// Flies a picture of a photo from one place to another. The picture shows at the start place in the first frame.
-    /// The last step shows the photo in the same frame as the picture goes away.
-    private func fly(_ photo: String, from: CGRect, to: CGRect, then show: @escaping () -> Void) {
-        returning = Return(photo: photo, rect: from, whole: frames.whole.contains(photo))
-        let distance = hypot(to.midX - from.midX, to.midY - from.midY)
-        let duration = min(0.45, max(0.25, Double(distance) / 1500))
-        Task {
-            // The picture first shows at the pointer. The flight starts in the next frame.
-            try? await Task.sleep(for: .milliseconds(20))
-            guard returning?.photo == photo else { return }
-            withAnimation(Lightbox.curve(duration)) {
-                returning?.rect = to
-            } completion: {
-                guard self.returning?.photo == photo else { return }
-                // The photo shows in the same frame as the picture goes away, without a fade.
-                withoutAnimation {
-                    self.returning = nil
-                    show()
-                }
-            }
-        }
-    }
-
-    func enter(_ key: String? = nil) {
-        if let key { withAnimation(ReorderDrop.curve) { drag.enter(key) } }
-    }
-
-    func leave(_ key: String? = nil) {
-        if let key { withAnimation(ReorderDrop.curve) { drag.leave(key) } }
-    }
-
-    func set(edge: DropEdge?) {
-        guard drag.edge != edge else { return }
-        withAnimation(ReorderDrop.curve) { drag.set(edge: edge) }
-    }
-
-    func endDrag() {
-        endSearch()
-        cancelPreview()
-        drag.drop()
-        stopWatch()
-    }
-
-    /// Shows the dragged photo again when the drag ended and no drop came, for example after Esc or a release outside a target.
-    /// The source of the drag calls this at the end of each drag. After a drop, the drag is already over.
-    /// A photo drag gives the place of the pointer in the time line. The picture of the drag then flies back to the photo.
-    /// The call waits for one turn of the main actor, because the drop call can come after the end of the session.
-    /// For an album drag, the end comes only after the system moved the drag picture back. The watch of the mouse button is quicker after a release.
-    func dragEnded(at pointer: CGPoint? = nil) {
-        // The photo of a drop shows at the end of the flight to its place.
-        if returning?.photo != landing { landing = nil }
-        Task {
-            guard drag.isActive else { return }
-            if returnsItself, let pointer { flyBack(pointer: pointer) } else { release() }
-        }
-    }
-
-    /// Hides a dropped photo while the drag picture flies to it.
-    /// The end of the drag session shows it. A second wait shows it also when no end comes.
-    func land(_ photo: String) {
-        landing = photo
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            if landing == photo, returning?.photo != photo { landing = nil }
-        }
-    }
-
-    private func release() {
-        stopWatch()
-        cancelPreview()
-        drag.release()
-    }
-
-    /// Shows the dragged photo again when the mouse button is up and no drop came.
-    /// The photo then shows while the system moves the drag picture back to it.
-    /// The timer runs in the common modes, because the drag runs the event loop in the tracking mode.
-    private func watchRelease() {
-        guard watch == nil else { return }
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard NSEvent.pressedMouseButtons == 0 else { return }
-            MainActor.assumeIsolated {
-                guard let self, self.drag.isActive else { self?.stopWatch(); return }
-                // The photo of a drag that the app returns shows at the end of the flight back.
-                guard !self.returnsItself else { return }
-                self.release()
-            }
-        }
-        watch = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    private func stopWatch() {
-        watch?.invalidate()
-        watch = nil
-    }
-
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
     /// The zoom of the small photo when the lightbox opens. The open flight starts from it.
     @ObservationIgnored var openZoom: CGFloat = 1.25
     /// The places of the small photos. The lightbox flies from them.
-    @ObservationIgnored let frames = PhotoFrames()
+    @ObservationIgnored let frames: PhotoFrames
 
     /// The photo that the page shows behind the lightbox. The strip of the photo scrolls the page to it when it is not in view.
     var follow: Follow?
@@ -403,6 +215,7 @@ final class TimelineState {
 
     /// Opens an album and puts its name in edit.
     func rename(_ key: String) {
+        endSearch()
         withAnimation(.snappy(duration: 0.3)) { openAlbum = key }
         renaming = key
     }

@@ -43,13 +43,13 @@ struct AlbumRow: View {
                         .foregroundStyle(.secondary)
                     }
                     .onDrag {
-                        ui.startAlbumDrag(album.key)
+                        ui.dragging.startAlbumDrag(album.key)
                         return NSItemProvider.insideApp(albumDragPrefix + album.key)
                     } preview: {
                         AlbumDragPreview(name: sorting.name(of: album.key), photos: album.photos, images: images)
                     }
                     .onDragSessionUpdated { session in
-                        if case .ended = session.phase { ui.dragEnded() }
+                        if case .ended = session.phase { ui.dragging.dragEnded() }
                     }
                 }
             }

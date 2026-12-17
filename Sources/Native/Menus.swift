@@ -1,27 +1,24 @@
 import SwiftUI
 
-/// The actions of an album. Each action first takes the focus from the search field, so that ⌘Z undoes the action.
+/// The actions of an album.
 struct AlbumMenu: View {
     let key: String
     let store: Store
     let ui: TimelineState
 
     var body: some View {
-        Button("Nimeä uudelleen") { ui.endSearch(); ui.rename(key) }
+        Button("Nimeä uudelleen") { ui.rename(key) }
         Menu("Yhdistä albumiin") {
             ForEach(store.sorting.albumsByName(except: key), id: \.key) { a in
-                Button(a.name) { ui.endSearch(); ui.join(key, into: a.key, store) }
+                Button(a.name) { ui.join(key, into: a.key, store) }
             }
         }
         Divider()
-        Button("Poista albumi", role: .destructive) {
-            ui.endSearch()
-            store.delete(album: key)
-        }
+        Button("Poista albumi", role: .destructive) { store.delete(album: key) }
     }
 }
 
-/// The actions of one photo. Each action first takes the focus from the search field, so that ⌘Z undoes the action.
+/// The actions of one photo.
 struct PhotoMenu: View {
     let photo: String
     let store: Store
@@ -36,21 +33,20 @@ struct PhotoMenu: View {
         let sorting = store.sorting
         let inAlbums = group.filter { sorting.place(of: $0) != loosePlace }.count
         if inAlbums > 0 {
-            Button(n > 1 ? "Poista albumista (\(inAlbums) kuvaa)" : "Poista albumista") { ui.endSearch(); store.removeFromAlbum(group) }
+            Button(n > 1 ? "Poista albumista (\(inAlbums) kuvaa)" : "Poista albumista") { store.removeFromAlbum(group) }
         }
         Menu(n > 1 ? "Siirrä \(n) kuvaa albumiin" : "Siirrä albumiin") {
             ForEach(targets(group), id: \.key) { a in
-                Button(a.name) { ui.endSearch(); store.add(group, to: a.key) }
+                Button(a.name) { store.add(group, to: a.key) }
             }
         }
         // A decade with no albums is not on the page. This menu reaches it too.
         Menu(n > 1 ? "Siirrä \(n) kuvaa vuosikymmenelle" : "Siirrä vuosikymmenelle") {
             ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
-                Button(decadeTitle(d)) { ui.endSearch(); store.move(group, toDecade: d) }
+                Button(decadeTitle(d)) { store.move(group, toDecade: d) }
             }
         }
         Button(n > 1 ? "Tee uusi albumi näistä \(n) kuvasta" : "Tee uusi albumi tästä kuvasta") {
-            ui.endSearch()
             close?()
             ui.rename(store.newAlbum(group))
         }

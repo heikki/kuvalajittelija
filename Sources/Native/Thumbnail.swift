@@ -65,7 +65,7 @@ struct Thumbnail: View {
                     .overlay(RoundedRectangle(cornerRadius: 3).inset(by: 3).strokeBorder(Color.page.opacity(0.8), lineWidth: 1))
             }
         }
-        .opacity(ui?.lightbox == photo || ui?.drag.isLifted(photo) == true || ui?.landing == photo ? 0 : 1)
+        .opacity(ui?.lightbox == photo || ui?.drag.isLifted(photo) == true || ui?.dragging.landing == photo ? 0 : 1)
         .contentShape(Rectangle())
         .onTapGesture { ui?.click(photo) }
         .onReceive(ui?.selectionEvents ?? Self.noSelection) { changed in
@@ -104,7 +104,7 @@ struct Thumbnail: View {
         }
         // The strips read the dragged photo while the drag goes on, because the dragged data comes only at the drop.
         .onDrag {
-            ui?.startDrag(photo)
+            if let ui { ui.dragging.startDrag(photo, group: ui.group(of: photo)) }
             return NSItemProvider.insideApp(photo)
         } preview: {
             // A selected photo drags the whole selection: a stack with the count.
@@ -120,8 +120,8 @@ struct Thumbnail: View {
         // so the end reads the real place of the pointer on the screen.
         .onDragSessionUpdated { session in
             switch session.phase {
-            case .initial: ui?.grab = session.location
-            case .ended: ui?.dragEnded(at: TimelineAnchor.shown?.pointer)
+            case .initial: ui?.dragging.grab = session.location
+            case .ended: ui?.dragging.dragEnded(at: TimelineAnchor.shown?.pointer)
             default: break
             }
         }
