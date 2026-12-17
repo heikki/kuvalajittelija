@@ -3,8 +3,16 @@ import SwiftUI
 import Photos
 import Vision
 
-/// The app: one window with the time line, and the menus of the app.
+/// Starts the app, or the MCP process with --mcp. Claude starts the MCP process.
 @main
+enum Entry {
+    static func main() {
+        if CommandLine.arguments.contains("--mcp") { AssistantBridge.run() }
+        Kuvalajittelija.main()
+    }
+}
+
+/// The app: one window with the time line, and the menus of the app.
 struct Kuvalajittelija: SwiftUI.App {
     @State private var model = AppModel()
 
@@ -71,6 +79,8 @@ final class AppModel {
     let project = Project.current()
     let store: Store
     let images: PhotoImages
+    /// The MCP server for Claude.
+    @ObservationIgnored let assistant: AssistantServer
     /// The status of the work, below the title of the window.
     var statusText = ""
     /// The albums of the import sheet. The sheet is open when this is not nil.
@@ -86,6 +96,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "view")
         store = Store(project: project)
         images = PhotoImages(project: project)
+        assistant = AssistantServer(store: store)
     }
 
     /// The window of the time line.
@@ -112,6 +123,8 @@ final class AppModel {
                 if ProcessInfo.processInfo.environment["KL_SHEET"] == "import" { importChoice = Self.sampleAlbums() }
                 snap(to: path); return
             }
+            assistant.onChanges = { [weak self] summary in self?.showNote("Claude: " + summary) }
+            assistant.start()
             if project.exists { _ = await Library.requestAccess(); images.accessChanged() }
             if project.exists { await startSync() }
         }
@@ -149,6 +162,16 @@ final class AppModel {
 
     func status(_ text: String) {
         statusText = text
+    }
+
+    /// Shows a note below the title for a while, when no work runs.
+    func showNote(_ text: String) {
+        guard !busy else { return }
+        statusText = text
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(15))
+            if statusText == text { statusText = "" }
+        }
     }
 
     func alert(_ title: String, _ text: String) {
