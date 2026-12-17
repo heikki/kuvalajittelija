@@ -68,84 +68,80 @@ final class AssistantServer {
         }
     }
 
-    private func send(_ message: [String: Any], on c: NWConnection) {
-        guard var d = try? JSONSerialization.data(withJSONObject: message) else { return }
-        d.append(0x0A)
+    private func send(_ message: some Encodable, on c: NWConnection) {
+        guard let d = MCP.line(message) else { return }
         c.send(content: d, completion: .idempotent)
     }
 
     private func handle(_ line: Data, on c: NWConnection) {
-        guard let m = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
-        let id = m["id"]
-        let method = m["method"] as? String ?? ""
-        let params = m["params"] as? [String: Any] ?? [:]
+        let decoder = JSONDecoder()
         // A notification has no id and gets no answer.
-        guard let id else { return }
-        func reply(_ result: [String: Any]) { send(["jsonrpc": "2.0", "id": id, "result": result], on: c) }
-        switch method {
+        guard let head = try? decoder.decode(MCP.Head.self, from: line), let id = head.id else { return }
+        switch head.method {
         case "initialize":
-            reply([
-                "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
-                "capabilities": ["tools": [:]],
-                "serverInfo": ["name": "kuvalajittelija", "version": "1.0"],
-                "instructions": AssistantTools.instructions,
-            ])
+            let params = (try? decoder.decode(MCP.Request<MCP.InitializeParams>.self, from: line))?.params
+            send(MCP.Response(id: id, result: MCP.InitializeResult(
+                protocolVersion: params?.protocolVersion ?? "2025-06-18",
+                serverInfo: .init(name: "kuvalajittelija", version: "1.0"),
+                instructions: AssistantTools.instructions)), on: c)
         case "ping":
-            reply([:])
+            send(MCP.Response(id: id, result: MCP.Empty()), on: c)
         case "tools/list":
-            reply(["tools": AssistantTools.list])
+            send(MCP.Response(id: id, result: MCP.ToolList(tools: AssistantTools.list)), on: c)
         case "tools/call":
-            let name = params["name"] as? String ?? ""
-            let args = params["arguments"] as? [String: Any] ?? [:]
+            let call = (try? decoder.decode(MCP.Request<MCP.CallParams>.self, from: line))?.params
             Task { @MainActor in
-                let content = await self.call(name, args)
-                reply(content)
+                let result = await self.call(call?.name ?? "", call?.arguments ?? [:])
+                self.send(MCP.Response(id: id, result: result), on: c)
             }
         default:
-            send(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Unknown method \(method)"]], on: c)
+            send(MCP.ErrorResponse.unknownMethod(head.method, id: id), on: c)
         }
     }
 
+    /// The arguments of the tools. A tool without arguments reads none.
+    nonisolated struct LooseArguments: Decodable { let decade: Int? }
+    nonisolated struct AlbumArguments: Decodable { let album: String; let offset: Int? }
+    nonisolated struct PhotosArguments: Decodable { let photos: [String] }
+    nonisolated struct ChangeArguments: Decodable { let changes: [JSONValue]?; let summary: String? }
+
     /// Runs one tool. Gives the result of tools/call.
-    func call(_ name: String, _ args: [String: Any]) async -> [String: Any] {
-        func text(_ s: String, error: Bool = false) -> [String: Any] {
-            ["content": [["type": "text", "text": s]], "isError": error]
-        }
+    func call(_ name: String, _ args: JSONValue) async -> MCP.ToolResult {
         let tools = AssistantTools(store: store)
         switch name {
         case "list_albums":
-            return text(tools.albumList())
+            return .text(tools.albumList())
         case "list_loose":
-            return text(tools.looseList(decade: (args["decade"] as? NSNumber)?.intValue))
+            return .text(tools.looseList(decade: (try? args.decode(LooseArguments.self))?.decade))
         case "show_album":
-            guard let key = args["album"] as? String, let album = store.sorting.album(key) else {
-                return text("No album has this key. Use the keys of list_albums.", error: true)
+            guard let a = try? args.decode(AlbumArguments.self), let album = store.sorting.album(a.album) else {
+                return .text("No album has this key. Use the keys of list_albums.", error: true)
             }
-            let offset = (args["offset"] as? NSNumber)?.intValue ?? 0
+            let offset = a.offset ?? 0
             return await tools.sheet(Array(album.photos.dropFirst(offset).prefix(ContactSheet.maxPhotos)),
-                                     title: "\(store.sorting.name(of: key)): photos \(offset + 1)–\(min(album.photos.count, offset + ContactSheet.maxPhotos)) of \(album.photos.count)",
+                                     title: "\(store.sorting.name(of: a.album)): photos \(offset + 1)–\(min(album.photos.count, offset + ContactSheet.maxPhotos)) of \(album.photos.count)",
                                      first: offset + 1)
         case "show_photos":
-            let photos = (args["photos"] as? [String] ?? []).filter { store.sorting.base[$0] != nil }
-            guard !photos.isEmpty else { return text("Give the names of photos of the project.", error: true) }
+            let photos = ((try? args.decode(PhotosArguments.self))?.photos ?? []).filter { store.sorting.base[$0] != nil }
+            guard !photos.isEmpty else { return .text("Give the names of photos of the project.", error: true) }
             return await tools.sheet(Array(photos.prefix(ContactSheet.maxPhotos)), title: "\(photos.count) photos", first: 1)
         case "apply_changes":
-            let list = args["changes"] as? [[String: Any]] ?? []
-            let summary = args["summary"] as? String ?? ""
+            let a = try? args.decode(ChangeArguments.self)
+            let summary = a?.summary ?? ""
             do {
                 var changes: [Change] = []
-                for (i, j) in list.enumerated() {
-                    do { changes.append(try Change(json: j)) } catch { return text("Change \(i + 1): \(error)", error: true) }
+                for (i, j) in (a?.changes ?? []).enumerated() {
+                    do { changes.append(try Change(json: j)) } catch { return .text("Change \(i + 1): \(error)", error: true) }
                 }
-                guard !changes.isEmpty else { return text("Give at least one change.", error: true) }
+                guard !changes.isEmpty else { return .text("Give at least one change.", error: true) }
                 let made = try store.apply(changes, name: "Muutokset")
                 if !summary.isEmpty { onChanges?(summary) }
-                return text("Done: \(changes.count) changes as one undo step." + (made.isEmpty ? "" : " New album keys: " + made.joined(separator: ", ")))
+                return .text("Done: \(changes.count) changes as one undo step." + (made.isEmpty ? "" : " New album keys: " + made.joined(separator: ", ")))
             } catch {
-                return text("No change was made. \(error)", error: true)
+                return .text("No change was made. \(error)", error: true)
             }
         default:
-            return text("Unknown tool \(name).", error: true)
+            return .text("Unknown tool \(name).", error: true)
         }
     }
 }
@@ -162,27 +158,27 @@ struct AssistantTools {
     A good album name tells the event and the place, for example "Juhannus mökillä" or "Häät Tampereella". Do not put the year in the name.
     """
 
-    static let list: [[String: Any]] = [
-        ["name": "list_albums", "description": "Lists the albums: key, name, year, number of photos, print types and captions. Also counts the loose photos by decade.",
-         "inputSchema": ["type": "object", "properties": [:]]],
-        ["name": "list_loose", "description": "Lists the loose photos with the estimated year, the print type and the caption.",
-         "inputSchema": ["type": "object", "properties": ["decade": ["type": "integer", "description": "Only this decade, for example 1970."]]]],
-        ["name": "show_album", "description": "Shows the photos of an album as one numbered contact sheet image, \(ContactSheet.maxPhotos) photos at a time.",
-         "inputSchema": ["type": "object", "properties": ["album": ["type": "string"], "offset": ["type": "integer", "description": "The first photo, from 0."]],
-                         "required": ["album"]]],
-        ["name": "show_photos", "description": "Shows the given photos as one numbered contact sheet image, at most \(ContactSheet.maxPhotos) photos.",
-         "inputSchema": ["type": "object", "properties": ["photos": ["type": "array", "items": ["type": "string"]]], "required": ["photos"]]],
-        ["name": "apply_changes",
-         "description": """
-         Makes a list of changes as one action. One undo in the app removes all of them. When one change is not correct, no change is made.
-         Operations: {"op":"rename","album":KEY,"name":TEXT}, {"op":"set_year","album":KEY,"year":"1968" or "24.6.1968" or "n. 1968"},
-         {"op":"merge","source":KEY,"target":KEY,"name":optional TEXT}, {"op":"move","photos":[NAMES],"album":KEY},
-         {"op":"new_album","photos":[NAMES],"name":TEXT} (its key is "new:" + the name), {"op":"loose","photos":[NAMES]}.
-         """,
-         "inputSchema": ["type": "object", "properties": [
-            "changes": ["type": "array", "items": ["type": "object"]],
-            "summary": ["type": "string", "description": "A short summary in Finnish for the user."],
-         ], "required": ["changes", "summary"]]],
+    static let list: [MCP.Tool] = [
+        MCP.Tool(name: "list_albums", description: "Lists the albums: key, name, year, number of photos, print types and captions. Also counts the loose photos by decade.",
+                 inputSchema: ["type": "object", "properties": [:]]),
+        MCP.Tool(name: "list_loose", description: "Lists the loose photos with the estimated year, the print type and the caption.",
+                 inputSchema: ["type": "object", "properties": ["decade": ["type": "integer", "description": "Only this decade, for example 1970."]]]),
+        MCP.Tool(name: "show_album", description: "Shows the photos of an album as one numbered contact sheet image, \(ContactSheet.maxPhotos) photos at a time.",
+                 inputSchema: ["type": "object", "properties": ["album": ["type": "string"], "offset": ["type": "integer", "description": "The first photo, from 0."]],
+                               "required": ["album"]]),
+        MCP.Tool(name: "show_photos", description: "Shows the given photos as one numbered contact sheet image, at most \(ContactSheet.maxPhotos) photos.",
+                 inputSchema: ["type": "object", "properties": ["photos": ["type": "array", "items": ["type": "string"]]], "required": ["photos"]]),
+        MCP.Tool(name: "apply_changes",
+                 description: """
+                 Makes a list of changes as one action. One undo in the app removes all of them. When one change is not correct, no change is made.
+                 Operations: {"op":"rename","album":KEY,"name":TEXT}, {"op":"set_year","album":KEY,"year":"1968" or "24.6.1968" or "n. 1968"},
+                 {"op":"merge","source":KEY,"target":KEY,"name":optional TEXT}, {"op":"move","photos":[NAMES],"album":KEY},
+                 {"op":"new_album","photos":[NAMES],"name":TEXT} (its key is "new:" + the name), {"op":"loose","photos":[NAMES]}.
+                 """,
+                 inputSchema: ["type": "object", "properties": [
+                    "changes": ["type": "array", "items": ["type": "object"]],
+                    "summary": ["type": "string", "description": "A short summary in Finnish for the user."],
+                 ], "required": ["changes", "summary"]]),
     ]
 
     func albumList() -> String {
@@ -209,7 +205,7 @@ struct AssistantTools {
     }
 
     /// A contact sheet of the photos and a list of their numbers and names.
-    func sheet(_ photos: [String], title: String, first: Int) async -> [String: Any] {
+    func sheet(_ photos: [String], title: String, first: Int) async -> MCP.ToolResult {
         let s = store.sorting
         let ids = store.project.ids
         var images: [CGImage?] = []
@@ -220,8 +216,6 @@ struct AssistantTools {
         let list = photos.enumerated().map { i, p in
             "\(first + i). \(p) · \(s.data.types[p]?.name ?? PrintType.unknownName)" + (s.data.captions[p].map { " · \($0)" } ?? "")
         }.joined(separator: "\n")
-        var content: [[String: Any]] = [["type": "text", "text": title + "\n" + list]]
-        if let jpeg { content.append(["type": "image", "data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]) }
-        return ["content": content, "isError": false]
+        return MCP.ToolResult(content: [.text(title + "\n" + list)] + (jpeg.map { [.jpeg($0)] } ?? []))
     }
 }
