@@ -102,9 +102,9 @@ struct PhotoStrip: View {
             if photos.contains(photo) {
                 Thumbnail(photo: photo, images: images, size: size, ui: ui)
                     // The dragged photo leaves an empty place where the drop puts it.
-                    .opacity(showsSlot && ui.drag.photo == photo ? 0 : 1)
-                    .overlay { if showsSlot && ui.drag.photo == photo { DropSlot() } }
-                    .layoutValue(key: SlotKey.self, value: showsSlot && ui.drag.photo == photo)
+                    .opacity(showsSlot && ui.dragging.photo == photo ? 0 : 1)
+                    .overlay { if showsSlot && ui.dragging.photo == photo { DropSlot() } }
+                    .layoutValue(key: SlotKey.self, value: showsSlot && ui.dragging.photo == photo)
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
                     // The layout of the strip keeps the place of the photo.
@@ -120,7 +120,7 @@ struct PhotoStrip: View {
 
     /// The order when the pointer is on the edge of the album row: the dragged photo first or last.
     var edgeOrder: [String]? {
-        guard let e = ui.drag.edge, e.album == key, let d = ui.drag.photo else { return nil }
+        guard let e = ui.dragging.edge, e.album == key, let d = ui.dragging.photo else { return nil }
         let others = photos.filter { $0 != d }
         return e.atStart ? [d] + others : others + [d]
     }

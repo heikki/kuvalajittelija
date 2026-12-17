@@ -13,10 +13,9 @@ final class TimelineState {
     /// The album whose name field gets the focus.
     var renaming: String?
     var lightbox: String?
-    /// The drag of a photo or of an album. The old place of a dragged photo looks empty for the whole drag,
-    /// so the photo never shows in two places. The small photos do not zoom under the pointer during a drag.
-    @ObservationIgnored let drag: DragSession
-    /// The steps of a drag in the view and the flights of the drag picture.
+    /// The drag of a photo or of an album: what the drag moves, its steps and the flights of the drag picture.
+    /// The old place of a dragged photo looks empty for the whole drag, so the photo never shows in two places.
+    /// The small photos do not zoom under the pointer during a drag.
     @ObservationIgnored let dragging: Dragging
     /// The pinch of the small photos.
     @ObservationIgnored let pinch: Pinch
@@ -26,11 +25,10 @@ final class TimelineState {
 
     init(store: Store) {
         self.store = store
-        let frames = PhotoFrames(), drag = DragSession()
+        let frames = PhotoFrames()
         self.frames = frames
-        self.drag = drag
         pinch = Pinch(frames: frames)
-        dragging = Dragging(drag: drag, frames: frames)
+        dragging = Dragging(frames: frames)
         dragging.endSearch = { [weak self] in self?.endSearch() }
         store.willChange = { [weak self] in self?.endSearch() }
     }
@@ -117,7 +115,7 @@ final class TimelineState {
     func watchEscape() {
         guard escape == nil else { return }
         escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53, !self.selection.isEmpty, self.lightbox == nil, !self.drag.isActive,
+            guard let self, event.keyCode == 53, !self.selection.isEmpty, self.lightbox == nil, !self.dragging.isActive,
                   !(event.window?.firstResponder is NSText) else { return event }
             self.select { $0.clear() }
             return nil

@@ -14,11 +14,11 @@ struct EdgeDrop: DropDelegate {
 
     /// The dragged album, when this row takes it.
     var albumDrag: String? {
-        guard let a = ui.drag.album, a != album.key else { return nil }
+        guard let a = ui.dragging.album, a != album.key else { return nil }
         return a
     }
 
-    func validateDrop(info: DropInfo) -> Bool { ui.drag.photo != nil || albumDrag != nil }
+    func validateDrop(info: DropInfo) -> Bool { ui.dragging.photo != nil || albumDrag != nil }
 
     func dropEntered(info: DropInfo) {
         if albumDrag != nil { ui.dragging.enter("merge:" + album.key) } else { update(info) }
@@ -31,7 +31,7 @@ struct EdgeDrop: DropDelegate {
 
     func dropExited(info: DropInfo) {
         if albumDrag != nil { ui.dragging.leave("merge:" + album.key) }
-        if ui.drag.edge?.album == album.key { withAnimation(ReorderDrop.curve) { ui.drag.leaveEdge(of: album.key) } }
+        if ui.dragging.edge?.album == album.key { withAnimation(ReorderDrop.curve) { ui.dragging.leaveEdge(of: album.key) } }
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -40,8 +40,8 @@ struct EdgeDrop: DropDelegate {
             ui.join(source, into: album.key)
             return true
         }
-        guard ui.drag.photo != nil else { return false }
-        let group = ui.drag.group
+        guard ui.dragging.photo != nil else { return false }
+        let group = ui.dragging.group
         let atStart = info.location.x < stripX
         ui.dragging.endDrag()
         withoutAnimation {
@@ -51,7 +51,7 @@ struct EdgeDrop: DropDelegate {
     }
 
     func update(_ info: DropInfo) {
-        guard ui.drag.photo != nil else { return }
+        guard ui.dragging.photo != nil else { return }
         ui.dragging.set(edge: DropEdge(album: album.key, atStart: info.location.x < stripX))
     }
 }
@@ -66,7 +66,7 @@ struct PhotoDrop: DropDelegate {
     /// True when the target takes one of the dragged photos.
     var accepts: (String) -> Bool = { _ in true }
 
-    func validateDrop(info: DropInfo) -> Bool { ui.drag.photo != nil && ui.drag.group.contains(where: accepts) }
+    func validateDrop(info: DropInfo) -> Bool { ui.dragging.photo != nil && ui.dragging.group.contains(where: accepts) }
 
     /// A target that refuses the photo shows no highlight.
     /// The dragged photo does not change during a drag, so the exit call makes the same choice.
@@ -83,8 +83,8 @@ struct PhotoDrop: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard ui.drag.photo != nil else { return false }
-        let group = ui.drag.group
+        guard ui.dragging.photo != nil else { return false }
+        let group = ui.dragging.group
         ui.dragging.endDrag()
         action(group)
         return true
@@ -109,12 +109,12 @@ struct ReorderDrop: DropDelegate {
 
     /// The dragged album, when this strip takes it. The strip of another album takes it and joins the two albums.
     var albumDrag: String? {
-        guard strip.place != loosePlace, let a = strip.ui.drag.album, a != strip.place else { return nil }
+        guard strip.place != loosePlace, let a = strip.ui.dragging.album, a != strip.place else { return nil }
         return a
     }
 
     func validateDrop(info: DropInfo) -> Bool {
-        (strip.ui.drag.photo != nil || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
+        (strip.ui.dragging.photo != nil || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
     }
 
     func dropEntered(info: DropInfo) {
@@ -141,12 +141,12 @@ struct ReorderDrop: DropDelegate {
             strip.ui.join(source, into: strip.place)
             return true
         }
-        guard let photo = strip.ui.drag.photo else { return false }
+        guard let photo = strip.ui.dragging.photo else { return false }
         // A change that still waits is the place of the drop.
-        let waiting = strip.ui.dragging.previewOwner == strip.key
+        let waiting = strip.ui.dragging.previewWaits(in: strip.key)
         strip.ui.dragging.cancelPreview()
         let order = waiting ? strip.order(at: info.location, with: photo) : preview ?? strip.order(at: info.location, with: photo)
-        let group = strip.ui.drag.group
+        let group = strip.ui.dragging.group
         strip.ui.dragging.endDrag()
         // The new order of the album is the order of the preview, so the photos do not move again.
         withoutAnimation {
@@ -156,32 +156,14 @@ struct ReorderDrop: DropDelegate {
         return true
     }
 
+    /// Shows the order of the strip with the dragged photo under the pointer. The drag sets the time of the change.
     func update(_ info: DropInfo) {
-        guard let photo = strip.ui.drag.photo else { return }
+        guard let photo = strip.ui.dragging.photo else { return }
         let order = strip.order(at: info.location, with: photo)
-        let ui = strip.ui
-        ui.dragging.cancelPreview()
-        guard order != preview else { return }
-        // The first change comes at once. A quick next change waits until the interval is over.
-        // Only the last order of the wait is shown, so a fast pass over many photos gives one smooth move.
-        let wait = ui.drag.previewWait(at: ProcessInfo.processInfo.systemUptime)
+        guard order != preview else { strip.ui.dragging.cancelPreview(); return }
         let binding = $preview
-        let apply = {
-            ui.dragging.previewPending = nil
-            ui.dragging.previewOwner = nil
-            // A drag that ended in the wait does not change the preview.
-            guard ui.drag.photo == photo else { return }
-            ui.drag.previewChanged(at: ProcessInfo.processInfo.systemUptime)
+        strip.ui.dragging.schedulePreview(in: strip.key) {
             withAnimation(Self.curve) { binding.wrappedValue = order }
-        }
-        if wait <= 0 {
-            apply()
-        } else {
-            ui.dragging.previewPending = Task {
-                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
-                apply()
-            }
-            ui.dragging.previewOwner = strip.key
         }
     }
 }

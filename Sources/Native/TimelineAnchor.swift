@@ -67,7 +67,7 @@ final class TimelineAnchor: NSView {
             do {
                 // Read the free place before the drop. The drop removes it.
                 let ui = TimelineState.current
-                let photo = ui?.drag.photo
+                let photo = ui?.dragging.photo
                 let target = ui?.frames.slotFrame()
                 // The drag picture has the size of the photo at the start of the drag. The drop can remove that place.
                 let start = photo.flatMap { p in ui?.frames.frame(p) }
@@ -139,7 +139,7 @@ extension NSDraggingSession {
     /// After the exchange of the methods, this name calls the original method of AppKit.
     @objc func kl_setStartLocation(_ point: NSPoint) {
         kl_setStartLocation(point)
-        guard let ui = TimelineState.current, ui.drag.liftedPhoto != nil, !ui.dragging.returnsItself else { return }
+        guard let ui = TimelineState.current, ui.dragging.liftedPhoto != nil, !ui.dragging.returnsItself else { return }
         animatesToStartingPositionsOnCancelOrFail = false
         ui.dragging.returnsItself = true
     }
