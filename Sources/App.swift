@@ -80,9 +80,7 @@ final class AppModel {
     let project = Project.current()
     let store: Store
     let images: PhotoImages
-    /// The MCP server for Claude.
     @ObservationIgnored let assistant: AssistantServer
-    /// The status of the work, below the title of the window.
     var statusText = ""
     /// The albums of the import sheet. The sheet is open when this is not nil.
     var importChoice: [Library.Album]?
@@ -100,7 +98,6 @@ final class AppModel {
         assistant = AssistantServer(store: store)
     }
 
-    /// The window of the time line.
     var window: NSWindow? { TimelineAnchor.shown?.window }
 
     /// Starts the work of the window: the undo manager, the access to Photos and the sync.
@@ -484,7 +481,6 @@ struct ImportSheet: View {
         return order.map { ($0, byFolder[$0]!) }
     }
 
-    /// The chosen albums in the order of the list.
     private var selected: [Library.Album] { albums.filter { chosen.contains($0.id) } }
 
     private func isOn(_ id: String) -> Binding<Bool> {

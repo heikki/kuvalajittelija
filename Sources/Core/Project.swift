@@ -15,7 +15,6 @@ nonisolated final class Project: @unchecked Sendable {
     private var photoIds: [String: String] = [:]
     private let lock = NSLock()
 
-    /// The Photos id of each photo, by the name of the photo.
     var ids: [String: String] { lock.withLock { photoIds } }
 
     static var root: URL {
@@ -73,7 +72,6 @@ nonisolated final class Project: @unchecked Sendable {
 
     func snapshot() -> [String: [String: Any]] { lock.lock(); defer { lock.unlock() }; return state }
 
-    /// The folder of the copies that an import makes.
     var backups: URL { folder.appendingPathComponent("varmuuskopiot", isDirectory: true) }
 
     /// True when the project has work of the user that an import removes: a change in state.json,
@@ -84,7 +82,6 @@ nonisolated final class Project: @unchecked Sendable {
         return names.contains { !Self.isDefaultName($0) }
     }
 
-    /// True for a default group name of the import, for example "Ryhmä 12".
     static func isDefaultName(_ name: String) -> Bool {
         name.hasPrefix("Ryhmä ") && Int(name.dropFirst("Ryhmä ".count)) != nil
     }

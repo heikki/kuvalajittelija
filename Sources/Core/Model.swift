@@ -1,11 +1,9 @@
 import Foundation
 
-/// The place of a photo that is in no album.
 let loosePlace = "none"
 /// The key of the user order of the loose photos. It is saved as an album document, but it is no album.
 let looseOrderKey = "loose:order"
 
-/// The prefix of the key of an album that the user made.
 let newAlbumPrefix = "new:"
 
 /// The photo data of a project: the result of the import and of the sync (data.json).
@@ -76,7 +74,6 @@ struct CaptionDate: Equatable {
     let year: Int
     /// The date as the page shows it, for example "23.5.1963" or "1963".
     let text: String
-    /// A number that puts the dates in time order.
     let sort: Double
 
     var isFull: Bool { text.contains(".") }
@@ -123,5 +120,4 @@ func jsParseInt(_ text: String) -> Int? {
     return Int(digits).map { $0 * sign }
 }
 
-/// Writes a count of photos: 1 kuva, 2 kuvaa.
 func photoCount(_ n: Int) -> String { n == 1 ? "1 kuva" : "\(n) kuvaa" }

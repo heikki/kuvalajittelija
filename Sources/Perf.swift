@@ -45,7 +45,6 @@ extension View {
     }
 }
 
-/// The frame times of one part of the measure.
 struct FrameStats {
     var times: [Double] = []
 

@@ -9,7 +9,6 @@ struct LooseFilter: Equatable {
         let count: Int
     }
 
-    /// A group of choices in the menu, with its title.
     struct Group: Equatable, Identifiable {
         let title: String
         let choices: [Choice]

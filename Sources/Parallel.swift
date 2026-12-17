@@ -1,6 +1,5 @@
 import Foundation
 
-/// Runs async work for each item of a list with a limit on the tasks at a time.
 nonisolated enum Parallel {
     /// Runs the work for each item, at most `width` items at a time. Gives the results in the order of the items.
     /// The progress gets the number of the finished items after each item.

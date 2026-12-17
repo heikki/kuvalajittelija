@@ -13,7 +13,6 @@ final class Store {
     private(set) var state = UserState()
     /// The albums and the loose photos now. The store makes it again after each change.
     private(set) var sorting = Sorting(data: PhotoData(), state: UserState())
-    /// The time line of the sorting. The store makes it again with the sorting.
     private(set) var timeline: [Decade] = []
     /// True while the steps of one action run. The steps then do not make the sorting again.
     @ObservationIgnored private var batching = false
@@ -186,7 +185,6 @@ final class Store {
         move([photo], toDecade: decade)
     }
 
-    /// Makes some photos loose photos of a decade in one action.
     func move(_ group: [String], toDecade decade: Int) {
         let moving = group.filter { sorting.place(of: $0) != loosePlace }
         perform(GroupMove.name("Siirto vuosikymmenelle", count: group.count)) {
@@ -281,7 +279,6 @@ final class Store {
         if !batching { update() }
     }
 
-    /// Sets the year of a loose photo.
     private func writeYear(_ photo: String, _ year: Int) {
         state.years[photo] = year
         project.put(path: "years/" + photo, value: ["year": year])

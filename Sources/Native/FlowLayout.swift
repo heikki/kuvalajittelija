@@ -5,7 +5,6 @@ import SwiftUI
 /// SwiftUI asks the layout from outside the main actor. It runs the layout on the main thread.
 nonisolated struct FlowLayout: Layout {
     var spacing: CGFloat = StripArrangement.gap
-    /// True when all views are in one row.
     var oneRow = false
     /// The scale of the photos during a pinch. Each view gets its ideal size times the scale.
     var scale: CGFloat = 1

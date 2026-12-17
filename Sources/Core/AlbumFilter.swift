@@ -43,9 +43,7 @@ struct AlbumFilter: Equatable {
         Topic("kahvi|juhlasali|kylässä|ryhmäkuv", "Kahvit ja vierailut"),
     ]
 
-    /// The pattern of the selected topic.
     var topic = ""
-    /// The search text.
     var text = ""
 
     init(topic: String = "", text: String = "") {
@@ -55,10 +53,8 @@ struct AlbumFilter: Equatable {
 
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
-    /// True when the filter hides albums.
     var isOn: Bool { !topic.isEmpty || !query.isEmpty }
 
-    /// True when an album with this name shows.
     func matches(_ name: String) -> Bool {
         let q = query
         if !q.isEmpty && !name.lowercased().contains(q) { return false }

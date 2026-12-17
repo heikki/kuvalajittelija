@@ -58,7 +58,6 @@ final class PhotoImages {
         return nil
     }
 
-    /// Gives the image of a photo from the cache, or nil when it is not in the cache.
     func cached(_ photo: String, points: CGFloat) -> NSImage? {
         cache.object(forKey: "\(Int(Self.pixels(for: points)))/\(photo)" as NSString)
     }

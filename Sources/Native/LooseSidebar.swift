@@ -18,7 +18,6 @@ struct LooseSidebar: View {
     static let openKey = "looseOpen"
     /// The width of the open side bar. The user changes it with a drag of the left edge. The app keeps it between the starts.
     @AppStorage(LooseSidebar.widthKey) private var width: Double = LooseSidebar.defaultWidth
-    /// The width at the start of a drag of the edge.
     @State private var dragStart: Double?
 
     static let widthKey = "looseWidth"
@@ -145,7 +144,6 @@ struct LooseSidebar: View {
         .help("Näytä irtokuvat (⌃⌘S)")
     }
 
-    /// Opens or minimizes the side bar.
     static func toggle(_ ui: TimelineState, _ open: Binding<Bool>) {
         ui.endSearch()
         withAnimation(.snappy(duration: 0.3)) { open.wrappedValue.toggle() }
@@ -187,6 +185,5 @@ struct SidebarScroller: NSViewRepresentable {
 }
 
 extension ClosedRange where Bound == Double {
-    /// The value, moved into the range.
     func clamp(_ value: Double) -> Double { Swift.min(Swift.max(value, lowerBound), upperBound) }
 }

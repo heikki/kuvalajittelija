@@ -51,7 +51,6 @@ struct Lightbox: View {
     /// The monitor of the scroll events. A scroll with two fingers moves the zoomed photo.
     @State private var scrollMonitor: Any?
 
-    /// The largest zoom.
     static let maxZoom: CGFloat = 8
 
     var body: some View {

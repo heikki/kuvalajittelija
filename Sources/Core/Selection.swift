@@ -14,7 +14,6 @@ struct PhotoSelection: Equatable {
     var count: Int { photos.count }
     func contains(_ photo: String) -> Bool { photos.contains(photo) }
 
-    /// Adds the photo, or removes it when it is selected.
     mutating func toggle(_ photo: String) {
         if photos.remove(photo) == nil { photos.insert(photo) }
         anchor = photo
@@ -69,7 +68,6 @@ enum GroupMove {
         return result
     }
 
-    /// Puts the group at the start or at the end of the photos of a place.
     static func order(_ photos: [String], group: [String], atStart: Bool) -> [String] {
         let moving = Set(group)
         let others = photos.filter { !moving.contains($0) }

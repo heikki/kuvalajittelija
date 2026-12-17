@@ -13,7 +13,6 @@ struct AlbumInfo: Equatable {
     var sort: Double?
     /// True when the user gave an approximate year.
     var approx = false
-    /// The photo order that the user made.
     var order: [String] = []
     /// The earlier places of the photos of a new album. A removed album gives its photos back to these places.
     var prev: [String: String] = [:]
@@ -38,7 +37,6 @@ struct AlbumInfo: Equatable {
         return y
     }
 
-    /// The document for state.json.
     func json(key: String, at time: String) -> [String: Any] {
         var d: [String: Any] = ["name": name, "status": status, "note": note, "key": key, "at": time]
         if !year.isEmpty || !date.isEmpty { d["year"] = year; d["date"] = date; d["approx"] = approx }
@@ -72,11 +70,9 @@ struct AlbumInfo: Equatable {
 
 /// The changes of the user (state.json): the album settings, the moves of the photos and the years of loose photos.
 struct UserState: Equatable {
-    /// The album settings by album key.
     var albums: [String: AlbumInfo] = [:]
     /// The album key of each moved photo, or "none" for a loose photo.
     var moves: [String: String] = [:]
-    /// The year that the user gave to a loose photo.
     var years: [String: Int] = [:]
 
     init() {}
