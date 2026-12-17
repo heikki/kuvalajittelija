@@ -22,3 +22,19 @@ At the first start, macOS asks for permission to use the Photos library.
 The app saves each change at once. At each start, it reads the albums from Photos again and adds the new photos to the loose photos.
 
 To scan the photos, use [Skanneri](https://github.com/heikki/skanneri).
+
+## Claude
+
+The app gives its albums and photos to Claude through MCP. Claude can show the photos of an album, name albums, join albums and move photos. One undo removes all changes of one request of Claude.
+
+Tell Claude about the app once. In the Claude app, open Settings › Developer › Edit Config and add the server to `claude_desktop_config.json`:
+
+```json
+{"mcpServers": {"kuvalajittelija": {
+  "command": "/Users/<you>/Applications/Kuvalajittelija.app/Contents/MacOS/Kuvalajittelija",
+  "args": ["--mcp"]}}}
+```
+
+In Claude Code, run `claude mcp add --scope user kuvalajittelija -- ~/Applications/Kuvalajittelija.app/Contents/MacOS/Kuvalajittelija --mcp`.
+
+The server talks to the app that runs. When the app does not run, the server opens it.
