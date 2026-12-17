@@ -107,7 +107,8 @@ func jsNumber(_ value: Double) -> String {
 }
 
 /// Compares two strings as JavaScript compares them, by UTF-16 code units.
-func jsLess(_ a: String, _ b: String) -> Bool {
+/// The import uses it outside the main actor.
+nonisolated func jsLess(_ a: String, _ b: String) -> Bool {
     a.utf16.lexicographicallyPrecedes(b.utf16)
 }
 
@@ -119,5 +120,8 @@ func jsParseInt(_ text: String) -> Int? {
     let digits = s.prefix { $0.isASCII && $0.isNumber }
     return Int(digits).map { $0 * sign }
 }
+
+/// The name of a decade, for example "1970-luku".
+func decadeTitle(_ decade: Int) -> String { "\(decade)-luku" }
 
 func photoCount(_ n: Int) -> String { n == 1 ? "1 kuva" : "\(n) kuvaa" }

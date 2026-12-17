@@ -237,9 +237,7 @@ struct Lightbox: View {
 
     /// Shows the photo at the fit size at once.
     func resetZoom() {
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) {
+        withoutAnimation {
             zoom = 1
             pan = .zero
             pinchStart = nil
@@ -271,9 +269,7 @@ struct Lightbox: View {
             // A wheel gives lines. A trackpad gives points.
             let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
             let fit = Self.fit((sharp ?? big ?? images.anyCached(ui.lightbox!))?.size ?? CGSize(width: 3, height: 2), in: box)
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) {
+            withoutAnimation {
                 pan = clamp(CGSize(width: pan.width + event.scrollingDeltaX * k, height: pan.height + event.scrollingDeltaY * k), zoom: zoom, fit: fit)
             }
             return nil
@@ -360,7 +356,7 @@ struct Lightbox: View {
         let place = sorting.place(of: photo)
         var t: String
         if place == loosePlace {
-            t = "Irtokuvat · \(Sorting.decade(sorting.estimate(photo)))-luku"
+            t = "Irtokuvat · " + decadeTitle(Sorting.decade(sorting.estimate(photo)))
         } else {
             t = sorting.name(of: place)
         }
@@ -373,9 +369,8 @@ struct Lightbox: View {
     func year(_ photo: String) -> String {
         let sorting = store.sorting
         let place = sorting.place(of: photo)
-        if place != loosePlace, let album = sorting.albums.first(where: { $0.key == place }) {
-            let t = sorting.yearText(of: place, photos: album.photos)
-            return t.isEmpty ? "n. \(sorting.estimate(album: place, photos: album.photos))" : t
+        if place != loosePlace, let album = sorting.album(place) {
+            return sorting.yearLabel(of: place, photos: album.photos).text
         } else if let y = store.state.years[photo] {
             return String(y)
         } else if let d = sorting.captionDate(of: photo) {
@@ -426,9 +421,9 @@ struct Lightbox: View {
             order.remove(at: k)
             order.insert(photo, at: t)
             if place == loosePlace {
-                ui.putLoose(photo, decade: Sorting.decade(store.sorting.estimate(photo)), shown: order, store)
+                ui.putLoose([photo], decade: Sorting.decade(store.sorting.estimate(photo)), shown: order, store)
             } else {
-                store.put(photo, in: .album(place), order: order)
+                store.put([photo], in: .album(place), order: order)
             }
             return true
         }
@@ -454,8 +449,16 @@ struct MovePicker: View {
     @State private var query = ""
     @FocusState private var focused: Bool
 
+    /// The place where a choice puts the photo.
+    enum Destination: Hashable {
+        case album(String)
+        case newAlbum(String)
+        case decade(Int)
+        case loose
+    }
+
     struct Option: Identifiable {
-        let id: String
+        let id: Destination
         let text: String
     }
 
@@ -463,22 +466,22 @@ struct MovePicker: View {
         let sorting = store.sorting
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var list = sorting.sortedAlbums().map { a -> Option in
-            let y = sorting.yearText(of: a.key, photos: a.photos)
-            let year = y.isEmpty ? "n. \(sorting.estimate(album: a.key, photos: a.photos))" : y
-            return Option(id: a.key, text: "\(year) · \(sorting.name(of: a.key)) (\(a.photos.count))")
+            let year = sorting.yearLabel(of: a.key, photos: a.photos).text
+            return Option(id: .album(a.key), text: "\(year) · \(sorting.name(of: a.key)) (\(a.photos.count))")
         }
         if !q.isEmpty {
             list = list.filter { $0.text.localizedCaseInsensitiveContains(q) }
             // A decade, for example "1950", "50" or "50-luku", gives the loose photos of that decade first.
-            if let d = Self.decade(q) { list.insert(Option(id: Self.decadePrefix + String(d), text: "\(d)-luvun irtokuvat"), at: 0) }
-            list.append(Option(id: newAlbumPrefix + q, text: "Uusi albumi: \(q)"))
+            if let d = Self.decade(q) { list.insert(Option(id: .decade(d), text: "\(d)-luvun irtokuvat"), at: 0) }
+            list.append(Option(id: .newAlbum(q), text: "Uusi albumi: \(q)"))
         }
-        list.append(Option(id: loosePlace, text: "Ei albumia (irtokuva)"))
+        list.append(Option(id: .loose, text: "Ei albumia (irtokuva)"))
         return list
     }
 
     var body: some View {
-        let now = store.sorting.place(of: photo)
+        let place = store.sorting.place(of: photo)
+        let now: Destination = place == loosePlace ? .loose : .album(place)
         VStack(spacing: 6) {
             TextField("Hae albumia, esim. rippi", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -510,8 +513,6 @@ struct MovePicker: View {
         }
     }
 
-    static let decadePrefix = "decade:"
-
     /// Reads a decade from a search text: "1950", "195", "50", "50-luku" or "1950-luku".
     static func decade(_ q: String) -> Int? {
         let digits = q.prefix { $0.isASCII && $0.isNumber }
@@ -527,16 +528,21 @@ struct MovePicker: View {
         return n
     }
 
-    func choose(_ key: String) {
-        let now = store.sorting.place(of: photo)
-        if key.hasPrefix(Self.decadePrefix), let d = Int(key.dropFirst(Self.decadePrefix.count)) {
-            store.move(photo, toDecade: d)
-        } else if key.hasPrefix(newAlbumPrefix), store.sorting.albums.first(where: { $0.key == key }) == nil {
-            store.newAlbum([photo], name: String(key.dropFirst(newAlbumPrefix.count)))
-        } else if key == loosePlace {
-            store.removeFromAlbum(photo)
-        } else if key != now {
-            store.add(photo, to: key)
+    func choose(_ destination: Destination) {
+        switch destination {
+        case .album(let key):
+            store.add([photo], to: key)
+        case .newAlbum(let name):
+            // A new album of an earlier choice has the key "new:" + the name. The photo goes to that album.
+            if store.sorting.album(newAlbumPrefix + name) != nil {
+                store.add([photo], to: newAlbumPrefix + name)
+            } else {
+                store.newAlbum([photo], name: name)
+            }
+        case .decade(let d):
+            store.move([photo], toDecade: d)
+        case .loose:
+            store.removeFromAlbum([photo])
         }
         done()
     }

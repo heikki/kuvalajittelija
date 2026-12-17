@@ -82,8 +82,11 @@ nonisolated final class Project: @unchecked Sendable {
         return names.contains { !Self.isDefaultName($0) }
     }
 
-    static func isDefaultName(_ name: String) -> Bool {
-        name.hasPrefix("Ryhmä ") && Int(name.dropFirst("Ryhmä ".count)) != nil
+    static func isDefaultName(_ name: String) -> Bool { defaultNameNumber(name) != nil }
+
+    /// The number N of a default group name "Ryhmä N", or nil for another name.
+    static func defaultNameNumber(_ name: String) -> Int? {
+        name.hasPrefix("Ryhmä ") ? Int(name.dropFirst("Ryhmä ".count)) : nil
     }
 
     /// Copies data.json, state.json and ids.json to a new folder in the backup folder.

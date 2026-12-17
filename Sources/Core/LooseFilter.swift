@@ -20,7 +20,7 @@ struct LooseFilter: Equatable {
         let decade: Int
         let photos: [String]
         var id: Int { decade }
-        var title: String { "\(decade)-luku" }
+        var title: String { decadeTitle(decade) }
     }
 
     /// The topic tags of the grouping with their names on the earlier web page.
@@ -66,7 +66,7 @@ struct LooseFilter: Equatable {
         let decades = Set(loose.map { Sorting.decade(sorting.estimate($0)) }).sorted()
         let groups = [
             Group(title: "Väri", choices: [choice("bw", "Mustavalkoiset"), choice("col", "Värikuvat")].compactMap { $0 }),
-            Group(title: "Aika", choices: decades.compactMap { choice("d\($0)", "\($0)-luku") }),
+            Group(title: "Aika", choices: decades.compactMap { choice("d\($0)", decadeTitle($0)) }),
             Group(title: "Aihe", choices: Self.topics.compactMap { choice("t" + $0.tag, $0.title) }),
         ]
         return groups.filter { !$0.choices.isEmpty }

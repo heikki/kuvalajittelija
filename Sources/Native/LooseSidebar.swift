@@ -90,7 +90,13 @@ struct LooseSidebar: View {
                     }
                     .padding(.bottom, 24)
                     // A pinch over the side bar scrolls the side bar directly, as a pinch over the page scrolls the page.
-                    .background { SidebarScroller(ui: ui) }
+                    .background {
+                        ScrollViewAccess { scroll in
+                            ui.scrollSidebarBy = { dy in
+                                if let s = scroll() { s.scrollAtOnce(y: s.contentView.bounds.minY + dy) }
+                            }
+                        }
+                    }
                 }
                 .scrollIndicators(.automatic)
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in ui.updateHover() }
@@ -163,25 +169,6 @@ struct LooseSidebarButton: View {
         .help(open ? "Pienennä irtokuvat reunaan (⌃⌘S)" : "Näytä irtokuvat (⌃⌘S)")
         .accessibilityLabel(open ? "Pienennä irtokuvat" : "Näytä irtokuvat")
     }
-}
-
-/// Finds the scroll view of the side bar, so that a pinch over the side bar can scroll it at once.
-struct SidebarScroller: NSViewRepresentable {
-    let ui: TimelineState
-
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        ui.scrollSidebarBy = { [weak v] dy in
-            guard let scroll = v?.enclosingScrollView else { return }
-            let clip = scroll.contentView
-            let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, clip.bounds.origin.y + dy), maxY)))
-            scroll.reflectScrolledClipView(clip)
-        }
-        return v
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 extension ClosedRange where Bound == Double {

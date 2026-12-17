@@ -19,6 +19,13 @@ extension EnvironmentValues {
     @Entry var textScale: Double = 1
 }
 
+/// Makes a change without animation, also inside an animated change.
+func withoutAnimation<Result>(_ change: () throws -> Result) rethrows -> Result {
+    var t = Transaction()
+    t.disablesAnimations = true
+    return try withTransaction(t, change)
+}
+
 extension Font {
     /// A system font at a size of the review page, multiplied by the text scale.
     static func scaled(_ size: Double, _ weight: Font.Weight = .regular, _ scale: Double) -> Font {
@@ -85,12 +92,8 @@ final class TimelineState {
         return looseSections(store).first { $0.decade == d }?.photos ?? [photo]
     }
 
-    /// Puts a loose photo into a decade with the shown photos of the decade in the given order. The hidden photos keep their places.
-    func putLoose(_ photo: String, decade: Int, shown order: [String], _ store: Store) {
-        putLoose([photo], decade: decade, shown: order, store)
-    }
-
-    /// Puts some loose photos into a decade in one action, as putLoose of one photo.
+    /// Puts some loose photos into a decade in one action, with the shown photos of the decade in the given order.
+    /// The hidden photos keep their places.
     func putLoose(_ group: [String], decade: Int, shown order: [String], _ store: Store) {
         let all = store.photos(in: .loose(decade: decade))
         store.put(group, in: .loose(decade: decade), order: LooseFilter.merge(all, shown: order))
@@ -276,9 +279,7 @@ final class TimelineState {
             } completion: {
                 guard self.returning?.photo == photo else { return }
                 // The photo shows in the same frame as the picture goes away, without a fade.
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) {
+                withoutAnimation {
                     self.returning = nil
                     show()
                 }
@@ -415,7 +416,7 @@ final class TimelineState {
     func sequence(of photo: String, _ store: Store) -> [String] {
         let sorting = store.sorting
         let place = sorting.place(of: photo)
-        if place != loosePlace { return sorting.albums.first { $0.key == place }?.photos ?? [photo] }
+        if place != loosePlace { return sorting.album(place)?.photos ?? [photo] }
         let shown = looseSections(store).flatMap(\.photos)
         return shown.contains(photo) ? shown : [photo]
     }
@@ -476,9 +477,7 @@ struct TimelineView: View {
     /// The measure does not keep its size, so that it does not change the settings of the user.
     func endPinch(keep: Bool) {
         guard ui.pinching else { return }
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) {
+        withoutAnimation {
             if ui.pinchesSidebar {
                 let size = (looseSize * ui.sidebarScale / 4).rounded() * 4
                 if keep { looseSize = size }
@@ -527,7 +526,9 @@ struct TimelineView: View {
                     }
                     .padding(.horizontal, 24)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
-                    .background { PageScroller(ui: ui) }
+                    .background {
+                        ScrollViewAccess { scroll in ui.scrollPageTo = { y in scroll()?.scrollAtOnce(y: y) } }
+                    }
                     .padding(.bottom, 60)
                     // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
                     .coordinateSpace(.named(contentSpace))
@@ -595,24 +596,31 @@ struct TimelineView: View {
     }
 }
 
-/// Finds the scroll view of the page, so that a pinch can scroll the page at once.
-/// The scroll goes past SwiftUI, so the views of the page do not make their bodies again.
-struct PageScroller: NSViewRepresentable {
-    let ui: TimelineState
+/// Finds the scroll view around a view, so that a pinch can scroll the page, the side bar or a strip at once.
+/// The scroll goes past SwiftUI, so the views in the scroll view do not make their bodies again.
+/// The view gives a function that finds the scroll view. The function gives nil after the view goes away.
+struct ScrollViewAccess: NSViewRepresentable {
+    let found: (@escaping () -> NSScrollView?) -> Void
 
     func makeNSView(context: Context) -> NSView {
         let v = NSView()
-        ui.scrollPageTo = { [weak v] y in
-            guard let scroll = v?.enclosingScrollView else { return }
-            let clip = scroll.contentView
-            let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY)))
-            scroll.reflectScrolledClipView(clip)
-        }
+        found { [weak v] in v?.enclosingScrollView }
         return v
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+extension NSScrollView {
+    /// Scrolls at once to an offset. A missing value keeps the offset of its axis. The offset stays in the content.
+    func scrollAtOnce(x: CGFloat? = nil, y: CGFloat? = nil) {
+        let clip = contentView
+        let content = documentView?.frame.size ?? .zero
+        let maxX = max(0, content.width - clip.bounds.width), maxY = max(0, content.height - clip.bounds.height)
+        let p = NSPoint(x: min(max(0, x ?? clip.bounds.minX), maxX), y: min(max(0, y ?? clip.bounds.minY), maxY))
+        clip.scroll(to: p)
+        reflectScrolledClipView(clip)
+    }
 }
 
 /// The places of the decade titles in the page. Only the sticky title reads them,
@@ -638,7 +646,7 @@ struct StickyDecade: View {
 
     var body: some View {
         if let d = headers.current {
-            DecadeHeader(title: "\(d)-luku")
+            DecadeHeader(title: decadeTitle(d))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
                 .clipped()
@@ -944,8 +952,9 @@ struct AlbumRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sorting.name(of: album.key)).font(.scaled(16, .semibold, scale))
                         HStack(spacing: 8) {
+                            let year = sorting.yearLabel(of: album.key, photos: album.photos)
                             Text(YearField.label(album, sorting))
-                                .opacity(sorting.yearText(of: album.key, photos: album.photos).isEmpty ? 0.6 : 1)
+                                .opacity(year.isEstimate ? 0.6 : 1)
                             Text(photoCount(album.photos.count))
                         }
                         .font(.scaled(14, .regular, scale))
@@ -991,9 +1000,7 @@ struct AlbumRow: View {
         .onTapGesture { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
-        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, album: album.key, stripX: stripX, action: { group, atStart in
-            store.put(group, in: .album(album.key), order: GroupMove.order(album.photos, group: group, atStart: atStart))
-        }, merge: { source in ui.join(source, into: album.key, store) }))
+        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, store: store, album: album, stripX: stripX))
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
 }
@@ -1123,8 +1130,8 @@ struct YearField: View {
 
     /// The year text of an album, or the estimate when the user gave no year.
     static func label(_ album: Album, _ sorting: Sorting) -> String {
-        let t = sorting.yearText(of: album.key, photos: album.photos)
-        return t.isEmpty ? "arvio n. \(sorting.estimate(album: album.key, photos: album.photos))" : t
+        let year = sorting.yearLabel(of: album.key, photos: album.photos)
+        return year.isEstimate ? "arvio " + year.text : year.text
     }
 
     var body: some View {
@@ -1141,11 +1148,7 @@ struct YearField: View {
         } else {
             Button(Self.label(album, store.sorting)) {
                 click = NSEvent.mouseLocation
-                if let info = store.state.albums[album.key], info.userYear != nil {
-                    text = (info.approx ? "n. " : "") + (info.date.isEmpty ? info.year : info.date)
-                } else {
-                    text = ""
-                }
+                text = store.state.albums[album.key]?.userYearText ?? ""
                 editing = true
             }
             .buttonStyle(.borderless)
@@ -1169,7 +1172,7 @@ struct AlbumMenu: View {
     var body: some View {
         Button("Nimeä uudelleen") { ui.endSearch(); ui.rename(key) }
         Menu("Yhdistä albumiin") {
-            ForEach(otherAlbums(), id: \.key) { a in
+            ForEach(store.sorting.albumsByName(except: key), id: \.key) { a in
                 Button(a.name) { ui.endSearch(); ui.join(key, into: a.key, store) }
             }
         }
@@ -1178,13 +1181,6 @@ struct AlbumMenu: View {
             ui.endSearch()
             store.delete(album: key)
         }
-    }
-
-    func otherAlbums() -> [(key: String, name: String)] {
-        let sorting = store.sorting
-        return sorting.albums.filter { !$0.photos.isEmpty && $0.key != key }
-            .map { (key: $0.key, name: sorting.name(of: $0.key)) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }
 
@@ -1213,7 +1209,7 @@ struct PhotoMenu: View {
         // A decade with no albums is not on the page. This menu reaches it too.
         Menu(n > 1 ? "Siirrä \(n) kuvaa vuosikymmenelle" : "Siirrä vuosikymmenelle") {
             ForEach(Array(stride(from: 1900, through: 2020, by: 10)), id: \.self) { d in
-                Button(String(d) + "-luku") { ui.endSearch(); store.move(group, toDecade: d) }
+                Button(decadeTitle(d)) { ui.endSearch(); store.move(group, toDecade: d) }
             }
         }
         Button(n > 1 ? "Tee uusi albumi näistä \(n) kuvasta" : "Tee uusi albumi tästä kuvasta") {
@@ -1227,29 +1223,8 @@ struct PhotoMenu: View {
     func targets(_ group: [String]) -> [(key: String, name: String)] {
         let sorting = store.sorting
         let places = Set(group.map { sorting.place(of: $0) })
-        let now = places.count == 1 ? places.first : nil
-        return sorting.albums.filter { !$0.photos.isEmpty && $0.key != now }
-            .map { (key: $0.key, name: sorting.name(of: $0.key)) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return sorting.albumsByName(except: places.count == 1 ? places.first : nil)
     }
-}
-
-/// Finds the scroll view of a strip, so that a pinch can scroll the strip at once, as the page does.
-struct StripScroller: NSViewRepresentable {
-    let strip: StripFrame
-
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        strip.scrollTo = { [weak v] x in
-            guard let scroll = v?.enclosingScrollView else { return }
-            let clip = scroll.contentView
-            clip.scroll(to: NSPoint(x: x, y: clip.bounds.origin.y))
-            scroll.reflectScrolledClipView(clip)
-        }
-        return v
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 /// The photos of an album or of a loose photo block.
@@ -1289,7 +1264,7 @@ struct PhotoStrip: View {
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         ScrollView(.horizontal) {
             StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size, inSidebar: inSidebar) { thumbnails }
-                .background { StripScroller(strip: frame) }
+                .background { ScrollViewAccess { [frame] scroll in frame.scrollTo = { x in scroll()?.scrollAtOnce(x: x) } } }
         }
         .scrollPosition($position)
         .scrollIndicators(.never)
@@ -1320,7 +1295,7 @@ struct PhotoStrip: View {
         .padding(.vertical, inset)
         .contentShape(Rectangle())
         // A photo that is dragged over a strip moves the other photos aside. This is also true for the loose photos.
-        .modifier(ReorderTarget(delegate: ReorderDrop(strip: self, preview: $preview)))
+        .onDrop(of: [.plainText], delegate: ReorderDrop(strip: self, preview: $preview))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
     }
 
@@ -1441,25 +1416,23 @@ struct StripLayout<Content: View>: View {
 nonisolated let albumRowSpace = "albumRow"
 
 /// The drop target of an album row outside its strip. Left of the strip, the photo goes first. Right of it, the photo goes last.
+/// A dragged album that comes on the row joins the album of the row.
 struct EdgeDrop: DropDelegate {
     let ui: TimelineState
-    let album: String
+    let store: Store
+    let album: Album
     let stripX: CGFloat
-    /// Puts the dragged photos at the start (true) or at the end of the album.
-    let action: ([String], Bool) -> Void
-    /// Joins a dragged album to this album. A loose photo row has none.
-    var merge: ((String) -> Void)? = nil
 
     /// The dragged album, when this row takes it.
     var albumDrag: String? {
-        guard merge != nil, let a = ui.drag.album, a != album else { return nil }
+        guard let a = ui.drag.album, a != album.key else { return nil }
         return a
     }
 
     func validateDrop(info: DropInfo) -> Bool { ui.drag.photo != nil || albumDrag != nil }
 
     func dropEntered(info: DropInfo) {
-        if albumDrag != nil { ui.enter("merge:" + album) } else { update(info) }
+        if albumDrag != nil { ui.enter("merge:" + album.key) } else { update(info) }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -1468,29 +1441,29 @@ struct EdgeDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
-        if albumDrag != nil { ui.leave("merge:" + album) }
-        if ui.drag.edge?.album == album { withAnimation(ReorderDrop.curve) { ui.drag.leaveEdge(of: album) } }
+        if albumDrag != nil { ui.leave("merge:" + album.key) }
+        if ui.drag.edge?.album == album.key { withAnimation(ReorderDrop.curve) { ui.drag.leaveEdge(of: album.key) } }
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        if let source = albumDrag, let merge {
+        if let source = albumDrag {
             ui.endDrag()
-            merge(source)
+            ui.join(source, into: album.key, store)
             return true
         }
         guard ui.drag.photo != nil else { return false }
         let group = ui.drag.group
         let atStart = info.location.x < stripX
         ui.endDrag()
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) { action(group, atStart) }
+        withoutAnimation {
+            store.put(group, in: .album(album.key), order: GroupMove.order(album.photos, group: group, atStart: atStart))
+        }
         return true
     }
 
     func update(_ info: DropInfo) {
         guard ui.drag.photo != nil else { return }
-        ui.set(edge: DropEdge(album: album, atStart: info.location.x < stripX))
+        ui.set(edge: DropEdge(album: album.key, atStart: info.location.x < stripX))
     }
 }
 
@@ -1526,19 +1499,6 @@ struct PhotoDrop: DropDelegate {
         ui.endDrag()
         action(group)
         return true
-    }
-}
-
-/// Adds the drop target of an album strip. A strip without a delegate has no drop target.
-struct ReorderTarget: ViewModifier {
-    let delegate: ReorderDrop?
-
-    func body(content: Content) -> some View {
-        if let delegate {
-            content.onDrop(of: [.plainText], delegate: delegate)
-        } else {
-            content
-        }
     }
 }
 
@@ -1600,9 +1560,7 @@ struct ReorderDrop: DropDelegate {
         let group = strip.ui.drag.group
         strip.ui.endDrag()
         // The new order of the album is the order of the preview, so the photos do not move again.
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) {
+        withoutAnimation {
             strip.drop(group, order: GroupMove.order(order, lead: photo, group: group))
             preview = nil
         }
@@ -1718,9 +1676,7 @@ struct Thumbnail: View {
         .onChange(of: ui?.settle) { _, s in
             guard let s, s.photo == photo else { return }
             hover?.cancel()
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { whole = s.whole }
+            withoutAnimation { whole = s.whole }
         }
         // During a drag, the photos keep their zoom. The dragged photo keeps its zoom too.
         .onReceive(ui?.hoverEvents ?? Self.noHover) { p, inside in

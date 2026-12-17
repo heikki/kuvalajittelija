@@ -118,7 +118,7 @@ final class AssistantServer {
         case "list_loose":
             return text(tools.looseList(decade: (args["decade"] as? NSNumber)?.intValue))
         case "show_album":
-            guard let key = args["album"] as? String, let album = store.sorting.albums.first(where: { $0.key == key }) else {
+            guard let key = args["album"] as? String, let album = store.sorting.album(key) else {
                 return text("No album has this key. Use the keys of list_albums.", error: true)
             }
             let offset = (args["offset"] as? NSNumber)?.intValue ?? 0
@@ -189,15 +189,15 @@ struct AssistantTools {
         let s = store.sorting
         var lines: [String] = []
         for a in s.albums where !a.photos.isEmpty {
-            let year = s.yearText(of: a.key, photos: a.photos)
+            let year = s.yearLabel(of: a.key, photos: a.photos)
             let types = Dictionary(grouping: a.photos.compactMap { s.data.types[$0]?.name }, by: { $0 }).mapValues(\.count)
                 .sorted { $0.value > $1.value }.prefix(2).map { "\($0.key) ×\($0.value)" }.joined(separator: "; ")
             let caps = Set(a.photos.compactMap { s.data.captions[$0] }).prefix(3).joined(separator: " | ")
-            lines.append("- key \(a.key) · \"\(s.name(of: a.key))\" · \(year.isEmpty ? "n. \(s.year(of: a.key, photos: a.photos)) (arvio)" : year) · \(photoCount(a.photos.count))"
+            lines.append("- key \(a.key) · \"\(s.name(of: a.key))\" · \(year.isEstimate ? year.text + " (arvio)" : year.text) · \(photoCount(a.photos.count))"
                          + (types.isEmpty ? "" : " · \(types)") + (caps.isEmpty ? "" : " · kuvatekstit: \(caps)"))
         }
         let byDecade = Dictionary(grouping: s.loose, by: { Sorting.decade(s.estimate($0)) }).mapValues(\.count).sorted { $0.key < $1.key }
-        lines.append("Loose photos: " + byDecade.map { "\($0.key)-luku \($0.value)" }.joined(separator: ", "))
+        lines.append("Loose photos: " + byDecade.map { "\(decadeTitle($0.key)) \($0.value)" }.joined(separator: ", "))
         return lines.joined(separator: "\n")
     }
 

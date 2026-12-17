@@ -48,7 +48,7 @@ nonisolated struct ImportMerge: Equatable {
         guard !fresh.isEmpty else { return result }
         let d = fresh.map { a in fresh.map { b in a == b ? 0 : distance(a, b) ?? .infinity } }
         let (multi, single) = Linkage.groups(distances: d, threshold: threshold)
-        let clusters = multi.map { $0.map { fresh[$0] }.sorted(by: less) } + single.map { [fresh[$0]] }
+        let clusters = multi.map { $0.map { fresh[$0] }.sorted(by: jsLess) } + single.map { [fresh[$0]] }
         for cluster in clusters {
             var best = Double.infinity, key: String?
             for album in albums where !album.photos.isEmpty {
@@ -65,16 +65,13 @@ nonisolated struct ImportMerge: Equatable {
                 result.single.append(cluster[0])
             }
         }
-        result.groups.sort { less($0[0], $1[0]) }
-        result.single.sort(by: less)
+        result.groups.sort { jsLess($0[0], $1[0]) }
+        result.single.sort(by: jsLess)
         return result
     }
 
-    /// Compares two names by UTF-16 code units, as the sorting of the page does.
-    private static func less(_ a: String, _ b: String) -> Bool { a.utf16.lexicographicallyPrecedes(b.utf16) }
-
     /// The next free number for a default group name "Ryhmä N".
     static func nextGroupNumber(_ names: [String]) -> Int {
-        names.compactMap { n in Project.isDefaultName(n) ? Int(n.dropFirst("Ryhmä ".count)) : nil }.max().map { $0 + 1 } ?? 1
+        names.compactMap(Project.defaultNameNumber).max().map { $0 + 1 } ?? 1
     }
 }

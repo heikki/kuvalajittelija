@@ -13,7 +13,7 @@ struct Decade: Equatable, Identifiable {
     let years: [YearRow]
     let loose: [String]
     var id: Int { decade }
-    var title: String { "\(decade)-luku" }
+    var title: String { decadeTitle(decade) }
 }
 
 struct YearRow: Equatable, Identifiable {
@@ -47,6 +47,7 @@ struct Sorting {
     /// The typical year of each print type, from the years that the user gave to albums.
     let typeYears: [String: Int]
 
+    private let albumIndex: [String: Int]
     private let originals: [String: [String]]
     private let groupNames: [String: String]
     private let captionDates: [String: CaptionDate]
@@ -95,6 +96,9 @@ struct Sorting {
             return Album(key: k, photos: sorted)
         }
         self.loose = loose.sorted(by: jsLess)
+        var albumIndex: [String: Int] = [:]
+        for (i, a) in albums.enumerated() { albumIndex[a.key] = i }
+        self.albumIndex = albumIndex
 
         // A year that the user gives to an album also dates the prints of the same type.
         var years: [String: [Int]] = [:]
@@ -107,6 +111,17 @@ struct Sorting {
     }
 
     // MARK: Names and years
+
+    /// The album with the key, or nil when no album has the key.
+    func album(_ key: String) -> Album? { albumIndex[key].map { albums[$0] } }
+
+    /// The albums with photos as keys and names, in the order of the names. The menus show this list.
+    /// The album with the key of except is not in the list.
+    func albumsByName(except: String? = nil) -> [(key: String, name: String)] {
+        albums.filter { !$0.photos.isEmpty && $0.key != except }
+            .map { (key: $0.key, name: name(of: $0.key)) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
 
     /// The place of a photo now: an album key or "none".
     func place(of photo: String) -> String { state.moves[photo] ?? base[photo] ?? loosePlace }
@@ -160,10 +175,14 @@ struct Sorting {
 
     /// The year text of an album on the page, for example "n. 1976" or "24.6.1976". Empty when there is only an estimate.
     func yearText(of key: String, photos: [String]) -> String {
-        if let info = state.albums[key], let y = info.userYear {
-            return (info.approx ? "n. " : "") + (info.date.isEmpty ? String(y) : info.date)
-        }
-        return captionDate(ofAlbum: photos)?.text ?? ""
+        state.albums[key]?.userYearText ?? captionDate(ofAlbum: photos)?.text ?? ""
+    }
+
+    /// The year of an album as the views show it: the year text, or the estimate, for example "n. 1975".
+    /// isEstimate is true when the label is only the estimate.
+    func yearLabel(of key: String, photos: [String]) -> (text: String, isEstimate: Bool) {
+        let t = yearText(of: key, photos: photos)
+        return t.isEmpty ? ("n. \(estimate(album: key, photos: photos))", true) : (t, false)
     }
 
     static func decade(_ year: Int) -> Int { Int((Double(year) / 10).rounded(.down)) * 10 }
@@ -224,11 +243,8 @@ struct Sorting {
             .map { (i: $0.offset, album: $0.element, year: year(of: $0.element.key, photos: $0.element.photos)) }
             .sorted { $0.year != $1.year ? $0.year < $1.year : $0.i < $1.i }
             .map { e in
-                let info = state.albums[e.album.key]
-                let date: String
-                if let info, let y = info.userYear { date = info.date.isEmpty ? String(y) : info.date }
-                else { date = captionDate(ofAlbum: e.album.photos)?.text ?? "" }
-                return ExportItem(name: name(of: e.album.key), decade: "\(Self.decade(e.year))-luku", date: date, files: e.album.photos)
+                let date = state.albums[e.album.key]?.userDate ?? captionDate(ofAlbum: e.album.photos)?.text ?? ""
+                return ExportItem(name: name(of: e.album.key), decade: decadeTitle(Self.decade(e.year)), date: date, files: e.album.photos)
             }
     }
 }
