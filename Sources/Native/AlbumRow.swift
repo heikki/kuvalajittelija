@@ -32,7 +32,7 @@ struct AlbumRow: View {
                            save: { store.rename(album: album.key, to: $0) }) {
                     Text(sorting.name(of: album.key))
                 }
-                .font(.scaled(16, .semibold, scale))
+                .font(.scaled(14, .semibold, scale))
                 // In a narrow column, the count goes below the year.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { yearAndCount }
