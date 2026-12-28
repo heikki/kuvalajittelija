@@ -35,6 +35,12 @@ struct RootView: View {
         GeometryReader { _ in
             TimelineView(model: model)
         }
+        // The headers of the time line and of the side bar are in the place of the title bar.
+        // The empty toolbar gives the title bar its height.
+        .ignoresSafeArea(edges: .top)
+        .toolbar { ToolbarItem { Color.clear.frame(width: 1, height: 1) }.sharedBackgroundVisibility(.hidden) }
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .frame(minWidth: 700, minHeight: 450)
         .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
             ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,

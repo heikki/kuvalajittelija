@@ -32,7 +32,7 @@ final class TimelineState {
         dragging.endSearch = { [weak self] in self?.endSearch() }
         store.willChange = { [weak self] in self?.endSearch() }
     }
-    /// The filter of the albums by name and topic. The toolbar sets it.
+    /// The filter of the albums by name and topic. The header of the time line sets it.
     /// The filter is a state of the view. It is not a change of the user, so undo does not go back through it.
     var filter = AlbumFilter()
     /// True while the search field has the focus. The search field keeps this value the same as its focus.

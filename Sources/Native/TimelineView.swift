@@ -37,10 +37,11 @@ struct TimelineView: View {
         let timeline = ui.timeline()
         ScrollViewReader { scroll in
         // The time line of the albums on the left, the loose photos in the side bar on the right.
-        // The line keeps both below the toolbar. The sticky titles measure their places from the top of the page.
-        VStack(alignment: .leading, spacing: 0) {
-            Divider()
-            HStack(spacing: 0) {
+        // Each has its header at the top of the window.
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                TimelineHeader(model: model, ui: ui)
+                Divider()
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -89,8 +90,8 @@ struct TimelineView: View {
                 .onChange(of: ui.openAlbum) { _, key in
                     if let key, ui.edit == .name(key) { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
-                LooseSidebar(store: store, ui: ui, images: images)
             }
+            LooseSidebar(store: store, ui: ui, images: images)
         }
         .background(Color.page)
         .overlay { ReturnFlight(ui: ui, images: images) }
@@ -98,7 +99,6 @@ struct TimelineView: View {
             Lightbox(store: store, ui: ui, images: images) { ui.follow($0, animated: false) }
         }
         }
-        .modifier(WindowToolbar(model: model, ui: ui))
         .environment(\.textScale, textScale)
         // A pinch on the trackpad changes the size of the small photos, as in Photos.
         // The photos load their sharper images only at the end of the pinch.
@@ -162,7 +162,7 @@ struct StickyDecade: View {
                 .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
                 .clipped()
                 // The copy takes no clicks. The clip hides the part above the page, but that part still takes clicks,
-                // and it covers the toolbar.
+                // and it covers the header.
                 .allowsHitTesting(false)
         }
     }

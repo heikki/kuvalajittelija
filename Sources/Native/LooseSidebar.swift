@@ -53,6 +53,10 @@ struct LooseSidebar: View {
         let sections = ui.looseSections()
         return VStack(alignment: .leading, spacing: 8) {
             header(count)
+                .frame(height: headerHeight)
+                .windowHandle()
+                // The line continues the line below the header of the time line.
+                .overlay(alignment: .bottom) { Divider().padding(.horizontal, -14).offset(y: 1) }
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
@@ -84,7 +88,7 @@ struct LooseSidebar: View {
                 .onDisappear { ui.frames.sidebar = .zero }
             }
         }
-        .padding([.top, .horizontal], 14)
+        .padding(.horizontal, 14)
         .frame(width: Self.widths.clamp(width))
         .overlay(alignment: .leading) { edge }
         .transition(.move(edge: .trailing))
@@ -96,9 +100,9 @@ struct LooseSidebar: View {
         let chosen = groups.flatMap(\.choices).first { $0.id == ui.looseFilter.selection }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Irtokuvat").font(.scaled(18, .bold, scale))
+                Text("Irtokuvat").font(.headline)
                 Text(verbatim: chosen.map { "\(photoCount($0.count)) · \($0.title)" } ?? photoCount(count))
-                    .font(.scaled(13, .regular, scale))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .lineLimit(1)
@@ -165,7 +169,7 @@ struct LooseSidebar: View {
             Spacer()
         }
         .foregroundStyle(.secondary)
-        .padding(.top, 14)
+        .padding(.top, 19)
         .frame(width: 34)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
