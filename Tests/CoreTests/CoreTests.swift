@@ -501,6 +501,15 @@ func sampleData() -> PhotoData {
         #expect(f.matches("Kahvit mummolassa"))
     }
 
+    @Test func anniversariesHaveATopic() {
+        let f = AlbumFilter(topic: AlbumFilter.topics.first { $0.title == "Merkkipäivät" }!.pattern)
+        for name in ["80-vuotispäivät", "60-vuotisjuhlat", "Vuosijuhla", "Syntymäpäivä 1962", "Synttärit", "Nimipäivät", "Merkkipäivä"] {
+            #expect(f.matches(name), "\(name)")
+        }
+        #expect(!f.matches("Juhannuspäivä"))
+        #expect(!f.matches("Hääpäivä"))
+    }
+
     @Test func searchAndTopicCombine() {
         let f = AlbumFilter(topic: "joulu", text: "  MUMMOLA ")
         #expect(f.isOn)

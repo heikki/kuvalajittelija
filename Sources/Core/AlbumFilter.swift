@@ -26,13 +26,14 @@ struct AlbumFilter: Equatable {
         }
     }
 
-    /// The topics of the earlier web page. The first topic shows all albums.
+    /// The topics of the earlier web page, and "Merkkipäivät". The first topic shows all albums.
     static let topics: [Topic] = [
         Topic("", "Kaikki albumit"),
         Topic("hautaj", "Hautajaiset"),
         Topic("hää|vihki", "Häät"),
         Topic("ristiäi|kaste", "Ristiäiset"),
         Topic("rippi", "Rippijuhlat"),
+        Topic("vuotispäiv|vuotisjuhl|vuosijuhl|syntymäpäiv|synttär|nimipäiv|merkkipäiv", "Merkkipäivät"),
         Topic("joulu", "Joulu"),
         Topic("juhannus|liputus", "Juhannus ja liputus"),
         Topic("koir|eläin|hevo|poro|lehm", "Eläimet"),
