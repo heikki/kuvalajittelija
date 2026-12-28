@@ -23,6 +23,24 @@ CLEAN=""
 cleanup() { [[ -n $CLEAN ]] && rm -rf "$CLEAN"; return 0 }
 trap cleanup EXIT INT TERM
 
+# Moves the debug symbols of the program out of the app, to build/dSYM/<UUID of the build>.dSYM.
+# crashes.sh reads the crash reports with them. An install also keeps its symbols in this folder.
+# Keeps the newest 20 and those of the installed app.
+keep_symbols() {
+  local program=$1 store=$ROOT/build/dSYM uuid installed="" old
+  uuid=$(dwarfdump --uuid "$program" | awk '{print $2}')
+  mkdir -p "$store"
+  rm -rf "$store/${uuid:?}.dSYM"
+  mv "$program.dSYM" "$store/$uuid.dSYM"
+  touch "$store/$uuid.dSYM"
+  if [[ -e ~/Applications/Kuvalajittelija.app/Contents/MacOS/Kuvalajittelija ]]; then
+    installed=$(dwarfdump --uuid ~/Applications/Kuvalajittelija.app/Contents/MacOS/Kuvalajittelija | awk '{print $2}')
+  fi
+  for old in "$store"/*.dSYM(Nom[21,-1]); do
+    [[ ${old:t:r} == "$installed" ]] || rm -r "${old:?}"
+  done
+}
+
 # An install uses only committed files.
 SRC=$ROOT
 if (( install )); then
@@ -37,8 +55,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 [[ -f $SRC/Resources/AppIcon.icns ]] && cp "$SRC/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 
-swiftc -O -swift-version 6 -default-isolation MainActor -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-upcoming-feature InferIsolatedConformances -parse-as-library -target arm64-apple-macos27.0 "$SRC"/Sources/**/*.swift \
+swiftc -O -g -swift-version 6 -default-isolation MainActor -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-upcoming-feature InferIsolatedConformances -parse-as-library -target arm64-apple-macos27.0 "$SRC"/Sources/**/*.swift \
   -o "$APP/Contents/MacOS/Kuvalajittelija"
+keep_symbols "$APP/Contents/MacOS/Kuvalajittelija"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
