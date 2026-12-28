@@ -127,18 +127,35 @@ final class TimelineState {
     /// Scrolls the side bar to a view id with an anchor. The side bar sets it.
     @ObservationIgnored var scrollSidebar: (String, UnitPoint) -> Void = { _, _ in }
 
-    /// The small photo under the pointer. The page finds it, not each photo, because a hover area for each photo
-    /// makes each scroll and each layout of the page slower.
-    @ObservationIgnored private(set) var hovered: String?
-    /// Tells a small photo that the pointer comes on it (true) or leaves it (false).
+    /// The small photo that shows whole, because the pointer rests on it. The page finds it, not each photo,
+    /// because a hover area for each photo makes each scroll and each layout of the page slower.
+    @ObservationIgnored private var hovered: String?
+    /// The small photo under the pointer now. It becomes the hovered photo after a short rest.
+    @ObservationIgnored private var underPointer: String?
+    @ObservationIgnored private var hoverRest: Task<Void, Never>?
+    /// Tells a small photo to show whole (true) or to go back to rest (false).
     @ObservationIgnored let hoverEvents = PassthroughSubject<(String, Bool), Never>()
 
     /// Finds the small photo under the pointer and tells the photos about a change.
     /// The pointer moves, the page scrolls, a strip scrolls or the layout changes. During a pinch nothing changes.
+    /// The change waits for a short rest of the pointer. Then the old photo and the new photo start at the same time.
+    /// Thus the free space between two photos and a quick pass over a row do not start a zoom.
     func updateHover() {
         guard !pinch.isActive else { return }
         let now = lightbox == nil ? frames.photoUnderPointer : nil
+        guard now != underPointer else { return }
+        underPointer = now
+        hoverRest?.cancel()
         guard now != hovered else { return }
+        hoverRest = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+            self?.changeHover(to: now)
+        }
+    }
+
+    private func changeHover(to now: String?) {
+        // The end of the pinch looks for the photo again.
+        guard !pinch.isActive else { underPointer = hovered; return }
         if let old = hovered { hoverEvents.send((old, false)) }
         hovered = now
         if let now { hoverEvents.send((now, true)) }

@@ -90,7 +90,6 @@ struct Thumbnail: View {
     let caption: String?
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
-    @State private var hover: Task<Void, Never>?
     @State private var hovering = false
     @State private var selected: Bool
 
@@ -140,7 +139,6 @@ struct Thumbnail: View {
             // The close of the lightbox sets the zoom at once, while the photo is still hidden.
             .onChange(of: ui.settle) { _, s in
                 guard let s, s.photo == photo else { return }
-                hover?.cancel()
                 withoutAnimation { whole = s.whole }
             }
             // During a drag, the photos keep their zoom. The dragged photo keeps its zoom too.
@@ -180,18 +178,9 @@ struct Thumbnail: View {
             }
     }
 
-    /// Shows the whole photo after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
+    /// Shows the whole photo, or its middle part at rest.
+    /// The spring starts at once and does not go past its end. It keeps its speed when it turns back in the middle.
     func zoom(_ inside: Bool) {
-        hover?.cancel()
-        // The spring starts at once and does not go past its end. It keeps its speed when the pointer leaves in the middle of the zoom.
-        let curve = Animation.smooth(duration: 0.3)
-        if inside {
-            hover = Task {
-                try? await Task.sleep(for: .milliseconds(60))
-                if !Task.isCancelled { withAnimation(curve) { whole = true } }
-            }
-        } else {
-            withAnimation(curve) { whole = false }
-        }
+        withAnimation(.smooth(duration: 0.3)) { whole = inside }
     }
 }
