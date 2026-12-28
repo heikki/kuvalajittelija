@@ -18,6 +18,10 @@ struct PhotoStrip: View {
     var inset: CGFloat = 12
     /// True for a decade of the loose photos in the side bar. A pinch over the side bar changes its photos, a pinch over the page does not.
     var inSidebar = false
+    /// The part of the strip that goes past the right edge of its row, to the edge of the page.
+    /// The photos of a closed album thus go below the side bar, and nothing cuts them before it.
+    /// The end of the strip has the same free space, so the last photo stops at the edge of the row.
+    var bleed: CGFloat = 0
 
     var scale: CGFloat { ui.pinch.scale(inSidebar: inSidebar) }
     /// The name of the strip in the drop previews and at the row edges. The loose photo strips of the decades share one place, so their names have the decade.
@@ -41,10 +45,11 @@ struct PhotoStrip: View {
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         ScrollView(.horizontal) {
             StripLayout(ui: ui, strip: frame, isOpen: isOpen, visible: visible, size: size, inSidebar: inSidebar) { thumbnails }
+                .padding(.trailing, bleed)
                 // The scroll view takes the mouse from the album row, so the free area beside the photos has its own drag of the album.
                 .background(alignment: .leading) {
                     if place != loosePlace {
-                        StripFreeArea(visible: visible)
+                        StripFreeArea(visible: visible, bleed: bleed)
                             .albumDrag(place, photos: photos, store: store, ui: ui, images: images)
                     }
                 }
@@ -55,7 +60,7 @@ struct PhotoStrip: View {
         .scrollDisabled(isOpen)
         // The strip is as high as its photos.
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { visible.width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { visible.width = $0 - bleed }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
         .onDisappear { for (p, s) in ui.frames.strips where s === frame { ui.frames.strips[p] = nil } }
         // A strip of the side bar measures its place in the time line, because the side bar is not in the content of the page.
@@ -70,7 +75,7 @@ struct PhotoStrip: View {
         } action: { old, v in
             frame.offset = v.minX
             frame.maxOffset = max(0, v.minY)
-            frame.contentWidth = v.width
+            frame.contentWidth = v.width - bleed
             // During a pinch, the photos of the strip stay in place. Only a change of the content moves the scroll.
             if ui.pinch.anchor != nil, v.width != old.width { frame.keepScroll() }
             ui.updateHover()
@@ -81,6 +86,7 @@ struct PhotoStrip: View {
         // A photo that is dragged over a strip moves the other photos aside. This is also true for the loose photos.
         .onDrop(of: [.plainText], delegate: ReorderDrop(strip: self, preview: $preview))
         .onChange(of: ui.follow) { _, f in if let f { bringIntoView(f) } }
+        .padding(.trailing, -bleed)
     }
 
     /// Scrolls the strip and the page so that the small photo is in view.
@@ -89,8 +95,8 @@ struct PhotoStrip: View {
         let strip = ui.frames.place(of: frame)
         let animation: Animation? = f.animated ? .smooth(duration: 0.3) : nil
         // A closed strip scrolls sideways and puts the photo in its middle.
-        if !isOpen, p.minX < strip.minX || p.maxX > strip.maxX {
-            let x = min(max(0, frame.offset + p.midX - strip.midX), frame.maxOffset)
+        if !isOpen, p.minX < strip.minX || p.maxX > strip.maxX - bleed {
+            let x = min(max(0, frame.offset + p.midX - (strip.midX - bleed / 2)), frame.maxOffset)
             withAnimation(animation) { position.scrollTo(x: x) }
         }
         // The page or the side bar scrolls and puts the photo in the middle of the free area.
@@ -153,6 +159,8 @@ struct PhotoStrip: View {
     /// The arrangement is the arrangement of the layout of the strip: one row in a closed strip, rows in an open strip.
     func order(at point: CGPoint, with photo: String) -> [String] {
         let shownNow = shown
+        // The right edge of a closed strip is the end of the album, also when the strip shows its middle part.
+        if !isOpen, bleed > 0, point.x > visible.width + bleed - 12 { return shownNow.filter { $0 != photo } + [photo] }
         let arrangement = StripArrangement(sizes: shownNow.map(photoSize), width: isOpen ? visible.width : .infinity)
         // The point is in the visible part of the strip. A closed strip adds its scroll. The band above the photos is no part of the strip.
         let p = CGPoint(x: point.x + (isOpen ? 0 : frame.offset), y: point.y - inset)
@@ -166,7 +174,7 @@ struct PhotoStrip: View {
     }
 }
 
-/// The width of the visible part of a strip.
+/// The width of the visible part of a strip, up to the right edge of its row.
 @Observable
 final class StripWidth {
     var width: CGFloat = 600
@@ -175,9 +183,10 @@ final class StripWidth {
 /// The free area behind the photos of a strip. It is at least as wide as the visible part.
 struct StripFreeArea: View {
     let visible: StripWidth
+    let bleed: CGFloat
 
     var body: some View {
-        Color.clear.frame(minWidth: visible.width).contentShape(Rectangle())
+        Color.clear.frame(minWidth: visible.width + bleed).contentShape(Rectangle())
     }
 }
 

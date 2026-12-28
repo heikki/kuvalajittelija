@@ -9,6 +9,8 @@ struct TimelineView: View {
     @AppStorage("thumbSize") private var thumbSize: Double = 64
     @AppStorage(LooseSidebar.sizeKey) private var looseSize: Double = LooseSidebar.defaultSize
     @AppStorage("textScale") private var textScale: Double = 1
+    /// The free space at the left and at the right of the page.
+    static let margin: CGFloat = 24
     @State private var ui: TimelineState
     @State private var headers = DecadePositions()
     @State private var end = PageEnd()
@@ -64,7 +66,7 @@ struct TimelineView: View {
                         }
                     }
                     .overlay { NameColumnHandle(column: ui.names) }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, Self.margin)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background {
                         ScrollViewAccess { scroll in ui.pinch.scrollPageTo = { y in scroll()?.scrollAtOnce(y: y) } }
@@ -92,7 +94,7 @@ struct TimelineView: View {
                     if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.pinch.drift() } }
                 }
                 // The title of the decade at the top of the page stays in view.
-                .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
+                .overlay(alignment: .top) { StickyDecade(headers: headers) }
                 .overlay(alignment: .bottom) { PageFade(end: end) }
                 // Show a new album. Its name is in edit.
                 .onChange(of: ui.openAlbum) { _, key in
@@ -193,6 +195,9 @@ struct StickyDecade: View {
     var body: some View {
         if let d = headers.current {
             DecadeHeader(title: decadeTitle(d))
+                // The photos go to the right edge of the page, so the background of the title does too.
+                .padding(.horizontal, TimelineView.margin)
+                .background(Color.page)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
                 .clipped()

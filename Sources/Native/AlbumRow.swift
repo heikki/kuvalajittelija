@@ -15,6 +15,9 @@ struct AlbumRow: View {
     let images: PhotoImages
     let size: Double
 
+    /// The free space at the left and at the right of the row.
+    static let padding: CGFloat = 12
+
     /// The left edge of the strip in the row. A drop left of it puts the photo first.
     @State private var stripX: CGFloat = 200
 
@@ -39,12 +42,13 @@ struct AlbumRow: View {
             }
             .modifier(NameColumnWidth(column: ui.names))
             .padding(.vertical, 12)
-            PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen)
+            PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen,
+                       bleed: Self.padding + TimelineView.margin)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
         }
         // The padding is the same in both states, so that the text and the photos stay in place.
         // The strip has the vertical padding inside its drop target, so the bands above and below the photos act as the strip.
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Self.padding)
         // The background changes quickly, also when the album opens with a slower animation.
         .background {
             Rectangle().fill(isOpen ? Color.primary.opacity(0.05) : .clear)
