@@ -790,17 +790,65 @@ func sampleData() -> PhotoData {
         #expect(f.pinchPoint == CGPoint(x: 400, y: 250))
     }
 
-    @Test func nearView() {
-        let f = frames()
-        // The visible area is 400 points high from the scroll 100. At the scale 1, the margin is a quarter of it.
-        #expect(f.isNearView(CGRect(x: 0, y: 590, width: 10, height: 10)))
-        #expect(!f.isNearView(CGRect(x: 0, y: 600, width: 10, height: 10)))
-        #expect(!f.isNearView(CGRect(x: 0, y: -10, width: 10, height: 10)))
-        // At the scale 0.5, the page shows twice as much. The margin grows by one height of the area.
-        #expect(f.isNearView(CGRect(x: 0, y: 990, width: 10, height: 10), scale: 0.5))
-        #expect(!f.isNearView(CGRect(x: 0, y: 1000, width: 10, height: 10), scale: 0.5))
-        #expect(f.visibleStrips.count == 1)
-        #expect(f.allStrips.count == 1)
+    /// A page of 400 points with closed albums of one photo of 100 × 100. Each row is 124 points high, with 6 points between the rows.
+    func album(count: Int, scroll: CGFloat) -> PhotoFrames {
+        let f = PhotoFrames()
+        f.page = CGRect(x: 0, y: 0, width: 800, height: 400)
+        f.origin = CGPoint(x: 0, y: -scroll)
+        for i in 0..<count {
+            let s = StripFrame()
+            s.inset = 12
+            s.side = 100
+            s.order = ["p\(i)"]
+            s.sizes = [CGSize(width: 100, height: 100)]
+            s.rect = CGRect(x: 0, y: CGFloat(i) * 130 + 12, width: 800, height: 100)
+            s.places = ["p\(i)": CGRect(x: 0, y: 0, width: 100, height: 100)]
+            f.strips["p\(i)"] = s
+        }
+        return f
+    }
+
+    @Test func pinchPlanKeepsTheAnchorAndTheFarStrips() throws {
+        let f = album(count: 20, scroll: 1000)
+        // The point is in the middle of the photo 9, which is at 1182 in the content.
+        let a = try #require(PinchAnchor(at: CGPoint(x: 50, y: 232), in: f))
+        #expect(a.photo == "p9" && a.unit == 0.5)
+        let plan = try #require(PinchPlan(anchor: a, in: f, scroll: 1000, content: 2660))
+        let step = plan.step(to: 2)
+        // The strips from 8 to 10 show or are near the view. The strip 8 is 100 points higher, and the middle of the photo moves by 50 points.
+        #expect((0..<20).filter { f.strips["p\($0)"]?.pinchScale == 2 } == [8, 9, 10])
+        #expect(step.scroll == 1150)
+        #expect(step.content == 2960)
+        // The end of the pinch changes all strips.
+        let end = plan.step(to: 2, all: true)
+        #expect(f.allStrips.allSatisfy { $0.pinchScale == 2 })
+        #expect(end.scroll == 1950)
+        #expect(end.content == 4660)
+    }
+
+    @Test func pinchPlanStopsAtTheTopAndCountsTheNames() throws {
+        let f = album(count: 20, scroll: 0)
+        let a = try #require(PinchAnchor(at: CGPoint(x: 50, y: 192), in: f))
+        #expect(a.photo == "p1")
+        // The name of the first album is higher than its small photo.
+        f.strips["p0"]?.album = "first"
+        f.names["first"] = 100
+        let plan = try #require(PinchPlan(anchor: a, in: f, scroll: 0, content: 2660))
+        let step = plan.step(to: 0.5)
+        #expect(step.scroll == 0)
+        // The page cannot scroll up, so the view shows the rows up to 400 points: the first row of 100 points and rows of 74 points.
+        #expect((0..<5).allSatisfy { f.strips["p\($0)"]?.pinchScale == 0.5 })
+        #expect(f.strips["p19"]?.pinchScale == 1)
+    }
+
+    @Test func openStripHasTheHeightOfItsRows() {
+        let s = StripFrame()
+        s.side = 100
+        s.sizes = Array(repeating: CGSize(width: 100, height: 100), count: 4)
+        s.rowWidth = 210
+        #expect(s.height(scale: 1) == 204)
+        #expect(s.height(scale: 0.5) == 104)
+        #expect(s.height(scale: 2) == 812)
     }
 
     /// A side bar right of the page with one strip. The strip has its place in the time line, so the scroll of the page does not move it.
@@ -827,10 +875,6 @@ func sampleData() -> PhotoData {
         let a = PinchAnchor(at: f.sidebarPinchPoint, in: f, inSidebar: true)
         #expect(a?.photo == "l")
         #expect(a?.inSidebar == true)
-        #expect(f.isNearView(s))
-        s.rect.origin.y = 900
-        #expect(!f.isNearView(s))
-        s.rect.origin.y = 100
         // A closed side bar has no photos at a point.
         f.sidebar = .zero
         #expect(f.photo(at: CGPoint(x: 830, y: 110)) == nil)

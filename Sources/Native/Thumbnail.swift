@@ -97,6 +97,15 @@ nonisolated struct CaptionStripe: Shape {
     }
 }
 
+/// The tooltip of a photo with a caption. A photo without a caption has no tooltip view, because that view makes each layout slower.
+struct CaptionHelp: ViewModifier {
+    let caption: String?
+
+    func body(content: Content) -> some View {
+        if let caption { content.help(caption) } else { content }
+    }
+}
+
 /// One small photo of the page or of the side bar. The photo can be clicked, selected and dragged.
 /// The pointer on the photo shows the whole photo. The album strips read the dragged photo from the state of the time line.
 struct Thumbnail: View {
@@ -106,6 +115,8 @@ struct Thumbnail: View {
     let ui: TimelineState
     /// The caption of the photo, or nil. A stripe in the corner marks it, and the tooltip of the photo shows the text.
     let caption: String?
+    /// True when a drop puts the dragged photo here. Then the photo shows only its free place.
+    let isSlot: Bool
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
     @State private var hovering = false
@@ -114,37 +125,29 @@ struct Thumbnail: View {
     /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
     static func id(_ photo: String) -> String { "photo:" + photo }
 
-    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState, caption: String?) {
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState, caption: String?, isSlot: Bool) {
         self.photo = photo
         self.images = images
         self.size = size
         self.ui = ui
         self.caption = caption
+        self.isSlot = isSlot
         _selected = State(initialValue: ui.selection.contains(photo))
     }
 
     var body: some View {
         PhotoPicture(photo: photo, images: images, size: size, whole: whole)
+            // An album has many small photos, and each view in them makes a pinch slower. So one overlay has all marks.
+            .opacity(hidden ? 0 : 1)
             .overlay {
-                if caption != nil {
-                    CaptionStripe().fill(Color.accentOrange)
-                        .shadow(color: .black.opacity(0.35), radius: 1)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .allowsHitTesting(false)
+                if isSlot {
+                    DropSlot()
+                } else if caption != nil || selected {
+                    marks.opacity(hidden ? 0 : 1)
                 }
             }
-            // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
-            // A selected photo has a ring in the accent colour, as in Photos.
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
-                        .overlay(RoundedRectangle(cornerRadius: 3).inset(by: 3).strokeBorder(Color.page.opacity(0.8), lineWidth: 1))
-                }
-            }
-            .opacity(ui.lightbox == photo || ui.dragging.isLifted(photo) || ui.dragging.landing == photo ? 0 : 1)
             .contentShape(Rectangle())
-            // An empty text gives no tooltip.
-            .help(caption ?? "")
+            .modifier(CaptionHelp(caption: caption))
             .onTapGesture { ui.click(photo) }
             .onReceive(ui.selectionEvents) { changed in
                 if changed.contains(photo) { selected = ui.selection.contains(photo) }
@@ -194,6 +197,28 @@ struct Thumbnail: View {
                 default: break
                 }
             }
+    }
+
+    /// True when the photo is in another place now: in the lightbox, or in a drag. The large copy flies from this place and back, over the empty place.
+    /// The dragged photo also leaves an empty place where the drop puts it.
+    private var hidden: Bool {
+        isSlot || ui.lightbox == photo || ui.dragging.isLifted(photo) || ui.dragging.landing == photo
+    }
+
+    /// The stripe of a caption, and the ring of a selected photo in the accent colour, as in Photos.
+    private var marks: some View {
+        ZStack {
+            if caption != nil {
+                CaptionStripe().fill(Color.accentOrange)
+                    .shadow(color: .black.opacity(0.35), radius: 1)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            if selected {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
+                    .overlay(RoundedRectangle(cornerRadius: 3).inset(by: 3).strokeBorder(Color.page.opacity(0.8), lineWidth: 1))
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     /// Shows the whole photo, or its middle part at rest.

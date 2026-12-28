@@ -53,7 +53,7 @@ struct PhotoStrip: View {
                             .albumDrag(place, photos: photos, store: store, ui: ui, images: images)
                     }
                 }
-                .background { ScrollViewAccess { [frame] scroll in frame.scrollTo = { x in scroll()?.scrollAtOnce(x: x) } } }
+                .background { ScrollViewAccess { [frame] scroll in frame.scrollTo = { x, width in scroll()?.scrollAtOnce(x: x, content: width.map { $0 + bleed }) } } }
         }
         .scrollPosition($position)
         .scrollIndicators(.never)
@@ -67,8 +67,11 @@ struct PhotoStrip: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(inSidebar ? timelineSpace : contentSpace)) } action: { r in
             frame.inSidebar = inSidebar
             frame.rect = r
-            // During a pinch, the strip of the anchor photo keeps the photo under the pinch point.
-            if let a = ui.pinch.anchor, frame.places[a.photo] != nil { ui.pinch.keepAnchor() }
+            frame.inset = inset
+            frame.album = place == loosePlace ? "" : place
+            // After a pinch, the strip of the anchor photo keeps the photo under the pinch point.
+            // During the pinch the page is already scrolled, but its new place comes only after the places of the strips.
+            if let a = ui.pinch.anchor, !ui.pinch.isActive, frame.places[a.photo] != nil { ui.pinch.keepAnchor() }
         }
         .onScrollGeometryChange(for: CGRect.self) {
             CGRect(x: $0.contentOffset.x, y: $0.contentSize.width - $0.containerSize.width, width: $0.contentSize.width, height: 0)
@@ -115,10 +118,8 @@ struct PhotoStrip: View {
     var thumbnails: some View {
         ForEach(shown, id: \.self) { photo in
             if photos.contains(photo) {
-                Thumbnail(photo: photo, images: images, size: size, ui: ui, caption: store.sorting.caption(of: photo))
-                    // The dragged photo leaves an empty place where the drop puts it.
-                    .opacity(showsSlot && ui.dragging.photo == photo ? 0 : 1)
-                    .overlay { if showsSlot && ui.dragging.photo == photo { DropSlot() } }
+                Thumbnail(photo: photo, images: images, size: size, ui: ui, caption: store.sorting.caption(of: photo),
+                          isSlot: showsSlot && ui.dragging.photo == photo)
                     .layoutValue(key: SlotKey.self, value: showsSlot && ui.dragging.photo == photo)
                     .id(Thumbnail.id(photo))
                     .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui) }
@@ -203,15 +204,10 @@ struct StripLayout<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let live = ui.pinch.scale(inSidebar: inSidebar)
-        // During a pinch, only the strips near the visible part of the page or of the side bar change their size.
-        // The other strips change at the end of the pinch. A new layout of all strips on each frame is too slow.
-        // The strip of the anchor photo always changes. If it did not, the scroll to the photo would move the strip
-        // near the view and away from it in turn, and the page would shake.
-        let scale = live == 1 || ui.pinch.holds(strip) || ui.frames.isNearView(strip, scale: live) ? live : 1
+        let scale = ui.pinch.scale(of: strip, inSidebar: inSidebar)
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // The same layout type in both states keeps the views of the photos. An equal layout value makes no new layout.
-        FlowLayout(oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }
+        FlowLayout(oneRow: !isOpen, scale: scale, side: size, strip: strip, frames: ui.frames) { content }
             // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
             // also an album with only wide photos.
             .frame(width: isOpen ? visible.width : nil, alignment: .leading)

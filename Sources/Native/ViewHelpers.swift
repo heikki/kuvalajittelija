@@ -48,10 +48,12 @@ struct ScrollViewAccess: NSViewRepresentable {
 
 extension NSScrollView {
     /// Scrolls at once to an offset. A missing value keeps the offset of its axis. The offset stays in the content.
-    func scrollAtOnce(x: CGFloat? = nil, y: CGFloat? = nil) {
+    /// The content is the width or the height that the next layout gives to the content. Without it, the content has its size of now.
+    func scrollAtOnce(x: CGFloat? = nil, y: CGFloat? = nil, content: CGFloat? = nil) {
         let clip = contentView
-        let content = documentView?.frame.size ?? .zero
-        let maxX = max(0, content.width - clip.bounds.width), maxY = max(0, content.height - clip.bounds.height)
+        let now = documentView?.frame.size ?? .zero
+        let width = x == nil ? now.width : content ?? now.width, height = y == nil ? now.height : content ?? now.height
+        let maxX = max(0, width - clip.bounds.width), maxY = max(0, height - clip.bounds.height)
         let p = NSPoint(x: min(max(0, x ?? clip.bounds.minX), maxX), y: min(max(0, y ?? clip.bounds.minY), maxY))
         clip.scroll(to: p)
         reflectScrolledClipView(clip)

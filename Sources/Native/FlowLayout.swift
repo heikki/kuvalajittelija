@@ -8,6 +8,8 @@ nonisolated struct FlowLayout: Layout {
     var oneRow = false
     /// The scale of the photos during a pinch. Each view gets its ideal size times the scale.
     var scale: CGFloat = 1
+    /// The size of a small photo without the scale.
+    var side: CGFloat = 0
     /// The strip that gets the places of the photos, and the places of all photos.
     var strip: StripFrame? = nil
     var frames: PhotoFrames? = nil
@@ -42,16 +44,24 @@ nonisolated struct FlowLayout: Layout {
         let a = arrange(width: oneRow ? .infinity : bounds.width, &cache)
         var places: [String: CGRect] = [:]
         var slot: CGRect?
+        var order: [String?] = []
         for (i, frame) in a.frames.enumerated() {
             subviews[i].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                               proposal: ProposedViewSize(frame.size))
-            if let photo = subviews[i][PhotoKey.self] { places[photo] = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
+            let photo = subviews[i][PhotoKey.self]
+            order.append(photo)
+            if let photo { places[photo] = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
             if subviews[i][SlotKey.self] { slot = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
         }
         guard let strip else { return }
         MainActor.assumeIsolated {
             strip.places = places
             strip.slot = slot
+            strip.order = order
+            strip.sizes = cache.sizes
+            // The bounds are only as wide as the widest row. The next layout gets the proposed width.
+            strip.rowWidth = oneRow ? .infinity : proposal.width ?? bounds.width
+            strip.side = side
             if let frames { for photo in places.keys where frames.strips[photo] !== strip { frames.strips[photo] = strip } }
         }
     }

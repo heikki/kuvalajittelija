@@ -212,7 +212,7 @@ final class NativePerf: NSObject {
         var seen = Set<ObjectIdentifier>()
         var i = 0
         for s in frames.visibleStrips where s.maxOffset > 0 && seen.insert(ObjectIdentifier(s)).inserted {
-            s.scrollTo([0, s.maxOffset / 2, s.maxOffset][i % 3])
+            s.scrollTo([0, s.maxOffset / 2, s.maxOffset][i % 3], nil)
             i += 1
         }
     }

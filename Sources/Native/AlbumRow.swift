@@ -38,6 +38,7 @@ struct AlbumRow: View {
             }
             .modifier(NameColumnWidth(column: ui.names))
             .padding(.vertical, 12)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { ui.frames.names[album.key] = $0 }
             PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen,
                        bleed: Self.padding + TimelineView.margin)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }

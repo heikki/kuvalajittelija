@@ -69,7 +69,7 @@ struct TimelineView: View {
                     .padding(.horizontal, Self.margin)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background {
-                        ScrollViewAccess { scroll in ui.pinch.scrollPageTo = { y in scroll()?.scrollAtOnce(y: y) } }
+                        ScrollViewAccess { ui.pinch.page = $0 }
                     }
                     .padding(.bottom, 60)
                     // Only the last part of the page is of interest, so the value does not change on each scroll.

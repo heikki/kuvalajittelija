@@ -74,11 +74,7 @@ struct LooseSidebar: View {
                     .padding(.bottom, 24)
                     // A pinch over the side bar scrolls the side bar directly, as a pinch over the page scrolls the page.
                     .background {
-                        ScrollViewAccess { scroll in
-                            ui.pinch.scrollSidebarBy = { dy in
-                                if let s = scroll() { s.scrollAtOnce(y: s.contentView.bounds.minY + dy) }
-                            }
-                        }
+                        ScrollViewAccess { ui.pinch.sidebar = $0 }
                     }
                 }
                 .scrollIndicators(.automatic)

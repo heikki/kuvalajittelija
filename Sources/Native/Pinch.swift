@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The pinch of the small photos on the trackpad. A pinch changes the size of the photos of the page,
@@ -15,10 +16,14 @@ final class Pinch {
     /// The photo that stays under the pinch point. It stays a moment after the end, for the layout with the rounded size.
     @ObservationIgnored private(set) var anchor: PinchAnchor?
     @ObservationIgnored private let frames: PhotoFrames
-    /// Scrolls the page to a content offset at once. The page sets it.
-    @ObservationIgnored var scrollPageTo: (CGFloat) -> Void = { _ in }
-    /// Scrolls the side bar by a vertical distance at once. The side bar sets it.
-    @ObservationIgnored var scrollSidebarBy: (CGFloat) -> Void = { _ in }
+    /// The next layout of the area of the pinch.
+    @ObservationIgnored private var plan: PinchPlan?
+    /// The count of the ended pinches. Each strip reads it, so that it gets the size of the end also when the scale did not change.
+    private var ended = 0
+    /// The scroll view of the page. The page sets it.
+    @ObservationIgnored var page: () -> NSScrollView? = { nil }
+    /// The scroll view of the side bar. The side bar sets it.
+    @ObservationIgnored var sidebar: () -> NSScrollView? = { nil }
 
     /// The sizes that a pinch over the page can give.
     static let pageSizes: ClosedRange<Double> = 48...320
@@ -28,6 +33,14 @@ final class Pinch {
     }
 
     func scale(inSidebar: Bool) -> CGFloat { inSidebar ? sidebarScale : pageScale }
+
+    /// The scale of the photos of a strip. The strips far from the view keep an older scale during a pinch,
+    /// because a new layout of all strips on each frame is too slow.
+    func scale(of strip: StripFrame, inSidebar: Bool) -> CGFloat {
+        // Read the values that change, so that each step makes the layout of the strip again.
+        _ = (scale(inSidebar: inSidebar), ended)
+        return isActive ? strip.pinchScale : 1
+    }
 
     /// True when a pinch changes the side bar: the pinch that goes on, else the side bar under the pointer.
     var changesSidebar: Bool { isActive ? inSidebar : frames.pointerInSidebar }
@@ -39,22 +52,34 @@ final class Pinch {
         if !isActive {
             isActive = true
             inSidebar = sidebar
-            for strip in frames.allStrips where strip.inSidebar == sidebar { strip.startPinch() }
+            for strip in frames.allStrips { strip.startPinch() }
             anchor = PinchAnchor(at: sidebar ? frames.sidebarPinchPoint : frames.pinchPoint, in: frames, inSidebar: sidebar)
+            plan = anchor.flatMap { a in
+                scroller.flatMap { PinchPlan(anchor: a, in: frames, scroll: $0.contentView.bounds.minY, content: $0.documentView?.frame.height ?? 0) }
+            }
         }
-        if inSidebar {
-            sidebarScale = LooseSidebar.sizes.clamp(size) / stored
-        } else {
-            pageScale = Self.pageSizes.clamp(size) / stored
-        }
+        let scale = (inSidebar ? LooseSidebar.sizes : Self.pageSizes).clamp(size) / stored
+        guard scale != self.scale(inSidebar: inSidebar) else { return }
+        // The scroll and the new size go to SwiftUI together, so it makes one layout.
+        let step = plan?.step(to: scale)
+        if inSidebar { sidebarScale = scale } else { pageScale = scale }
+        if let step { scroller?.scrollAtOnce(y: step.scroll, content: step.content) }
+        plan?.scrolled(at: scale) { $0.scrollAhead() }
     }
+
+    /// The scroll view of the area of the pinch.
+    private var scroller: NSScrollView? { inSidebar ? sidebar() : page() }
 
     /// Ends the pinch. Gives the new size of the photos in steps of 4 points. The stored size is the size before the pinch.
     func end(stored: Double) -> Double {
         let size = (stored * scale(inSidebar: inSidebar) / 4).rounded() * 4
+        // Scroll to the place of the last layout, where all strips have the rounded size.
+        if let step = plan?.step(to: size / stored, all: true) { scroller?.scrollAtOnce(y: step.scroll, content: step.content) }
         pageScale = 1
         sidebarScale = 1
         isActive = false
+        ended += 1
+        plan = nil
         // The rounded size moves the photos a little. The anchor stays for this last layout.
         Task {
             try? await Task.sleep(for: .seconds(0.3))
@@ -63,16 +88,14 @@ final class Pinch {
         return size
     }
 
-    /// True when the strip has the photo that stays under the pinch point.
-    func holds(_ strip: StripFrame) -> Bool { anchor.map { frames.strips[$0.photo] === strip } ?? false }
-
     /// The vertical distance of the anchor photo from its place under the pinch point.
     func drift() -> CGFloat? { anchor?.drift(in: frames) }
 
     /// Scrolls the page or the side bar so that the anchor photo stays under the pinch point.
-    /// The strips call this after their layout, when the photo has its new place.
+    /// The strip of the photo calls this after the last layout, which has the rounded size.
     func keepAnchor() {
         guard let a = anchor, let dy = drift(), abs(dy) > 0.25 else { return }
-        if a.inSidebar { scrollSidebarBy(dy) } else { scrollPageTo(frames.scroll + dy) }
+        let view = a.inSidebar ? sidebar() : page()
+        view?.scrollAtOnce(y: (view?.contentView.bounds.minY ?? 0) + dy)
     }
 }

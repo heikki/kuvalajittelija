@@ -17,12 +17,39 @@ final class StripFrame {
     /// The place of the visible left edge of the strip at the start of a pinch, as a part of the content width.
     var pinchPoint: CGFloat?
     /// Scrolls the strip to a horizontal offset at once. The strip sets it.
-    var scrollTo: (CGFloat) -> Void = { _ in }
+    /// The second value is the width of the photos when the layout does not have it yet, or nil.
+    var scrollTo: (CGFloat, CGFloat?) -> Void = { _, _ in }
+
+    // The strip as its layout makes it. A pinch finds the next layout from these values.
+
+    /// The album of the strip. It is empty for the loose photos.
+    var album = ""
+    /// The free band above and below the photos.
+    var inset: CGFloat = 0
+    /// The photos in the order of the layout, and their sizes without the scale of a pinch. A free place of a drop has no photo.
+    var order: [String?] = []
+    var sizes: [CGSize] = []
+    /// The width of the rows. It is infinite in a closed strip.
+    var rowWidth: CGFloat = .infinity
+    /// The size of a small photo. The strip is at least as high.
+    var side: CGFloat = 0
+    /// The scale of the photos in the pinch that goes on. A strip far from the view keeps an older scale.
+    var pinchScale: CGFloat = 1
 
     init() {}
 
+    /// The places of the photos at a scale.
+    func arranged(scale: CGFloat) -> StripArrangement { StripArrangement(sizes: sizes, width: rowWidth, scale: scale) }
+
+    /// The height of the strip at a scale, without the free bands.
+    func height(scale: CGFloat) -> CGFloat {
+        // The photos of one row are not higher than the small photo size, so a closed strip needs no arrangement.
+        rowWidth == .infinity ? side * scale : max(side * scale, arranged(scale: scale).size.height)
+    }
+
     /// Records the place of the visible left edge at the start of a pinch.
     func startPinch() {
+        pinchScale = 1
         pinchPoint = contentWidth > 0 ? offset / contentWidth : 0
     }
 
@@ -31,7 +58,15 @@ final class StripFrame {
     func keepScroll() {
         guard let p = pinchPoint else { return }
         let x = min(max(0, p * contentWidth), maxOffset)
-        if abs(x - offset) > 0.25 { scrollTo(x) }
+        if abs(x - offset) > 0.25 { scrollTo(x, nil) }
+    }
+
+    /// Scrolls the strip as keepScroll does, before the layout with the scale of the pinch.
+    func scrollAhead() {
+        guard let p = pinchPoint, rowWidth == .infinity else { return }
+        let width = arranged(scale: pinchScale).size.width
+        // The visible width does not change in a pinch.
+        scrollTo(max(0, min(p * width, width - (contentWidth - maxOffset))), width)
     }
 }
 
@@ -43,6 +78,8 @@ final class PhotoFrames {
     /// The strip of each small photo. The layout of a strip writes it.
     /// The small photos do not measure their own places, because such a measure runs for each photo on each scroll of the page.
     var strips: [String: StripFrame] = [:]
+    /// The heights of the names beside the strips, by album.
+    var names: [String: CGFloat] = [:]
     /// The top left corner of the content of the page in the time line. It changes when the page scrolls.
     var origin: CGPoint = .zero
     /// The visible area of the page, under the top bar.
@@ -104,27 +141,6 @@ final class PhotoFrames {
             let r = toTimeline(s.rect)
             return r.maxY > page.minY && r.minY < page.maxY
         }.sorted { $0.rect.minY < $1.rect.minY }
-    }
-
-    /// True when a place in the content of the page is in the visible area or near it.
-    /// The margin is one page height above and below, so a strip changes its size before it comes into view.
-    func isNearView(_ r: CGRect, scale: CGFloat = 1) -> Bool {
-        let m = Self.margin(page.height, scale: scale)
-        return r.maxY > scroll - m && r.minY < scroll + page.height + m
-    }
-
-    /// True when a strip is in the visible area of the page or of the side bar, or near it.
-    /// The scale is the scale of the pinch. A smaller scale brings more strips into view, so the margin is larger.
-    func isNearView(_ strip: StripFrame, scale: CGFloat = 1) -> Bool {
-        guard strip.inSidebar else { return isNearView(strip.rect, scale: scale) }
-        let m = Self.margin(sidebar.height, scale: scale)
-        return strip.rect.maxY > sidebar.minY - m && strip.rect.minY < sidebar.maxY + m
-    }
-
-    /// The margin above and below the visible area where the strips follow a pinch.
-    /// At the scale 1 it is a quarter of the area. At a smaller scale, the same area of the page shows more strips.
-    static func margin(_ height: CGFloat, scale: CGFloat) -> CGFloat {
-        height * (0.25 + max(0, 1 / max(scale, 0.1) - 1))
     }
 
     /// The small photo at a point of the time line. A point outside the visible area of the page and of the side bar has none.
