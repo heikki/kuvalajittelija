@@ -86,8 +86,8 @@ struct Thumbnail: View {
     let images: PhotoImages
     let size: Double
     let ui: TimelineState
-    /// True when the photo has a caption. A stripe in the corner shows it.
-    let hasCaption: Bool
+    /// The caption of the photo, or nil. A stripe in the corner marks it, and the tooltip of the photo shows the text.
+    let caption: String?
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
     @State private var hover: Task<Void, Never>?
@@ -97,25 +97,23 @@ struct Thumbnail: View {
     /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
     static func id(_ photo: String) -> String { "photo:" + photo }
 
-    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState, hasCaption: Bool) {
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState, caption: String?) {
         self.photo = photo
         self.images = images
         self.size = size
         self.ui = ui
-        self.hasCaption = hasCaption
+        self.caption = caption
         _selected = State(initialValue: ui.selection.contains(photo))
     }
 
     var body: some View {
         PhotoPicture(photo: photo, images: images, size: size, whole: whole)
             .overlay {
-                if hasCaption {
+                if caption != nil {
                     CaptionStripe().fill(Color.accentOrange)
                         .shadow(color: .black.opacity(0.35), radius: 1)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .allowsHitTesting(false)
-                        .accessibilityElement()
-                        .accessibilityLabel("Kuvateksti")
                 }
             }
             // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
@@ -128,6 +126,8 @@ struct Thumbnail: View {
             }
             .opacity(ui.lightbox == photo || ui.dragging.isLifted(photo) || ui.dragging.landing == photo ? 0 : 1)
             .contentShape(Rectangle())
+            // An empty text gives no tooltip.
+            .help(caption ?? "")
             .onTapGesture { ui.click(photo) }
             .onReceive(ui.selectionEvents) { changed in
                 if changed.contains(photo) { selected = ui.selection.contains(photo) }

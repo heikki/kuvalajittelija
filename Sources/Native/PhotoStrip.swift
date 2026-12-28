@@ -107,7 +107,7 @@ struct PhotoStrip: View {
     var thumbnails: some View {
         ForEach(shown, id: \.self) { photo in
             if photos.contains(photo) {
-                Thumbnail(photo: photo, images: images, size: size, ui: ui, hasCaption: store.sorting.caption(of: photo) != nil)
+                Thumbnail(photo: photo, images: images, size: size, ui: ui, caption: store.sorting.caption(of: photo))
                     // The dragged photo leaves an empty place where the drop puts it.
                     .opacity(showsSlot && ui.dragging.photo == photo ? 0 : 1)
                     .overlay { if showsSlot && ui.dragging.photo == photo { DropSlot() } }
