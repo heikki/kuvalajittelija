@@ -58,6 +58,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSPhotoLibraryUsageDescription</key><string>Kuvalajittelija lukee albumien kuvat ja luo niistä uusia albumeja.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Kuvalajittelija avaa valitsemasi kuvan Kuvat-sovelluksessa.</string>
 </dict>
 </plist>
 PLIST

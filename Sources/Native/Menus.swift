@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The actions of an album.
@@ -51,6 +52,19 @@ struct PhotoMenu: View {
             close?()
             ui.openNew(album: store.newAlbum(group))
         }
+        // Photos shows one photo, also when some photos are selected.
+        if let id = store.project.ids[photo] {
+            Divider()
+            Button("Avaa Kuvat-sovelluksessa") { Task { await showInPhotos(id) } }
+        }
+    }
+
+    private func showInPhotos(_ id: String) async {
+        guard let problem = await PhotosApp.show(id) else { return }
+        let a = NSAlert()
+        a.messageText = "Kuvaa ei voitu avata Kuvat-sovelluksessa"
+        a.informativeText = problem
+        a.runModal()
     }
 
     /// The albums that the photos can go to. An album that has all the photos already is not in the list.
