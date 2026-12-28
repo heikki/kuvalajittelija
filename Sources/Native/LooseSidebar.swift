@@ -163,20 +163,22 @@ struct LooseSidebar: View {
     }
 }
 
-/// The shadow of the side bar on the time line. It is a gradient at the left of the side bar, not a shadow of the view:
+/// The shadow of the side bar on the albums, not on the header. It is a gradient at the left of the side bar, not a shadow of the view:
 /// a shadow of the view makes the side bar draw again as a picture while its photos scroll.
 struct SidebarShadow: View {
     static let width: CGFloat = 28
 
     var body: some View {
         LinearGradient(stops: [
-            .init(color: .black.opacity(0.5), location: 0),
-            .init(color: .black.opacity(0.3), location: 0.25),
-            .init(color: .black.opacity(0.13), location: 0.55),
-            .init(color: .black.opacity(0.04), location: 0.8),
+            .init(color: .black.opacity(0.37), location: 0),
+            .init(color: .black.opacity(0.22), location: 0.25),
+            .init(color: .black.opacity(0.1), location: 0.55),
+            .init(color: .black.opacity(0.03), location: 0.8),
             .init(color: .black.opacity(0), location: 1),
         ], startPoint: .trailing, endPoint: .leading)
         .frame(width: Self.width)
+        // The shadow starts below the header of the time line and its line.
+        .padding(.top, headerHeight + 1)
         .offset(x: -Self.width)
         .allowsHitTesting(false)
     }

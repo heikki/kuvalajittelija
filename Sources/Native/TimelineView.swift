@@ -170,12 +170,12 @@ struct PageFade: View {
 
     var body: some View {
         LinearGradient(stops: [
-            .init(color: .black.opacity(0.9), location: 0),
-            .init(color: .black.opacity(0.82), location: 0.14),
-            .init(color: .black.opacity(0.66), location: 0.30),
-            .init(color: .black.opacity(0.46), location: 0.47),
-            .init(color: .black.opacity(0.26), location: 0.64),
-            .init(color: .black.opacity(0.1), location: 0.82),
+            .init(color: .black.opacity(0.68), location: 0),
+            .init(color: .black.opacity(0.62), location: 0.14),
+            .init(color: .black.opacity(0.5), location: 0.30),
+            .init(color: .black.opacity(0.35), location: 0.47),
+            .init(color: .black.opacity(0.2), location: 0.64),
+            .init(color: .black.opacity(0.08), location: 0.82),
             .init(color: .black.opacity(0), location: 1),
         ], startPoint: .bottom, endPoint: .top)
         .frame(height: Self.height)
