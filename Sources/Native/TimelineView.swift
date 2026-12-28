@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The native view of the sorting: a time line by decades and years.
 struct TimelineView: View {
+    let model: AppModel
     let store: Store
     let images: PhotoImages
     @AppStorage("thumbSize") private var thumbSize: Double = 64
@@ -11,10 +12,11 @@ struct TimelineView: View {
     @State private var ui: TimelineState
     @State private var headers = DecadePositions()
 
-    init(store: Store, images: PhotoImages) {
-        self.store = store
-        self.images = images
-        _ui = State(initialValue: TimelineState(store: store))
+    init(model: AppModel) {
+        self.model = model
+        store = model.store
+        images = model.images
+        _ui = State(initialValue: TimelineState(store: model.store))
     }
     /// The stored size of the photos that a pinch changes: the side bar, or the page.
     func storedSize(sidebar: Bool) -> Double { sidebar ? looseSize : thumbSize }
@@ -34,12 +36,11 @@ struct TimelineView: View {
     var body: some View {
         let timeline = ui.timeline()
         ScrollViewReader { scroll in
-        // The top bar and the time line of the albums on the left, the loose photos in the side bar on the right.
-        // The side bar has the full height of the window, as an inspector.
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                TopBar(store: store, ui: ui)
-                Divider()
+        // The time line of the albums on the left, the loose photos in the side bar on the right.
+        // The line keeps both below the toolbar. The sticky titles measure their places from the top of the page.
+        VStack(alignment: .leading, spacing: 0) {
+            Divider()
+            HStack(spacing: 0) {
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -88,8 +89,8 @@ struct TimelineView: View {
                 .onChange(of: ui.openAlbum) { _, key in
                     if let key, ui.edit == .name(key) { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
+                LooseSidebar(store: store, ui: ui, images: images)
             }
-            LooseSidebar(store: store, ui: ui, images: images)
         }
         .background(Color.page)
         .overlay { ReturnFlight(ui: ui, images: images) }
@@ -97,6 +98,7 @@ struct TimelineView: View {
             Lightbox(store: store, ui: ui, images: images) { ui.follow($0, animated: false) }
         }
         }
+        .modifier(WindowToolbar(model: model, ui: ui))
         .environment(\.textScale, textScale)
         // A pinch on the trackpad changes the size of the small photos, as in Photos.
         // The photos load their sharper images only at the end of the pinch.
@@ -160,90 +162,9 @@ struct StickyDecade: View {
                 .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
                 .clipped()
                 // The copy takes no clicks. The clip hides the part above the page, but that part still takes clicks,
-                // and it covers the top bar with the album filter.
+                // and it covers the toolbar.
                 .allowsHitTesting(false)
         }
-    }
-}
-
-/// The title and the counts of the project, and the album filter.
-struct TopBar: View {
-    @Environment(\.textScale) private var scale
-    let store: Store
-    let ui: TimelineState
-
-    var body: some View {
-        let sorting = store.sorting
-        let albums = sorting.albumsWithPhotos
-        let inAlbums = albums.reduce(0) { $0 + $1.photos.count }
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sorting.data.title.isEmpty ? "Kuvalajittelija" : sorting.data.title)
-                    .font(.scaled(22, .bold, scale))
-                Text(verbatim: "\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(inAlbums)) albumeissa · \(sorting.loose.count) \(sorting.loose.count == 1 ? "irtokuva" : "irtokuvaa")")
-                    .font(.scaled(14, .regular, scale))
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            Spacer()
-            AlbumFilterBar(names: albums.map { sorting.name(of: $0.key) }, ui: ui)
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 10)
-    }
-}
-
-/// The topic menu and the search field of the albums. ⌘F goes to the search field, and Esc clears it.
-struct AlbumFilterBar: View {
-    @Environment(\.textScale) private var scale
-    let names: [String]
-    @Bindable var ui: TimelineState
-    @FocusState private var searching: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Picker("Näytä albumit", selection: $ui.filter.topic) {
-                ForEach(ui.filter.topicCounts(names), id: \.topic.id) { t in
-                    Text(verbatim: "\(t.topic.title) (\(t.count))").tag(t.topic.pattern)
-                }
-            }
-            .labelsHidden()
-            .fixedSize()
-            .help("Näytä albumit")
-            HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Hae nimestä", text: $ui.filter.text)
-                    .textFieldStyle(.plain)
-                    .focused($searching)
-                    .onExitCommand { clear() }
-                    .onChange(of: searching) { _, now in ui.searching = now }
-                    .onChange(of: ui.searching) { _, now in if !now { searching = false } }
-                if !ui.filter.text.isEmpty {
-                    Button { clear() } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("Tyhjennä haku")
-                }
-            }
-            .font(.scaled(14, .regular, scale))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(width: 200)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(searching ? Color.accentColor : Color.primary.opacity(0.15)))
-            .accessibilityLabel("Hae albumia nimestä")
-            // A button with no size gives the shortcut ⌘F.
-            Button("Hae") { searching = true }
-                .keyboardShortcut("f")
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
-    }
-
-    func clear() {
-        ui.filter.text = ""
-        searching = false
     }
 }
 

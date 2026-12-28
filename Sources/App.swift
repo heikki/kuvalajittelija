@@ -25,7 +25,7 @@ struct Kuvalajittelija: SwiftUI.App {
     }
 }
 
-/// The content of the window. The status of a sync or an import shows below the title.
+/// The content of the window, and its sheets.
 struct RootView: View {
     let model: AppModel
 
@@ -33,10 +33,9 @@ struct RootView: View {
         // The geometry reader gives no size of the time line to the window.
         // Without this, each change in the view measures the whole view again for the size of the window.
         GeometryReader { _ in
-            TimelineView(store: model.store, images: model.images)
+            TimelineView(model: model)
         }
         .frame(minWidth: 700, minHeight: 450)
-        .navigationSubtitle(model.statusText)
         .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
             ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,
                         onImport: model.finishImport)
@@ -170,7 +169,8 @@ final class AppModel {
         let wait = Double(ProcessInfo.processInfo.environment["KL_WAIT"] ?? "") ?? 6
         Task {
             try? await Task.sleep(for: .seconds(wait))
-            if let v = (window?.attachedSheet ?? window)?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            // The frame view of the window also has the toolbar.
+            if let v = window?.attachedSheet?.contentView ?? window?.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
