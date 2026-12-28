@@ -20,6 +20,8 @@ final class Pinch {
     @ObservationIgnored private var plan: PinchPlan?
     /// The count of the ended pinches. Each strip reads it, so that it gets the size of the end also when the scale did not change.
     private var ended = 0
+    /// The size at the end of the last pinch and its area. It stays a short time, until the views have the size.
+    @ObservationIgnored private var last: (size: Double, inSidebar: Bool)?
     /// The scroll view of the page. The page sets it.
     @ObservationIgnored var page: () -> NSScrollView? = { nil }
     /// The scroll view of the side bar. The side bar sets it.
@@ -36,10 +38,15 @@ final class Pinch {
 
     /// The scale of the photos of a strip. The strips far from the view keep an older scale during a pinch,
     /// because a new layout of all strips on each frame is too slow.
-    func scale(of strip: StripFrame, inSidebar: Bool) -> CGFloat {
+    /// The size is the size of the small photos in the view of the strip.
+    func scale(of strip: StripFrame, inSidebar: Bool, size: Double) -> CGFloat {
         // Read the values that change, so that each step makes the layout of the strip again.
         _ = (scale(inSidebar: inSidebar), ended)
-        return isActive ? strip.pinchScale : 1
+        if isActive { return strip.pinchScale }
+        // The stored size comes to the views one layout after the end of the pinch.
+        // Until then, the old size gets a scale. Without it, the photos go back to their old size for one layout, and the page jumps.
+        if let last, last.inSidebar == inSidebar { return last.size / size }
+        return 1
     }
 
     /// True when a pinch changes the side bar: the pinch that goes on, else the side bar under the pointer.
@@ -51,6 +58,7 @@ final class Pinch {
     func change(to size: Double, stored: Double, sidebar: Bool) {
         if !isActive {
             isActive = true
+            last = nil
             inSidebar = sidebar
             for strip in frames.allStrips { strip.startPinch() }
             anchor = PinchAnchor(at: sidebar ? frames.sidebarPinchPoint : frames.pinchPoint, in: frames, inSidebar: sidebar)
@@ -71,19 +79,21 @@ final class Pinch {
     private var scroller: NSScrollView? { inSidebar ? sidebar() : page() }
 
     /// Ends the pinch. Gives the new size of the photos in steps of 4 points. The stored size is the size before the pinch.
-    func end(stored: Double) -> Double {
-        let size = (stored * scale(inSidebar: inSidebar) / 4).rounded() * 4
+    /// Without keep, the photos go back to the stored size.
+    func end(stored: Double, keep: Bool) -> Double {
+        let size = keep ? (stored * scale(inSidebar: inSidebar) / 4).rounded() * 4 : stored
         // Scroll to the place of the last layout, where all strips have the rounded size.
         if let step = plan?.step(to: size / stored, all: true) { scroller?.scrollAtOnce(y: step.scroll, content: step.content) }
         pageScale = 1
         sidebarScale = 1
         isActive = false
+        last = (size, inSidebar)
         ended += 1
         plan = nil
         // The rounded size moves the photos a little. The anchor stays for this last layout.
         Task {
             try? await Task.sleep(for: .seconds(0.3))
-            if !isActive { anchor = nil }
+            if !isActive { anchor = nil; last = nil }
         }
         return size
     }
@@ -94,8 +104,17 @@ final class Pinch {
     /// Scrolls the page or the side bar so that the anchor photo stays under the pinch point.
     /// The strip of the photo calls this after the last layout, which has the rounded size.
     func keepAnchor() {
-        guard let a = anchor, let dy = drift(), abs(dy) > 0.25 else { return }
+        guard let a = anchor else { return }
         let view = a.inSidebar ? sidebar() : page()
+        // The reported places can have the scroll from before the end of the pinch, so use the scroll of now.
+        if let y = view?.contentView.bounds.minY {
+            if a.inSidebar, let strip = frames.strips[a.photo] {
+                strip.rect.origin.y = frames.sidebar.minY + strip.top - y
+            } else {
+                frames.origin.y = frames.page.minY - y
+            }
+        }
+        guard let dy = drift(), abs(dy) > 0.25 else { return }
         view?.scrollAtOnce(y: (view?.contentView.bounds.minY ?? 0) + dy)
     }
 }

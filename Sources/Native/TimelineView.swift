@@ -30,7 +30,7 @@ struct TimelineView: View {
         guard ui.pinch.isActive else { return }
         let sidebar = ui.pinch.inSidebar
         withoutAnimation {
-            let size = ui.pinch.end(stored: storedSize(sidebar: sidebar))
+            let size = ui.pinch.end(stored: storedSize(sidebar: sidebar), keep: keep)
             if keep { if sidebar { looseSize = size } else { thumbSize = size } }
         }
         ui.updateHover()

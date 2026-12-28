@@ -5,6 +5,8 @@ import Foundation
 final class StripFrame {
     /// The place of the strip in the content of the page. A strip of the side bar has its place in the time line.
     var rect: CGRect = .zero
+    /// The top of the strip in the content of the page or of the side bar.
+    var top: CGFloat = 0
     /// True for a strip of the loose photos in the side bar. The side bar scrolls alone, and a pinch does not change its photos.
     var inSidebar = false
     /// The places of the photos in the scroll content of the strip, from its layout.

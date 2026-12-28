@@ -72,6 +72,7 @@ struct LooseSidebar: View {
                         }
                     }
                     .padding(.bottom, 24)
+                    .coordinateSpace(.named(contentSpace))
                     // A pinch over the side bar scrolls the side bar directly, as a pinch over the page scrolls the page.
                     .background {
                         ScrollViewAccess { ui.pinch.sidebar = $0 }

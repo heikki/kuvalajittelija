@@ -64,9 +64,14 @@ struct PhotoStrip: View {
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
         .onDisappear { for (p, s) in ui.frames.strips where s === frame { ui.frames.strips[p] = nil } }
         // A strip of the side bar measures its place in the time line, because the side bar is not in the content of the page.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(inSidebar ? timelineSpace : contentSpace)) } action: { r in
+        // Its place in the content of the side bar does not change with the scroll. The end of a pinch needs it.
+        .onGeometryChange(for: [CGRect].self) { g in
+            let content = g.frame(in: .named(contentSpace))
+            return inSidebar ? [g.frame(in: .named(timelineSpace)), content] : [content]
+        } action: { r in
             frame.inSidebar = inSidebar
-            frame.rect = r
+            frame.rect = r[0]
+            frame.top = r[r.count - 1].minY
             frame.inset = inset
             frame.album = place == loosePlace ? "" : place
             // After a pinch, the strip of the anchor photo keeps the photo under the pinch point.
@@ -204,7 +209,7 @@ struct StripLayout<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let scale = ui.pinch.scale(of: strip, inSidebar: inSidebar)
+        let scale = ui.pinch.scale(of: strip, inSidebar: inSidebar, size: size)
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // The same layout type in both states keeps the views of the photos. An equal layout value makes no new layout.
         FlowLayout(oneRow: !isOpen, scale: scale, side: size, strip: strip, frames: ui.frames) { content }
