@@ -23,14 +23,14 @@ struct LooseSidebar: View {
     static let widthKey = "looseWidth"
     static let defaultWidth: Double = 320
     /// The widths that a drag of the edge can give. One photo of the largest size fits at the smallest width.
-    static let widths: ClosedRange<Double> = 220...560
+    static let widths: ClosedRange<Double> = 228...560
     /// The side of a photo in the side bar. A pinch over the side bar changes it. The time line has its own size.
     @AppStorage(LooseSidebar.sizeKey) private var photoSize: Double = LooseSidebar.defaultSize
 
     static let sizeKey = "looseThumbSize"
     static let defaultSize: Double = 64
-    /// The sizes that a pinch over the side bar can give. Two photos fit in a row at the largest size.
-    static let sizes: ClosedRange<Double> = 40...136
+    /// The sizes that a pinch over the side bar can give. Two photos of the largest size fit in a row at a large width.
+    static let sizes: ClosedRange<Double> = 40...200
 
     var body: some View {
         let count = store.sorting.loose.count

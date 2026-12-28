@@ -21,7 +21,7 @@ final class Pinch {
     @ObservationIgnored var scrollSidebarBy: (CGFloat) -> Void = { _ in }
 
     /// The sizes that a pinch over the page can give.
-    static let pageSizes: ClosedRange<Double> = 48...180
+    static let pageSizes: ClosedRange<Double> = 48...320
 
     init(frames: PhotoFrames) {
         self.frames = frames

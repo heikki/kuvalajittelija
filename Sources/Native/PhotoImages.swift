@@ -48,13 +48,13 @@ final class PhotoImages {
         cache.countLimit = 3000
     }
 
-    /// The pixel size of a request. A few sizes keep the cache small: two for the strips, one for a big view.
+    /// The pixel size of a request. A few sizes keep the cache small: three for the strips, one for a big view.
     /// The page makes all its small photos at once, so the small size saves memory.
-    static func pixels(for points: CGFloat) -> CGFloat { points * 2 <= 160 ? 160 : points * 2 <= 400 ? 400 : 2000 }
+    static func pixels(for points: CGFloat) -> CGFloat { points * 2 <= 160 ? 160 : points * 2 <= 400 ? 400 : points * 2 <= 640 ? 640 : 2000 }
 
     /// Gives the largest image of a photo in the cache, of any size.
     func anyCached(_ photo: String) -> NSImage? {
-        for px in [2000, 400, 160] { if let i = cache.object(forKey: "\(px)/\(photo)" as NSString) { return i } }
+        for px in [2000, 640, 400, 160] { if let i = cache.object(forKey: "\(px)/\(photo)" as NSString) { return i } }
         return nil
     }
 
