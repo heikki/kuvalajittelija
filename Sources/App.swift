@@ -17,7 +17,7 @@ struct Kuvalajittelija: SwiftUI.App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Kuvalajittelija", id: "main") {
+        Window(TestMark.title, id: "main") {
             RootView(model: model)
         }
         .defaultSize(width: 1280, height: 860)
@@ -104,6 +104,7 @@ final class AppModel {
     func start() {
         guard !started else { return }
         started = true
+        TestMark.markIcon()
         // The task holds the model until the start ends. The handler of the assistant holds it weakly, because the assistant belongs to the model.
         Task { @MainActor [self] in
             // Wait for the window, then connect its undo manager to the store.
