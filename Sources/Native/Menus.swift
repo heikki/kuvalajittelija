@@ -25,7 +25,7 @@ struct PhotoMenu: View {
     let photo: String
     let store: Store
     let ui: TimelineState
-    /// Closes the lightbox before a new album opens on the page. The small photo has none.
+    /// Closes the lightbox after the photo goes to a new album. The small photo has none.
     var close: (() -> Void)? = nil
 
     var body: some View {
@@ -49,8 +49,14 @@ struct PhotoMenu: View {
             }
         }
         Button(n > 1 ? "Tee uusi albumi näistä \(n) kuvasta" : "Tee uusi albumi tästä kuvasta") {
-            close?()
-            ui.openNew(album: store.newAlbum(group))
+            let key = store.newAlbum(group)
+            if let close {
+                ui.filter.keep(key)
+                close()
+                ui.openNewAfterLightbox(album: key)
+            } else {
+                ui.openNew(album: key)
+            }
         }
         // Photos shows one photo, also when some photos are selected.
         if let id = store.project.ids[photo] {

@@ -558,6 +558,22 @@ func sampleData() -> PhotoData {
         #expect(all.map(\.decade) == [1950, 1960, 1970])
         #expect(all.allSatisfy { $0.loose.isEmpty })
     }
+
+    @Test func keptAlbumShowsUntilTheFilterChanges() {
+        var f = AlbumFilter(topic: "joulu")
+        f.keep("new")
+        #expect(f.shows("new", name: "Uusi albumi"))
+        #expect(!f.shows("other", name: "Uusi albumi 2"))
+        f.topic = "joulu"
+        #expect(f.shows("new", name: "Uusi albumi"))
+        f.text = "mummola"
+        #expect(!f.shows("new", name: "Uusi albumi"))
+        // Without a filter, all albums show, so there is nothing to keep.
+        var off = AlbumFilter()
+        off.keep("new")
+        off.topic = "joulu"
+        #expect(!off.shows("new", name: "Uusi albumi"))
+    }
 }
 
 @Suite struct Strips {

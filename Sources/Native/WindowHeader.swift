@@ -19,7 +19,7 @@ struct TimelineHeader: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(TestMark.title).font(.headline)
-                Text(verbatim: model.statusText.isEmpty ? counts(names, albums.reduce(0) { $0 + $1.photos.count }) : model.statusText)
+                Text(verbatim: model.statusText.isEmpty ? counts(albums, albums.reduce(0) { $0 + $1.photos.count }) : model.statusText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -50,6 +50,8 @@ struct TimelineHeader: View {
             TextField("Hae albumia", text: $ui.filter.text)
                 .textFieldStyle(.plain)
                 .focused($searching)
+                // The field does not take the focus when the move picker of the lightbox goes away.
+                .disabled(ui.lightbox != nil)
                 .onExitCommand { clear() }
                 // The time line removes the focus through its state, for example before each change of the user.
                 .onChange(of: searching) { _, now in ui.searching = now }
@@ -84,9 +86,9 @@ struct TimelineHeader: View {
 
     /// The counts of the albums and their photos. With a filter, the count of the albums that show.
     /// The side bar shows the count of the loose photos.
-    private func counts(_ names: [String], _ photos: Int) -> String {
-        if ui.filter.isOn { return "Näkyy \(names.filter(ui.filter.matches).count) / \(names.count) albumia" }
-        return "\(names.count) \(names.count == 1 ? "albumi" : "albumia") · \(photoCount(photos))"
+    private func counts(_ albums: [Album], _ photos: Int) -> String {
+        if ui.filter.isOn { return "Näkyy \(albums.filter { ui.filter.shows($0.key, name: model.store.sorting.name(of: $0.key)) }.count) / \(albums.count) albumia" }
+        return "\(albums.count) \(albums.count == 1 ? "albumi" : "albumia") · \(photoCount(photos))"
     }
 }
 

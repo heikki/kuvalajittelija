@@ -44,8 +44,12 @@ struct AlbumFilter: Equatable {
         Topic("kahvi|juhlasali|kylässä|ryhmäkuv", "Kahvit ja vierailut"),
     ]
 
-    var topic = ""
-    var text = ""
+    var topic = "" { didSet { if topic != oldValue { kept = [] } } }
+    var text = "" { didSet { if text != oldValue { kept = [] } } }
+    /// The keys of the new albums that show although their names do not match.
+    /// Without this, an album that the user makes with the filter on goes out of view at once.
+    /// The next change of the topic or of the text clears them.
+    private(set) var kept: Set<String> = []
 
     init(topic: String = "", text: String = "") {
         self.topic = topic
@@ -53,6 +57,14 @@ struct AlbumFilter: Equatable {
     }
 
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    /// Shows an album until the next change of the filter.
+    mutating func keep(_ key: String) {
+        if isOn { kept.insert(key) }
+    }
+
+    /// True when the filter shows the album with the key and the name.
+    func shows(_ key: String, name: String) -> Bool { kept.contains(key) || matches(name) }
 
     var isOn: Bool { !topic.isEmpty || !query.isEmpty }
 
@@ -77,7 +89,7 @@ struct AlbumFilter: Equatable {
     func apply(to timeline: [Decade], name: (String) -> String) -> [Decade] {
         timeline.compactMap { d in
             let years = !isOn ? d.years : d.years.compactMap { row -> YearRow? in
-                let albums = row.albums.filter { matches(name($0.key)) }
+                let albums = row.albums.filter { shows($0.key, name: name($0.key)) }
                 return albums.isEmpty ? nil : YearRow(year: row.year, albums: albums)
             }
             return years.isEmpty ? nil : Decade(decade: d.decade, years: years, loose: [])

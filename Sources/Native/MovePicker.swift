@@ -4,6 +4,7 @@ import SwiftUI
 struct MovePicker: View {
     let photo: String
     let store: Store
+    let ui: TimelineState
     let done: () -> Void
     @Environment(\.textScale) private var scale
     @State private var query = ""
@@ -82,7 +83,7 @@ struct MovePicker: View {
             if store.sorting.album(newAlbumPrefix + name) != nil {
                 store.add([photo], to: newAlbumPrefix + name)
             } else {
-                store.newAlbum([photo], name: name)
+                ui.filter.keep(store.newAlbum([photo], name: name))
             }
         case .decade(let d):
             store.move([photo], toDecade: d)

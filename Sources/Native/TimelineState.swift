@@ -242,8 +242,20 @@ final class TimelineState {
         edit = new
     }
 
-    /// Opens a new album and puts its name in edit.
+    /// Opens a new album when the lightbox is closed. An open lightbox takes the focus, and that ends the edit of the name.
+    func openNewAfterLightbox(album key: String) {
+        Task { [weak self] in
+            for _ in 0..<100 {
+                try? await Task.sleep(for: .milliseconds(20))
+                guard let self else { return }
+                if self.lightbox == nil { self.openNew(album: key); return }
+            }
+        }
+    }
+
+    /// Opens a new album and puts its name in edit. The album shows also when the filter does not match its name.
     func openNew(album key: String) {
+        filter.keep(key)
         // The edit comes first, because the page scrolls to an album that opens with its name in edit.
         begin(.name(key))
         withAnimation(.snappy(duration: 0.3)) { openAlbum = key }

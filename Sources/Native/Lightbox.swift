@@ -78,7 +78,7 @@ struct Lightbox: View {
                         .onEnded { _ in zoomPan.endDrag() }
                 )
                 // The same menu as on the small photo. The lightbox stays on the photo after a move.
-                .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui, close: close) }
+                .contextMenu { PhotoMenu(photo: photo, store: store, ui: ui, close: closeAfterMove) }
                 VStack(spacing: 10) {
                     // The free area for the photo. The photo itself flies in the layer below.
                     Color.clear
@@ -124,7 +124,7 @@ struct Lightbox: View {
                     // The box is as wide as its texts, up to a limit.
                     .frame(maxWidth: 900 * scale)
                     if moving {
-                        MovePicker(photo: photo, store: store) { moving = false; close() }
+                        MovePicker(photo: photo, store: store, ui: ui) { moving = false; closeAfterMove() }
                             .frame(width: 480 * scale)
                     }
                 }
@@ -250,6 +250,15 @@ struct Lightbox: View {
         }
     }
 
+    /// Closes the lightbox after a move of the photo to another place.
+    /// The page first shows the small copy at its new place. Then the page can scroll to it, and the photo flies there.
+    func closeAfterMove() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            close()
+        }
+    }
+
     /// Flies the photo from the fit frame back to its small copy.
     func flyOut(_ photo: String) {
         reveal(photo)
@@ -278,6 +287,8 @@ struct Lightbox: View {
         stopScroll()
         ui.lightbox = nil
         ui.settle = nil
+        // The window can give the free focus to the search field.
+        Task { ui.endSearch() }
     }
 
     /// The curve of the flights. It has no spring, so the photo stops exactly at the end.
