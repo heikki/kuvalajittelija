@@ -133,14 +133,14 @@ struct Sorting {
 
     func captionDate(of photo: String) -> CaptionDate? { captionDates[photo] }
 
-    /// Estimates the year of a photo. The order: the year of the user, the caption, and last the creation date in Photos.
-    /// The creation date of a scanned photo is the date of the scan.
-    /// A photo with no known creation date gets the year of today.
+    /// Estimates the year of a photo. The order: the year of the user, the caption, and last the first year.
+    /// The first year of a new photo is the year of its creation date in Photos. For a scanned photo, this is the year of the scan.
+    /// A photo with no first year gets the year of today.
     /// Set useCaption to false to ignore the caption.
     func estimate(_ photo: String, useCaption: Bool = true) -> Int {
         if let y = state.years[photo] { return y }
         if useCaption, let d = captionDates[photo] { return d.year }
-        return data.created[photo] ?? Self.thisYear
+        return data.firstYears[photo] ?? Self.thisYear
     }
 
     static var thisYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }

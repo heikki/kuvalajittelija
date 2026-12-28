@@ -112,6 +112,30 @@ nonisolated enum Library {
         return c.isEmpty ? nil : c
     }
 
+    /// The creation dates in Photos, by the name of the photo. The ids are the Photos ids of the names.
+    static func times(_ ids: [String: String]) -> [String: Date] {
+        var byId: [String: Date] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: Array(ids.values), options: nil).enumerateObjects { a, _, _ in
+            byId[a.localIdentifier] = a.creationDate
+        }
+        return ids.compactMapValues { byId[$0] }
+    }
+
+    /// Writes the creation dates to Photos, by the Photos id of the photo. Gives the number of the changed photos.
+    /// All dates go in one change: Photos writes all of them or none. The original files do not change.
+    @concurrent static func write(times: [String: Date]) async throws -> Int {
+        var assets: [PHAsset] = []
+        PHAsset.fetchAssets(withLocalIdentifiers: Array(times.keys), options: nil).enumerateObjects { a, _, _ in
+            // Photos stops the app when a change is not permitted for the photo.
+            if a.canPerform(.properties) { assets.append(a) }
+        }
+        let list = assets
+        try await PHPhotoLibrary.shared().performChanges {
+            for a in list { PHAssetChangeRequest(for: a).creationDate = times[a.localIdentifier] }
+        }
+        return list.count
+    }
+
     /// One album to make: its name, its subfolder (for example "1960-luku") and its photos in order.
     struct Plan { let name: String; let folder: String; let ids: [String] }
 

@@ -1,6 +1,6 @@
 # <img src="Resources/icon.png" alt="" width="40" align="top">&ensp;Kuvalajittelija
 
-A Mac app that helps you sort scanned paper photos into albums. It reads the scans from Photos, shows them on a time line, lets you make the albums, and makes the same albums in Photos. The app changes no photos and keeps no copies of them. The UI is in Finnish.
+A Mac app that helps you sort scanned paper photos into albums. It reads the scans from Photos, shows them on a time line, lets you make the albums, and makes the same albums in Photos. The app keeps no copies of the photos. It changes only their dates in Photos, and only when you ask. The UI is in Finnish.
 
 ## Setup
 
@@ -18,6 +18,7 @@ At the first start, macOS asks for permission to use the Photos library.
 1. Choose **Arkisto → Tuo albumit Kuvista…** (⌘I) and select the albums with the scans. All photos come to the loose photos. The app makes no albums itself. To add more albums later, do this step again and keep the earlier albums selected. If you clear an earlier album, the app hides its photos.
 2. Make the albums. Drag photos between albums or to the loose photos, and drag a photo to change its place in the album. To make a new album, right-click a photo and choose **Tee uusi albumi tästä kuvasta**. Double-click an album to show all its photos, and double-click it again to close it. To change the name or the year of an album, right-click the album and choose **Nimeä uudelleen** or **Muuta vuotta**. Drag an album by its name or by an empty place to another album to join them. Click a photo to see it large. A stripe in the corner marks a photo with a caption. Hold the pointer on the photo to read it. To see a photo in Apple Photos, right-click it and choose **Avaa Kuvat-sovelluksessa**. **Muokkaa → Kumoa** (⌘Z) undoes a change. **Näytä → Irtokuvat** (⌃⌘S) hides or shows the side bar of the loose photos.
 3. Choose **Arkisto → Luo albumit Kuviin…** (⌘E). The app makes the albums in the folder "Kuvalajittelija" in Photos, with one subfolder for each decade. A second export updates the same albums.
+4. To give the photos their dates in Photos, choose **Arkisto → Kirjoita päivämäärät Kuviin…**. The app shows the photos that get a new date, and you select the ones to change. Photos needs a full date, so a year becomes the first of January. The app cannot undo this step. The original files do not change.
 
 The app saves each change at once. At each start, it reads the albums from Photos again and adds the new photos to the loose photos.
 

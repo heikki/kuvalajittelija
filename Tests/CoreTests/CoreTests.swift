@@ -17,7 +17,7 @@ func sampleData() -> PhotoData {
         ],
         "cap": ["b1": "Häät 23.5.1953", "b2": "Häät 23.05.1953"],
         "gone": ["gone1"],
-        "created": ["a1": 1975, "a2": 1975, "a3": 1975, "b1": 1955, "b2": 1955, "s1": 1975, "s2": 1978],
+        "firstYears": ["a1": 1975, "a2": 1975, "a3": 1975, "b1": 1955, "b2": 1955, "s1": 1975, "s2": 1978],
     ])
 }
 
@@ -85,7 +85,7 @@ func sampleData() -> PhotoData {
 
     @Test func yearsComeFromCaptionsAndPrints() {
         let s = Sorting(data: sampleData(), state: UserState())
-        // An album does not take the date or the year of a caption. The creation dates give the estimate.
+        // An album does not take the date or the year of a caption. The first years give the estimate.
         #expect(s.year(of: "b1", photos: ["b1", "b2"]) == 1955)
         #expect(s.yearText(of: "b1", photos: ["b1", "b2"]) == "")
         #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1975)
@@ -157,16 +157,16 @@ func sampleData() -> PhotoData {
     }
 
     @Test func estimateOrder() {
-        var data = PhotoData(json: ["single": ["p", "q"], "created": ["p": 2026], "type": ["q": [60, 60, "mustavalkoinen", ""]]])
+        var data = PhotoData(json: ["single": ["p", "q"], "firstYears": ["p": 2026], "type": ["q": [60, 60, "mustavalkoinen", ""]]])
         #expect(Sorting(data: data, state: UserState()).estimate("p") == 2026)
-        // The print type gives no year. A photo with no creation date gets the year of today.
+        // The print type gives no year. A photo with no first year gets the year of today.
         #expect(Sorting(data: data, state: UserState()).estimate("q") == Sorting.thisYear)
         data.captions = ["p": "Kesä 1971"]
         #expect(Sorting(data: data, state: UserState()).estimate("p") == 1971)
         var state = UserState()
         state.years["p"] = 1965
         #expect(Sorting(data: data, state: state).estimate("p") == 1965)
-        #expect(PhotoData(file: data.file!)?.created == ["p": 2026])
+        #expect(PhotoData(file: data.file!)?.firstYears == ["p": 2026])
     }
 
     @Test func movesAndOrder() {
@@ -203,7 +203,7 @@ func sampleData() -> PhotoData {
         let d = try JSONSerialization.data(withJSONObject: [
             "groups": [["a1", "a2", "a3"], ["b1", "b2"]], "single": ["s1", "s2"], "names": ["Ryhmä 1", "Ryhmä 2"],
             "cap": ["b1": "Häät 1953"],
-            "created": ["a1": 1975, "a2": 1975, "a3": 1975, "b1": 1975, "b2": 1975, "s1": 1975, "s2": 1975],
+            "firstYears": ["a1": 1975, "a2": 1975, "a3": 1975, "b1": 1975, "b2": 1975, "s1": 1975, "s2": 1975],
         ])
         try d.write(to: project.dataURL)
         return Store(project: project)
@@ -797,7 +797,7 @@ func sampleData() -> PhotoData {
                 "m1": [60, 60, "mustavalkoinen", ""], "m2": [60, 60, "mustavalkoinen", ""],
                 "v1": [125, 88, "värikuva", ""], "v2": [125, 88, "värikuva", ""],
             ],
-            "created": ["a1": 1975, "a2": 1975, "m1": 1955, "m2": 1955, "v1": 1985, "v2": 1985],
+            "firstYears": ["a1": 1975, "a2": 1975, "m1": 1955, "m2": 1955, "v1": 1985, "v2": 1985],
             "tags": ["m1": ["talvi"], "v2": ["talvi", "lapset"]],
         ]), state: state)
     }
@@ -867,6 +867,13 @@ func sampleData() -> PhotoData {
         #expect(data.gone == ["a2", "s1"])
         #expect(data.json["title"] == "Albumi")
         #expect(data.json["gone"] == ["a2", "s1"])
+    }
+
+    @Test func onlyNewPhotosGetAFirstYear() throws {
+        var data = PhotoData(json: ["single": ["s1", "s2"], "firstYears": ["s1": 1962]])
+        data.addFirstYears(["s1": 2026, "s2": 2026])
+        #expect(data.firstYears == ["s1": 1962, "s2": 2026])
+        #expect(PhotoData(file: try #require(data.file))?.firstYears == data.firstYears)
     }
 
     @Test func aPhotoThatComesBackKeepsItsAlbum() {
@@ -1055,5 +1062,56 @@ func sampleData() -> PhotoData {
     @Test func changesNeedTexts() {
         #expect(throws: ChangeError.missing("photos")) { try Change(json: ["op": "loose", "photos": ["s1", 2]]) }
         #expect(throws: ChangeError.missing("album")) { try Change(json: ["op": "move", "photos": ["s1"], "album": 3]) }
+    }
+}
+
+@Suite struct PhotoDates {
+    let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Europe/Helsinki")!
+        return c
+    }()
+
+    func time(_ text: String) -> Date { PhotoDate(text)!.time(in: calendar)! }
+
+    @Test func readsTheKnownParts() {
+        #expect(PhotoDate("24.6.1976")?.text == "24.6.1976")
+        #expect(PhotoDate("6.1976")?.text == "1.6.1976")
+        #expect(PhotoDate("1976")?.text == "1.1.1976")
+        #expect(PhotoDate("31.6.1976")?.text == "1.6.1976")
+        #expect(PhotoDate("5.13.1976")?.text == "1.1.1976")
+        #expect(PhotoDate("") == nil && PhotoDate("kesä 1976") == nil)
+    }
+
+    @Test func givesNoonOfTheDay() {
+        let c = calendar.dateComponents([.year, .month, .day, .hour], from: time("24.6.1953"))
+        #expect(c.year == 1953 && c.month == 6 && c.day == 24 && c.hour == 12)
+    }
+
+    @Test func aMorePreciseDateInPhotosAgrees() {
+        #expect(PhotoDate("1976")!.agrees(with: time("24.6.1976"), in: calendar))
+        #expect(PhotoDate("6.1976")!.agrees(with: time("24.6.1976"), in: calendar))
+        #expect(!PhotoDate("7.1976")!.agrees(with: time("24.6.1976"), in: calendar))
+        #expect(!PhotoDate("1975")!.agrees(with: time("24.6.1976"), in: calendar))
+    }
+
+    @Test func changesHaveOnlyKnownDates() {
+        var state = UserState()
+        var info = AlbumInfo(name: "Kesä")
+        _ = info.setYear(from: "n. 1972")
+        state.albums["a1"] = info
+        state.years["s1"] = 1968
+        let sorting = Sorting(data: sampleData(), state: state)
+        let scan = time("13.12.2026")
+        var times = Dictionary(uniqueKeysWithValues: sorting.photos.map { ($0, scan) })
+        times["a2"] = time("5.7.1972")
+        times["a3"] = nil
+        let list = sorting.dateChanges(times: times, calendar: calendar)
+        // The photo a2 has a correct date, a3 is not in the library, and s2 has only an estimate.
+        // The album b1 has no date, so its photos get the dates of their captions.
+        #expect(Set(list.map { "\($0.album ?? "-") \($0.date.text) \($0.photos.joined(separator: ","))" })
+            == ["Kesä 1.1.1972 a1", "\(sorting.name(of: "b1")) 23.5.1953 b1,b2", "- 1.1.1968 s1"])
+        #expect(list.last?.photos == ["s1"])
+        #expect(list.first?.now == scan...scan)
     }
 }

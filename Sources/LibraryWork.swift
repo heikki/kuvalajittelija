@@ -80,7 +80,7 @@ extension AppModel {
         data.addLoose(freshNames, seen: scan.photos)
         data.title = albums.map(\.title).joined(separator: ", ")
         data.albums = scan.albums
-        data.created.merge(scan.created) { $1 }
+        data.addFirstYears(scan.created)
         data.sources = albums.map(\.id)
         data.synced = Date().timeIntervalSince1970
         let summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
@@ -161,9 +161,10 @@ extension AppModel {
         NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
               scan.assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
         if data.gone != oldGone { changed = true }
-        // The user can change the date of a photo in Photos. A project from an older version has no creation dates.
-        let created = data.created.merging(scan.created) { $1 }
-        if created != data.created { data.created = created; changed = true }
+        // Only the photos with no first year get one. A known photo keeps its place.
+        let oldYears = data.firstYears
+        data.addFirstYears(scan.created)
+        if data.firstYears != oldYears { changed = true }
         var ids = project.ids
         for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
         data.captions = cap
@@ -207,6 +208,50 @@ extension AppModel {
                 alert("Albumit luotu", text)
             } catch {
                 alert("Albumien luonti epäonnistui", error.localizedDescription)
+            }
+        }
+    }
+}
+
+extension AppModel {
+    // MARK: Dates
+
+    /// Opens the sheet with the photos whose date in Photos is not the date in the project.
+    func chooseDates() {
+        guard !busy, project.exists else { return }
+        // End an edit first. The year in the edit then goes to the store.
+        window?.makeFirstResponder(window?.contentView)
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard await Library.requestAccess() else {
+                alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
+                return
+            }
+            let list = store.sorting.dateChanges(times: Library.times(project.ids), calendar: Calendar(identifier: .gregorian))
+            if list.isEmpty { alert("Ei kirjoitettavaa", "Kuvissa on jo kaikki päivämäärät, jotka projektissa on.") } else { dateChanges = list }
+        }
+    }
+
+    /// Writes the dates that the user chose in the sheet. Then reads the creation dates again, because they give the decades.
+    func writeDates(_ chosen: [DateChange]) {
+        dateChanges = nil
+        let calendar = Calendar(identifier: .gregorian), ids = project.ids
+        var times: [String: Date] = [:]
+        for change in chosen {
+            guard let time = change.date.time(in: calendar) else { continue }
+            for p in change.photos { if let id = ids[p] { times[id] = time } }
+        }
+        guard !times.isEmpty else { return }
+        run { [self] in
+            status("Kirjoitetaan päivämääriä…")
+            do {
+                let written = try await Library.write(times: times)
+                if await runSync() { store.reload() }
+                let missed = times.count - written
+                alert("Päivämäärät kirjoitettu", "Uuden päivämäärän sai \(photoCount(written))."
+                    + (missed > 0 ? " Kuvat ei anna muuttaa päivämäärää, tai kuvaa ei löydy: \(photoCount(missed))." : ""))
+            } catch {
+                alert("Päivämäärien kirjoitus epäonnistui", "Yhdenkään kuvan päivämäärä ei muuttunut. \(error.localizedDescription)")
             }
         }
     }

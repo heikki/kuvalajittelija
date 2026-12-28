@@ -76,7 +76,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>27.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSPhotoLibraryUsageDescription</key><string>Kuvalajittelija lukee albumien kuvat ja luo niistä uusia albumeja.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>Kuvalajittelija lukee albumien kuvat, luo niistä uusia albumeja ja kirjoittaa kuvien päivämäärät, kun pyydät.</string>
   <key>NSAppleEventsUsageDescription</key><string>Kuvalajittelija avaa valitsemasi kuvan Kuvat-sovelluksessa.</string>
 </dict>
 </plist>

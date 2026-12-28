@@ -29,8 +29,10 @@ nonisolated struct PhotoData: Equatable, Sendable {
     var sources: [String] { didSet { json["sources"] = JSONValue(sources) } }
     /// The titles of the source albums of each photo.
     var albums: [String: [String]] { didSet { json["albums"] = JSONValue(albums) } }
-    /// The year of the creation date of each photo in Photos. The import and the sync read it.
-    var created: [String: Int] { didSet { json["created"] = JSONValue(created) } }
+    /// The first year of each photo. A new photo gets the year of its creation date in Photos.
+    /// The year does not change later, so that a photo keeps its place on the time line.
+    /// The photos from before this rule have the years of the earlier estimate from the print size and the colour.
+    private(set) var firstYears: [String: Int]
     /// The time of the last import or sync, in seconds from 1970.
     var synced: Double? { didSet { json["synced"] = synced.map(JSONValue.number) } }
 
@@ -47,7 +49,7 @@ nonisolated struct PhotoData: Equatable, Sendable {
         gone = read("gone", [])
         sources = read("sources", [])
         albums = read("albums", [:])
-        created = read("created", [:])
+        firstYears = read("firstYears", [:])
         synced = json["synced"]?.number
     }
 
@@ -68,6 +70,12 @@ nonisolated struct PhotoData: Equatable, Sendable {
     mutating func addLoose(_ fresh: [String], seen: Set<String>) {
         gone = known.subtracting(seen).sorted()
         single = Set(single + fresh).sorted()
+    }
+
+    /// Adds the first years of the photos that have none. The other photos keep their years.
+    mutating func addFirstYears(_ new: [String: Int]) {
+        firstYears.merge(new) { old, _ in old }
+        json["firstYears"] = JSONValue(firstYears)
     }
 
     /// Adds or changes the print types of some photos.
