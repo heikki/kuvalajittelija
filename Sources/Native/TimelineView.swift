@@ -246,6 +246,8 @@ struct YearRowView: View {
                     AlbumRow(album: album, store: store, ui: ui, images: images, size: size)
                         .id(album.key)
                     Divider()
+                        // The line continues below the side bar, as the line of the decade does.
+                        .padding(.trailing, -TimelineView.margin)
                 }
             }
         }
