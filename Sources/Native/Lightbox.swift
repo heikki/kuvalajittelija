@@ -268,7 +268,7 @@ struct Lightbox: View {
             // and the small copy does not zoom again after the landing.
             let whole = ui.frames.pointer.map { ui.frames.frame(photo)?.contains($0) ?? false } ?? false
             ui.settle = Settle(photo: photo, whole: whole)
-            restZoom = whole ? 1 : 1.25
+            restZoom = whole ? 1 : ui.frames.restZoom(photo)
             // The lightbox goes away only when the animation has ended in full, so that the photo does not jump at the end.
             withAnimation(Self.curve(0.26), completionCriteria: .removed) { open = false } completion: { finish() }
         }

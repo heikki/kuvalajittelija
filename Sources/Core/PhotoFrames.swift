@@ -84,7 +84,14 @@ final class PhotoFrames {
 
     func size(_ photo: String) -> CGSize? { strips[photo]?.places[photo]?.size }
 
-    func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : 1.25 }
+    func zoom(_ photo: String) -> CGFloat { whole.contains(photo) ? 1 : restZoom(photo) }
+
+    /// The zoom of a small photo at rest, from the size of the photo on the page.
+    func restZoom(_ photo: String) -> CGFloat { Self.restZoom(size(photo) ?? .zero) }
+
+    /// The zoom of a photo of the given size at rest. A photo with a long side up to 100 points has the zoom 1.25.
+    /// The long side of a larger photo grows by 25 points, so the zoom moves the edges by the same distance at each size.
+    nonisolated static func restZoom(_ size: CGSize) -> CGFloat { 1 + 25 / max(100, size.width, size.height) }
 
     var allStrips: [StripFrame] {
         var seen = Set<ObjectIdentifier>()

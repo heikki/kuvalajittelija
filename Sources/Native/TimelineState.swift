@@ -200,7 +200,7 @@ final class TimelineState {
     /// The zoom that the small photo of the lightbox takes at once when the lightbox closes.
     var settle: Settle?
     /// The zoom of the small photo when the lightbox opens. The open flight starts from it.
-    @ObservationIgnored var openZoom: CGFloat = 1.25
+    @ObservationIgnored var openZoom: CGFloat = 1
     /// The places of the small photos. The lightbox flies from them.
     @ObservationIgnored let frames: PhotoFrames
 

@@ -750,6 +750,18 @@ func sampleData() -> PhotoData {
         #expect(a.drift(in: f) == -10)
     }
 
+    @Test func restZoomIsSmallerOnALargePhoto() {
+        #expect(PhotoFrames.restZoom(CGSize(width: 48, height: 36)) == 1.25)
+        #expect(PhotoFrames.restZoom(CGSize(width: 100, height: 75)) == 1.25)
+        #expect(PhotoFrames.restZoom(CGSize(width: 150, height: 200)) == 1.125)
+        #expect(PhotoFrames.restZoom(CGSize(width: 320, height: 240)) == 1.078125)
+        // The photo under the pointer shows whole.
+        let f = frames()
+        f.whole = ["a"]
+        #expect(f.zoom("a") == 1)
+        #expect(f.zoom("b") == 1.25)
+    }
+
     @Test func pinchBesideAShortRowKeepsThatRow() throws {
         let f = PhotoFrames()
         f.page = CGRect(x: 0, y: 0, width: 1000, height: 600)

@@ -8,7 +8,8 @@ struct ReturnFlight: View {
 
     var body: some View {
         if let r = ui.dragging.returning {
-            PhotoImage(image: images.anyCached(r.photo), zoom: r.whole ? 1 : 1.25)
+            PhotoImage(image: images.anyCached(r.photo))
+            .modifier(RestZoom(whole: r.whole))
             .frame(width: r.rect.width, height: r.rect.height)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .position(x: r.rect.midX, y: r.rect.midY)

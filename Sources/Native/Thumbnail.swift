@@ -27,7 +27,8 @@ struct PhotoPicture: View {
 
     var body: some View {
         let fit = image.map { Self.fit($0.size, in: size) } ?? CGSize(width: size, height: size)
-        PhotoImage(image: image, zoom: whole ? 1 : 1.25)
+        PhotoImage(image: image)
+            .modifier(RestZoom(whole: whole))
             .clipShape(RoundedRectangle(cornerRadius: 6))
         // The ideal size fits the photo in the square of the stored size. The layout of the strip can give another size
         // with the same shape. A pinch does this, so that the view of the photo does not change.
@@ -61,6 +62,23 @@ struct PhotoImage: View {
         } else {
             Rectangle().fill(.quaternary)
         }
+    }
+}
+
+/// The zoom of a small photo: its middle part a little larger at rest, or the whole photo.
+/// The effect gets the size of the photo from the layout. Thus the zoom follows a pinch without a new body.
+nonisolated struct RestZoom: GeometryEffect {
+    /// 1 at rest and 0 when the photo shows whole. The animation of the zoom changes it.
+    var animatableData: CGFloat
+
+    init(whole: Bool) {
+        animatableData = whole ? 0 : 1
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let k = 1 + (PhotoFrames.restZoom(size) - 1) * animatableData
+        // The middle of the photo stays in place.
+        return ProjectionTransform(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: size.width * (1 - k) / 2, ty: size.height * (1 - k) / 2))
     }
 }
 
