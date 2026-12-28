@@ -171,10 +171,10 @@ struct SidebarShadow: View {
 
     var body: some View {
         LinearGradient(stops: [
-            .init(color: .black.opacity(0.37), location: 0),
-            .init(color: .black.opacity(0.22), location: 0.25),
-            .init(color: .black.opacity(0.1), location: 0.55),
-            .init(color: .black.opacity(0.03), location: 0.8),
+            .init(color: .black.opacity(0.18), location: 0),
+            .init(color: .black.opacity(0.1), location: 0.25),
+            .init(color: .black.opacity(0.045), location: 0.55),
+            .init(color: .black.opacity(0.012), location: 0.8),
             .init(color: .black.opacity(0), location: 1),
         ], startPoint: .trailing, endPoint: .leading)
         .frame(width: Self.width)
