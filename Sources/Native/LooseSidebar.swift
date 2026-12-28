@@ -43,6 +43,7 @@ struct LooseSidebar: View {
         }
         .background(Color.primary.opacity(ui.dragging.isHighlighted("loose") ? 0.1 : 0.03))
         .overlay(alignment: .leading) { Divider() }
+        .overlay(alignment: .leading) { SidebarShadow() }
         // A photo of an album that comes on the side bar becomes a loose photo. A decade strip takes a drop to its place itself.
         .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose") { group in
             store.removeFromAlbum(group)
@@ -159,6 +160,25 @@ struct LooseSidebar: View {
     static func toggle(_ ui: TimelineState, _ open: Binding<Bool>) {
         ui.endSearch()
         withAnimation(.snappy(duration: 0.3)) { open.wrappedValue.toggle() }
+    }
+}
+
+/// The shadow of the side bar on the time line. It is a gradient at the left of the side bar, not a shadow of the view:
+/// a shadow of the view makes the side bar draw again as a picture while its photos scroll.
+struct SidebarShadow: View {
+    static let width: CGFloat = 28
+
+    var body: some View {
+        LinearGradient(stops: [
+            .init(color: .black.opacity(0.5), location: 0),
+            .init(color: .black.opacity(0.3), location: 0.25),
+            .init(color: .black.opacity(0.13), location: 0.55),
+            .init(color: .black.opacity(0.04), location: 0.8),
+            .init(color: .black.opacity(0), location: 1),
+        ], startPoint: .trailing, endPoint: .leading)
+        .frame(width: Self.width)
+        .offset(x: -Self.width)
+        .allowsHitTesting(false)
     }
 }
 
