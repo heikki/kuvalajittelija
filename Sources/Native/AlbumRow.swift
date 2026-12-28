@@ -63,7 +63,8 @@ struct AlbumRow: View {
         .opacity(ui.dragging.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
         // A double click opens or closes the album. A double click in an edit of the name or the year, or one that ends the edit, does not.
-        .onTapGesture(count: 2) { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
+        // The gesture is a single tap that reads the click count. A gesture for two taps makes each click on a photo wait for a second click.
+        .onTapGesture { if NSApp.currentEvent?.clickCount == 2, !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
         // A drag from any place that is not a photo moves the album. An album that comes on another album joins it.
         .albumDrag(album.key, photos: album.photos, store: store, ui: ui, images: images)
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
