@@ -23,14 +23,15 @@ struct AlbumRow: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 if isOpen {
-                    NameField(key: album.key, store: store, ui: ui)
+                    NameField(album: album, store: store, ui: ui, images: images)
                     HStack(spacing: 8) {
-                        YearField(album: album, store: store)
+                        YearField(album: album, store: store, ui: ui, images: images)
                         Text(photoCount(album.photos.count)).foregroundStyle(.secondary)
+                            .albumDrag(album, store: store, ui: ui, images: images)
                     }
                     .font(.scaled(14, .regular, scale))
                 } else {
-                    // The name and the year of a closed album can be dragged. An album that comes on another album joins it.
+                    // The name and the year can be dragged. An album that comes on another album joins it.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sorting.name(of: album.key)).font(.scaled(16, .semibold, scale))
                         HStack(spacing: 8) {
@@ -42,15 +43,7 @@ struct AlbumRow: View {
                         .font(.scaled(14, .regular, scale))
                         .foregroundStyle(.secondary)
                     }
-                    .onDrag {
-                        ui.dragging.startAlbumDrag(album.key)
-                        return NSItemProvider.insideApp(albumDragPrefix + album.key)
-                    } preview: {
-                        AlbumDragPreview(name: sorting.name(of: album.key), photos: album.photos, images: images)
-                    }
-                    .onDragSessionUpdated { session in
-                        if case .ended = session.phase { ui.dragging.dragEnded() }
-                    }
+                    .albumDrag(album, store: store, ui: ui, images: images)
                 }
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
@@ -89,21 +82,40 @@ struct AlbumRow: View {
 
 let albumDragPrefix = "album:"
 
+extension View {
+    /// Makes the view a handle that drags the album.
+    /// An open album has the handle on each label, not on the whole header, so that a drag in a text field selects text.
+    func albumDrag(_ album: Album, store: Store, ui: TimelineState, images: PhotoImages) -> some View {
+        onDrag {
+            ui.dragging.startAlbumDrag(album.key)
+            return NSItemProvider.insideApp(albumDragPrefix + album.key)
+        } preview: {
+            AlbumDragPreview(name: store.sorting.name(of: album.key), photos: album.photos, images: images)
+        }
+        .onDragSessionUpdated { session in
+            if case .ended = session.phase { ui.dragging.dragEnded() }
+        }
+    }
+}
+
 /// The name of an open album. The name is a text, so that a right-click shows the menu of the album.
 /// A click on the name or the menu item "Nimeä uudelleen" puts the name in edit.
 struct NameField: View {
     @Environment(\.textScale) private var scale
-    let key: String
+    let album: Album
     let store: Store
     let ui: TimelineState
+    let images: PhotoImages
 
     var body: some View {
+        let key = album.key
         InlineEdit(placeholder: "Albumin nimi", text: { store.sorting.name(of: key) },
                    save: { store.rename(album: key, to: $0) }) { begin in
             Text(store.sorting.name(of: key))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { begin(true) }
+                .albumDrag(album, store: store, ui: ui, images: images)
                 .onAppear { if ui.renaming == key { ui.renaming = nil; begin(false) } }
                 .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; begin(false) } }
         }
@@ -216,11 +228,13 @@ private struct OutsideClick: ViewModifier {
     }
 }
 
-/// The year of an open album as a button. A click puts the year in edit, for example "24.6.1976" or "n. 1977".
+/// The year of an open album. A click puts the year in edit, for example "24.6.1976" or "n. 1977".
 /// A text with no possible year gives a beep.
 struct YearField: View {
     let album: Album
     let store: Store
+    let ui: TimelineState
+    let images: PhotoImages
 
     /// The year text of an album, or the estimate when the user gave no year.
     static func label(_ album: Album, _ sorting: Sorting) -> String {
@@ -232,9 +246,15 @@ struct YearField: View {
         InlineEdit(placeholder: "24.6.1976 tai n. 1977", width: 150,
                    text: { store.state.albums[album.key]?.userYearText ?? "" },
                    save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) { begin in
-            Button(Self.label(album, store.sorting)) { begin(true) }
-                .buttonStyle(.borderless)
+            // A Button takes the mouse and stops the drag, so the label is a text with a tap.
+            Text(Self.label(album, store.sorting))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+                .onTapGesture { begin(true) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { begin(false) }
                 .help("Muuta vuotta")
+                .albumDrag(album, store: store, ui: ui, images: images)
         }
     }
 }
