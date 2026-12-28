@@ -2,7 +2,7 @@ import Foundation
 
 /// The files of one sorting project.
 /// The project folder holds:
-///   data.json   the photos and the groups that the grouping found.
+///   data.json   the photos, and the groups of an older version.
 ///   state.json  the changes of the user: the albums, the moves and the years.
 ///   ids.json    the Photos id of each photo, by the name of the photo.
 ///   varmuuskopiot/  a copy of the three files before each import.
@@ -68,11 +68,6 @@ nonisolated final class Project: @unchecked Sendable {
     func snapshot() -> [String: [String: JSONValue]] { lock.withLock { state } }
 
     var backups: URL { folder.appendingPathComponent("varmuuskopiot", isDirectory: true) }
-
-    /// The number N of a default group name "Ryhmä N", or nil for another name.
-    static func defaultNameNumber(_ name: String) -> Int? {
-        name.hasPrefix("Ryhmä ") ? Int(name.dropFirst("Ryhmä ".count)) : nil
-    }
 
     /// Copies data.json, state.json and ids.json to a new folder in the backup folder.
     /// The name of the folder tells the reason and the time, for example "ennen-tuontia-2026-12-17-0023".

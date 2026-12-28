@@ -240,12 +240,6 @@ func sampleData() -> PhotoData {
         #expect(try Data(contentsOf: copies[0].appendingPathComponent("state.json")) == before)
     }
 
-    @Test func defaultNames() {
-        #expect(Project.defaultNameNumber("Ryhmä 7") == 7)
-        #expect(Project.defaultNameNumber("Ryhmäkuva") == nil)
-        #expect(Project.defaultNameNumber("Ryhmä pihalla") == nil)
-    }
-
     @Test func looseOrder() throws {
         let store = try store()
         let albums = store.sorting.albums, plan = store.sorting.exportPlan()
@@ -838,16 +832,25 @@ func sampleData() -> PhotoData {
 }
 
 @Suite struct Imports {
-    @Test func mergeWritesThePhotoData() {
-        var data = PhotoData(json: ["groups": [["a1", "a2"]], "names": ["Ryhmä 1"], "single": ["s1"], "title": "Albumi"])
-        let merge = ImportMerge(joins: ["n4": "a1"], groups: [["n1", "n2"]], single: ["n3"])
-        merge.write(into: &data, seen: ["a1", "a2", "n1", "n2", "n3", "n4"])
-        #expect(data.groups == [["a1", "a2"], ["n1", "n2"]])
-        #expect(data.names == ["Ryhmä 1", "Ryhmä 2"])
-        #expect(data.single == ["n3", "n4", "s1"])
-        #expect(data.gone == ["s1"])
+    @Test func newPhotosBecomeLoosePhotos() {
+        var data = PhotoData(json: ["groups": [["a1", "a2"]], "names": ["Ryhmä 1"], "single": ["s1", "s2"], "gone": ["s2"], "title": "Albumi"])
+        data.addLoose(["n2", "n1"], seen: ["a1", "s2", "n1", "n2"])
+        #expect(data.groups == [["a1", "a2"]])
+        #expect(data.names == ["Ryhmä 1"])
+        #expect(data.single == ["n1", "n2", "s1", "s2"])
+        // s2 came back. a2 and s1 are not in the source albums now.
+        #expect(data.gone == ["a2", "s1"])
         #expect(data.json["title"] == "Albumi")
-        #expect(data.json["gone"] == ["s1"])
+        #expect(data.json["gone"] == ["a2", "s1"])
+    }
+
+    @Test func aPhotoThatComesBackKeepsItsAlbum() {
+        var data = PhotoData(json: ["single": ["s1", "s2"]])
+        let state = UserState(json: ["moves": ["s1": ["to": "new:Joulu"]]])
+        data.addLoose([], seen: ["s2"])
+        #expect(Sorting(data: data, state: state).albumsWithPhotos.isEmpty)
+        data.addLoose([], seen: ["s1", "s2"])
+        #expect(Sorting(data: data, state: state).album("new:Joulu")?.photos == ["s1"])
     }
 
     @Test func photoDataKeepsTheFile() throws {
@@ -881,35 +884,6 @@ func sampleData() -> PhotoData {
         #expect(state.moves == ["s1": "a1"])
         #expect(state.years == ["s1": 1961, "s2": 1972])
         #expect(AlbumInfo(json: ["year": 1968]).year == "1968")
-    }
-
-    /// The distance of two photos from a table of positions on a line. A photo without a position has no features.
-    func distance(_ at: [String: Double]) -> (String, String) -> Double? {
-        { a, b in
-            guard let x = at[a], let y = at[b] else { return nil }
-            return abs(x - y)
-        }
-    }
-
-    @Test func linkageJoinsNearItems() {
-        let d: [[Double]] = [[0, 0.1, 5], [0.1, 0, 5], [5, 5, 0]]
-        let (groups, single) = Linkage.groups(distances: d, threshold: 0.9)
-        #expect(groups == [[0, 1]])
-        #expect(single == [2])
-    }
-
-    @Test func newPhotosGoToTheNearestAlbum() {
-        let at = ["a1": 0, "a2": 0.2, "b1": 10, "b2": 10.2, "n1": 0.1, "n2": 20, "n3": 20.1, "n4": 40, "n5": 10.1]
-        let albums = [(key: "a1", photos: ["a1", "a2"]), (key: "new:Häät", photos: ["b1", "b2"]), (key: "empty", photos: [String]())]
-        let r = ImportMerge.place(fresh: ["n1", "n2", "n3", "n4", "n5", "n6"], albums: albums, threshold: 0.9, distance: distance(at))
-        #expect(r.joins == ["n1": "a1", "n5": "new:Häät"])
-        #expect(r.groups == [["n2", "n3"]])
-        #expect(r.single == ["n4", "n6"])
-    }
-
-    @Test func groupNumbersContinue() {
-        #expect(ImportMerge.nextGroupNumber(["Ryhmä 1", "Juhannus", "Ryhmä 12"]) == 13)
-        #expect(ImportMerge.nextGroupNumber(["Juhannus"]) == 1)
     }
 
     @Test func undoOfAnImportBringsBackTheWork() throws {
@@ -979,25 +953,6 @@ func sampleData() -> PhotoData {
             try store.apply([.setYear(album: "a1", year: "joskus")], name: "Muutokset")
         }
         #expect(store.state == before)
-    }
-}
-
-@Suite struct Settings {
-    @Test func missingValuesKeepTheDefaults() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        #expect(GroupingSettings.read(from: folder) == GroupingSettings())
-        try Data(#"{"threshold": 1.1}"#.utf8).write(to: folder.appendingPathComponent(GroupingSettings.fileName))
-        let s = GroupingSettings.read(from: folder)
-        #expect(s.threshold == 1.1)
-        #expect(s.timeBonus == GroupingSettings().timeBonus)
-    }
-
-    @Test func timeBonusFallsWithTime() {
-        let s = GroupingSettings()
-        #expect(s.timeBonus(0, 0) == s.timeBonus)
-        #expect(s.timeBonus(0, 600) < s.timeBonus / 2)
-        #expect(s.timeBonus(nil, 0) == 0)
     }
 }
 

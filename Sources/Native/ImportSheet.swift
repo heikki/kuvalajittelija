@@ -5,7 +5,7 @@ import SwiftUI
 struct ImportSheet: View {
     let albums: [Library.Album]
     let preselected: Set<String>
-    /// True when a sorting exists. The import then keeps it and adds only the new photos, or starts again on request.
+    /// True when a sorting exists. The import then keeps it and adds the new photos as loose photos, or starts again on request.
     let hasProject: Bool
     /// Imports the chosen albums. The flag is true when the import starts a new sorting.
     let onImport: ([Library.Album], Bool) -> Void
@@ -34,8 +34,8 @@ struct ImportSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Tuo albumit Kuvista").font(.headline)
             Text(hasProject
-                 ? "Valitse albumit. Uudet kuvat lisätään nykyiseen lajitteluun: kuva menee lähimpään albumiin, kun se on tarpeeksi samanlainen. Albumit, nimet ja siirrot säilyvät."
-                 : "Valitse albumit, joiden kuvat ryhmitellään.")
+                 ? "Valitse albumit. Uudet kuvat tulevat irtokuviin, ja nykyinen lajittelu säilyy. Pidä mukana olevat albumit valittuina: jos poistat valinnan, albumin kuvat piilotetaan."
+                 : "Valitse albumit. Niiden kuvat tulevat irtokuviin.")
                 .fixedSize(horizontal: false, vertical: true)
             List {
                 ForEach(folders, id: \.name) { folder in
@@ -75,7 +75,7 @@ struct ImportSheet: View {
             Button("Aloita alusta", role: .destructive) { onImport(selected, true) }
             Button("Kumoa", role: .cancel) {}
         } message: {
-            Text("Kaikki kuvat ryhmitellään uudelleen. Albumien nimet, vuodet ja siirrot poistuvat. Voit perua tämän komennolla Kumoa (⌘Z), ja kopio nykyisestä lajittelusta tallentuu kansioon varmuuskopiot.")
+            Text("Kaikki kuvat menevät irtokuviin. Albumien nimet, vuodet ja siirrot poistuvat. Voit perua tämän komennolla Kumoa (⌘Z), ja kopio nykyisestä lajittelusta tallentuu kansioon varmuuskopiot.")
         }
     }
 }

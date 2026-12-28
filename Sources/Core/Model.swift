@@ -13,9 +13,9 @@ nonisolated struct PhotoData: Equatable, Sendable {
     private(set) var json: [String: JSONValue]
 
     var title: String { didSet { json["title"] = JSONValue(title) } }
-    /// The groups that the grouping found. The first photo of a group is the key of its album.
+    /// The groups that the grouping of an older version found. The import makes no groups now. The first photo of a group is the key of its album.
     var groups: [[String]] { didSet { json["groups"] = JSONValue(groups) } }
-    /// The photos that the grouping put in no group.
+    /// The photos in no group. The import and the sync add the new photos here.
     var single: [String] { didSet { json["single"] = JSONValue(single) } }
     /// The first names of the groups, in the order of the groups.
     var names: [String] { didSet { json["names"] = JSONValue(names) } }
@@ -56,6 +56,16 @@ nonisolated struct PhotoData: Equatable, Sendable {
 
     /// The bytes of data.json.
     var file: Data? { JSONValue.file(json) }
+
+    /// The photos that the project knows, also those that are gone.
+    var known: Set<String> { Set(groups.flatMap { $0 } + single) }
+
+    /// Adds the new photos as loose photos.
+    /// The known photos that the source albums do not have now (seen) become gone. A photo that comes back is no longer gone.
+    mutating func addLoose(_ fresh: [String], seen: Set<String>) {
+        gone = known.subtracting(seen).sorted()
+        single = Set(single + fresh).sorted()
+    }
 
     /// Adds or changes the print types of some photos.
     mutating func addTypes(_ new: [String: PrintType]) {
