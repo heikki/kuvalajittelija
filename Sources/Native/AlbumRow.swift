@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One album: the name, the year and the count on the left, the photos on the right.
+/// One album: the name and the year on the left, the photos on the right.
 /// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows.
 /// The whole row acts the same in both states: a double click opens or closes the album, and a drag moves it.
 /// A photo has its own click and drag.
@@ -30,15 +30,11 @@ struct AlbumRow: View {
                 InlineEdit(edit: .name(album.key), ui: ui, placeholder: "Albumin nimi",
                            text: { sorting.name(of: album.key) },
                            save: { store.rename(album: album.key, to: $0) }) {
-                    Text(sorting.name(of: album.key))
+                    // A long name goes on more lines. Without this, the row can cut it.
+                    Text(sorting.name(of: album.key)).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.scaled(14, .semibold, scale))
-                // In a narrow column, the count goes below the year.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { yearAndCount }
-                    VStack(alignment: .leading, spacing: 2) { yearAndCount }
-                }
-                .font(.scaled(14, .regular, scale))
+                year.font(.scaled(14, .regular, scale))
             }
             .modifier(NameColumnWidth(column: ui.names))
             .padding(.vertical, 12)
@@ -76,19 +72,17 @@ struct AlbumRow: View {
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
     }
 
-    @ViewBuilder private var yearAndCount: some View {
+    private var year: some View {
         let sorting = store.sorting
         // The year is for example "24.6.1976" or "n. 1977". A text with no possible year gives a beep.
-        InlineEdit(edit: .year(album.key), ui: ui, placeholder: "24.6.1976 tai n. 1977", width: 150,
-                   text: { store.state.albums[album.key]?.userYearText ?? "" },
-                   save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) {
+        return InlineEdit(edit: .year(album.key), ui: ui, placeholder: "24.6.1976 tai n. 1977", width: 150,
+                          text: { store.state.albums[album.key]?.userYearText ?? "" },
+                          save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) {
             let year = sorting.yearLabel(of: album.key, photos: album.photos)
             Text(year.isEstimate ? "arvio " + year.text : year.text)
                 .foregroundStyle(.secondary)
                 .opacity(year.isEstimate ? 0.6 : 1)
         }
-        Text(photoCount(album.photos.count))
-            .foregroundStyle(.secondary)
     }
 }
 
