@@ -23,7 +23,9 @@ struct PhotoStrip: View {
     /// The name of the strip in the drop previews and at the row edges. The loose photo strips of the decades share one place, so their names have the decade.
     var key: String { place == loosePlace ? "loose:\(decade ?? 0)" : place }
 
-    @State private var width: CGFloat = 600
+    /// The width of the visible part of the strip. Only the layout of an open strip and the drag area read it in their bodies,
+    /// so a change of the width does not make the photos of all strips again.
+    @State private var visible = StripWidth()
     @State private var position = ScrollPosition(edge: .leading)
     @State private var frame = StripFrame()
     /// The order of the photos while a photo is dragged over the strip, with the dragged photo at the place of the drop.
@@ -38,11 +40,11 @@ struct PhotoStrip: View {
         // Thus the photos move to their new places, and no photo loads again.
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         ScrollView(.horizontal) {
-            StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size, inSidebar: inSidebar) { thumbnails }
+            StripLayout(ui: ui, strip: frame, isOpen: isOpen, visible: visible, size: size, inSidebar: inSidebar) { thumbnails }
                 // The scroll view takes the mouse from the album row, so the free area beside the photos has its own drag of the album.
                 .background(alignment: .leading) {
                     if place != loosePlace {
-                        Color.clear.frame(minWidth: width).contentShape(Rectangle())
+                        StripFreeArea(visible: visible)
                             .albumDrag(place, photos: photos, store: store, ui: ui, images: images)
                     }
                 }
@@ -53,7 +55,7 @@ struct PhotoStrip: View {
         .scrollDisabled(isOpen)
         // The strip is as high as its photos.
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { visible.width = $0 }
         .onChange(of: isOpen) { _, open in if open { position.scrollTo(edge: .leading) } }
         .onDisappear { for (p, s) in ui.frames.strips where s === frame { ui.frames.strips[p] = nil } }
         // A strip of the side bar measures its place in the time line, because the side bar is not in the content of the page.
@@ -151,7 +153,7 @@ struct PhotoStrip: View {
     /// The arrangement is the arrangement of the layout of the strip: one row in a closed strip, rows in an open strip.
     func order(at point: CGPoint, with photo: String) -> [String] {
         let shownNow = shown
-        let arrangement = StripArrangement(sizes: shownNow.map(photoSize), width: isOpen ? width : .infinity)
+        let arrangement = StripArrangement(sizes: shownNow.map(photoSize), width: isOpen ? visible.width : .infinity)
         // The point is in the visible part of the strip. A closed strip adds its scroll. The band above the photos is no part of the strip.
         let p = CGPoint(x: point.x + (isOpen ? 0 : frame.offset), y: point.y - inset)
         return arrangement.order(shownNow, dropping: photo, at: p, height: size * scale)
@@ -164,13 +166,28 @@ struct PhotoStrip: View {
     }
 }
 
+/// The width of the visible part of a strip.
+@Observable
+final class StripWidth {
+    var width: CGFloat = 600
+}
+
+/// The free area behind the photos of a strip. It is at least as wide as the visible part.
+struct StripFreeArea: View {
+    let visible: StripWidth
+
+    var body: some View {
+        Color.clear.frame(minWidth: visible.width).contentShape(Rectangle())
+    }
+}
+
 /// The layout of the photos of a strip. Only this view reads the scale of a pinch.
 /// The photos are the same views at each scale, so a pinch makes only the layout again.
 struct StripLayout<Content: View>: View {
     let ui: TimelineState
     let strip: StripFrame
     let isOpen: Bool
-    let width: CGFloat
+    let visible: StripWidth
     let size: Double
     /// True for a strip of the side bar. A pinch over the side bar changes it, a pinch over the page does not.
     var inSidebar = false
@@ -186,7 +203,7 @@ struct StripLayout<Content: View>: View {
         FlowLayout(oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }
             // Each strip is at least as high as a small photo. Thus all closed albums have the same height,
             // also an album with only wide photos.
-            .frame(width: isOpen ? width : nil, alignment: .leading)
+            .frame(width: isOpen ? visible.width : nil, alignment: .leading)
             .frame(minHeight: size * scale)
     }
 }

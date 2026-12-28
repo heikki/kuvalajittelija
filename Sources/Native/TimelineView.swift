@@ -62,6 +62,7 @@ struct TimelineView: View {
                             }
                         }
                     }
+                    .overlay { NameColumnHandle(column: ui.names) }
                     .padding(.horizontal, 24)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background {

@@ -17,6 +17,8 @@ final class TimelineState {
     /// The old place of a dragged photo looks empty for the whole drag, so the photo never shows in two places.
     /// The small photos do not zoom under the pointer during a drag.
     @ObservationIgnored let dragging: Dragging
+    /// The width of the names of the albums.
+    @ObservationIgnored let names = NameColumn()
     /// The pinch of the small photos.
     @ObservationIgnored let pinch: Pinch
 
