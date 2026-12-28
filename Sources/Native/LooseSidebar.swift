@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The side bar of the loose photos at the right side of the window, as the side bar of the review page.
-/// A menu filters the photos by colour, by decade or by topic. The photos show by decade.
+/// A menu in the title filters the photos by colour, by decade or by topic. The photos show by decade.
 /// A photo from an album that comes on the side bar leaves its album. The button in the title makes the side bar a narrow strip.
 ///
 /// The side bar is a plain part of the window, not an inspector. Thus it can become a narrow strip that stays a drop target,
@@ -52,27 +52,7 @@ struct LooseSidebar: View {
     func panel(_ count: Int) -> some View {
         let sections = ui.looseSections()
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(verbatim: "Irtokuvat (\(count))").font(.scaled(18, .bold, scale))
-                Spacer()
-                LooseSidebarButton(ui: ui)
-            }
-            Text("Raahaa kuva albumiin. Vuodet ovat arvioita.")
-                .font(.scaled(13, .regular, scale))
-                .foregroundStyle(.secondary)
-            Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
-                let all = LooseFilter.all(store.sorting)
-                Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)
-                ForEach(ui.looseFilter.groups(store.sorting)) { group in
-                    Section(group.title) {
-                        ForEach(group.choices) { c in
-                            Text(verbatim: "\(c.title) (\(c.count))").tag(c.id)
-                        }
-                    }
-                }
-            }
-            .labelsHidden()
-            .help("Näytä irtokuvat")
+            header(count)
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
@@ -108,6 +88,50 @@ struct LooseSidebar: View {
         .frame(width: Self.widths.clamp(width))
         .overlay(alignment: .leading) { edge }
         .transition(.move(edge: .trailing))
+    }
+
+    /// The title with the count of the photos below it, as in the title of the window, then the filter menu and the button.
+    func header(_ count: Int) -> some View {
+        let groups = ui.looseFilter.groups(store.sorting)
+        let chosen = groups.flatMap(\.choices).first { $0.id == ui.looseFilter.selection }
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Irtokuvat").font(.scaled(18, .bold, scale))
+                Text(verbatim: chosen.map { "\(photoCount($0.count)) · \($0.title)" } ?? photoCount(count))
+                    .font(.scaled(13, .regular, scale))
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            Menu {
+                Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
+                    let all = LooseFilter.all(store.sorting)
+                    Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)
+                    ForEach(groups) { group in
+                        Section(group.title) {
+                            ForEach(group.choices) { c in
+                                Text(verbatim: "\(c.title) (\(c.count))").tag(c.id)
+                            }
+                        }
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                // The filled icon tells that the filter hides some photos.
+                Image(systemName: chosen == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.button)
+            // The plain style keeps the size and the colour of the icon.
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Suodata irtokuvia")
+            .accessibilityLabel("Suodata irtokuvia")
+            LooseSidebarButton(ui: ui)
+        }
     }
 
     /// The left edge of the open side bar. A drag of the edge changes the width. A double click gives the default width.
