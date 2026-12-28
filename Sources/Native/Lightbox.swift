@@ -286,6 +286,7 @@ struct Lightbox: View {
         resetZoom()
         stopScroll()
         ui.lightbox = nil
+        if let s = ui.settle, s.whole { ui.hoverStays(on: s.photo) }
         ui.settle = nil
         // The window can give the free focus to the search field.
         Task { ui.endSearch() }

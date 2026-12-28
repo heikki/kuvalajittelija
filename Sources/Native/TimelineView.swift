@@ -65,7 +65,7 @@ struct TimelineView: View {
                             }
                         }
                     }
-                    .overlay { NameColumnHandle(column: ui.names) }
+                    .overlay { NameColumnHandle(column: ui.names) { ui.contentMoved() } }
                     .padding(.horizontal, Self.margin)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background {
@@ -81,7 +81,7 @@ struct TimelineView: View {
                     .coordinateSpace(.named(contentSpace))
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(timelineSpace)).origin } action: { o in
                         ui.frames.origin = o
-                        ui.updateHover()
+                        ui.contentMoved()
                     }
                 }
                 // A click on the page takes the focus from the search field. The click still goes to its target.

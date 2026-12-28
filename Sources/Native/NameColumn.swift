@@ -60,6 +60,8 @@ struct NameColumnWidth: ViewModifier {
 struct NameColumnHandle: View {
     @Environment(\.textScale) private var scale
     let column: NameColumn
+    /// The handle calls this while its drag moves the photos.
+    let moved: () -> Void
     @State private var hovered = false
     @State private var dragging = false
 
@@ -75,7 +77,7 @@ struct NameColumnHandle: View {
                 .pointerStyle(.columnResize)
                 // The global space does not move with the handle, so the drag does not shake.
                 .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { g in dragging = true; column.drag(by: g.translation.width) }
+                    .onChanged { g in dragging = true; column.drag(by: g.translation.width); moved() }
                     .onEnded { _ in dragging = false; column.endDrag() })
                 .onTapGesture(count: 2) { column.reset() }
                 .help("Muuta albumien nimien leveyttä vetämällä")

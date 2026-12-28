@@ -139,11 +139,11 @@ final class TimelineState {
     @ObservationIgnored let hoverEvents = PassthroughSubject<(String, Bool), Never>()
 
     /// Finds the small photo under the pointer and tells the photos about a change.
-    /// The pointer moves, the page scrolls, a strip scrolls or the layout changes. During a pinch nothing changes.
+    /// During a pinch and while the content moves below the pointer, nothing changes.
     /// The change waits for a short rest of the pointer. Then the old photo and the new photo start at the same time.
     /// Thus the free space between two photos and a quick pass over a row do not start a zoom.
     func updateHover() {
-        guard !pinch.isActive else { return }
+        guard !pinch.isActive, !contentMoves else { return }
         let now = lightbox == nil ? frames.photoUnderPointer : nil
         guard now != underPointer else { return }
         underPointer = now
@@ -153,6 +153,40 @@ final class TimelineState {
             do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
             self?.changeHover(to: now)
         }
+    }
+
+    /// True while the content moves below the pointer, and a short time after that.
+    @ObservationIgnored private var contentMoves = false
+    @ObservationIgnored private var lastMove = ContinuousClock.now
+
+    /// Stops the zoom of the small photos while the content moves below the pointer:
+    /// a scroll of the page, of an album or of the side bar, or a drag of an edge that changes the widths.
+    /// The photo under the pointer goes back to rest at once. The zoom starts again when the content is still.
+    func contentMoved() {
+        // A pinch keeps its own rule. Its last layout, just after the end, moves the content only a little.
+        guard !pinch.isActive, pinch.anchor == nil else { updateHover(); return }
+        lastMove = .now
+        guard !contentMoves else { return }
+        contentMoves = true
+        hoverRest?.cancel()
+        underPointer = nil
+        changeHover(to: nil)
+        Task { [weak self] in
+            let still = Duration.milliseconds(200)
+            while let self, self.lastMove.duration(to: .now) < still {
+                try? await Task.sleep(until: self.lastMove + still, clock: .continuous)
+            }
+            self?.contentMoves = false
+            self?.updateHover()
+        }
+    }
+
+    /// The closed lightbox leaves its small photo whole under the pointer. The photo is then the hovered photo,
+    /// so that it goes back to rest when the pointer leaves it.
+    func hoverStays(on photo: String) {
+        hoverRest?.cancel()
+        underPointer = photo
+        changeHover(to: photo)
     }
 
     private func changeHover(to now: String?) {

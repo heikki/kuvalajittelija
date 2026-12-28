@@ -82,7 +82,7 @@ struct LooseSidebar: View {
                     }
                 }
                 .scrollIndicators(.automatic)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in ui.updateHover() }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in ui.contentMoved() }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(timelineSpace)) } action: { ui.frames.sidebar = $0 }
                 .onAppear { ui.scrollSidebar = { id, anchor in scroll.scrollTo(id, anchor: anchor) } }
                 .onDisappear { ui.frames.sidebar = .zero }
@@ -132,6 +132,7 @@ struct LooseSidebar: View {
                     let start = dragStart ?? Self.widths.clamp(width)
                     dragStart = start
                     width = Self.widths.clamp(start - g.translation.width)
+                    ui.contentMoved()
                 }
                 .onEnded { _ in dragStart = nil })
             .onTapGesture(count: 2) { width = Self.defaultWidth }

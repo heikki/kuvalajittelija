@@ -78,7 +78,7 @@ struct PhotoStrip: View {
             frame.contentWidth = v.width - bleed
             // During a pinch, the photos of the strip stay in place. Only a change of the content moves the scroll.
             if ui.pinch.anchor != nil, v.width != old.width { frame.keepScroll() }
-            ui.updateHover()
+            ui.contentMoved()
         }
         .background { Color.clear.id(pageID) }
         .padding(.vertical, inset)
