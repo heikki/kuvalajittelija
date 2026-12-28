@@ -29,6 +29,8 @@ nonisolated struct PhotoData: Equatable, Sendable {
     var sources: [String] { didSet { json["sources"] = JSONValue(sources) } }
     /// The titles of the source albums of each photo.
     var albums: [String: [String]] { didSet { json["albums"] = JSONValue(albums) } }
+    /// The year of the creation date of each photo in Photos. The import and the sync read it.
+    var created: [String: Int] { didSet { json["created"] = JSONValue(created) } }
     /// The time of the last import or sync, in seconds from 1970.
     var synced: Double? { didSet { json["synced"] = synced.map(JSONValue.number) } }
 
@@ -45,6 +47,7 @@ nonisolated struct PhotoData: Equatable, Sendable {
         gone = read("gone", [])
         sources = read("sources", [])
         albums = read("albums", [:])
+        created = read("created", [:])
         synced = json["synced"]?.number
     }
 

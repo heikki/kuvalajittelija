@@ -80,6 +80,7 @@ extension AppModel {
         data.addLoose(freshNames, seen: scan.photos)
         data.title = albums.map(\.title).joined(separator: ", ")
         data.albums = scan.albums
+        data.created.merge(scan.created) { $1 }
         data.sources = albums.map(\.id)
         data.synced = Date().timeIntervalSince1970
         let summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
@@ -160,6 +161,9 @@ extension AppModel {
         NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
               scan.assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
         if data.gone != oldGone { changed = true }
+        // The user can change the date of a photo in Photos. A project from an older version has no creation dates.
+        let created = data.created.merging(scan.created) { $1 }
+        if created != data.created { data.created = created; changed = true }
         var ids = project.ids
         for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
         data.captions = cap
@@ -215,6 +219,8 @@ nonisolated struct SourceScan {
     private(set) var names: [String] = []
     /// The titles of the source albums of each photo.
     private(set) var albums: [String: [String]] = [:]
+    /// The year of the creation date of each photo.
+    private(set) var created: [String: Int] = [:]
     /// The names of all photos.
     private(set) var photos: Set<String> = []
 
@@ -227,10 +233,14 @@ nonisolated struct SourceScan {
     /// Reads the photos of one album. A photo that an earlier album had is not added again.
     mutating func add(album id: String) {
         let (title, list) = Library.assets(inAlbum: id)
+        let calendar = Calendar(identifier: .gregorian)
         for a in list {
             let n = Library.name(of: a)
             albums[n, default: []].append(title)
-            if photos.insert(n).inserted { assets.append(a); names.append(n) }
+            if photos.insert(n).inserted {
+                assets.append(a); names.append(n)
+                if let d = a.creationDate { created[n] = calendar.component(.year, from: d) }
+            }
         }
     }
 }

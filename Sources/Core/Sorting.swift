@@ -46,8 +46,6 @@ struct Sorting {
     let albumsWithPhotos: [Album]
     /// The photos in no album, in name order.
     let loose: [String]
-    /// The typical year of each print type, from the years that the user gave to albums.
-    let typeYears: [String: Int]
 
     private let albumIndex: [String: Int]
     private let originals: [String: [String]]
@@ -102,15 +100,6 @@ struct Sorting {
         var albumIndex: [String: Int] = [:]
         for (i, a) in albums.enumerated() { albumIndex[a.key] = i }
         self.albumIndex = albumIndex
-
-        // A year that the user gives to an album also dates the prints of the same type.
-        var years: [String: [Int]] = [:]
-        for a in albumsWithPhotos {
-            if let y = state.albums[a.key]?.userYear {
-                years[Self.mainType(originals[a.key] ?? a.photos, data.types), default: []].append(y)
-            }
-        }
-        typeYears = years.mapValues { v in v.sorted()[v.count / 2] }
     }
 
     // MARK: Names and years
@@ -144,24 +133,23 @@ struct Sorting {
 
     func captionDate(of photo: String) -> CaptionDate? { captionDates[photo] }
 
-    /// Estimates the year of a photo. The order: the year of the user, the caption, the typical year of the print type,
-    /// and last the print size and colour. Prints of one size were made in one period.
+    /// Estimates the year of a photo. The order: the year of the user, the caption, and last the creation date in Photos.
+    /// The creation date of a scanned photo is the date of the scan.
+    /// A photo with no known creation date gets the year of today.
     /// Set useCaption to false to ignore the caption.
     func estimate(_ photo: String, useCaption: Bool = true) -> Int {
         if let y = state.years[photo] { return y }
         if useCaption, let d = captionDates[photo] { return d.year }
-        guard let t = data.types[photo] else { return 1975 }
-        if let y = typeYears[t.name], y != 0 { return y }
-        let l = t.long
-        if t.isBlackAndWhite { return t.short < 65 ? 1955 : l < 90 ? 1962 : 1966 }
-        return l < 84 ? 1968 : l < 95 ? 1975 : l < 110 ? 1978 : l < 126 ? 1982 : l < 140 ? 1985 : 1988
+        return data.created[photo] ?? Self.thisYear
     }
+
+    static var thisYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
 
     /// The estimated year of an album: the median of the estimates of the photos that the grouping found.
     /// The captions of the photos do not change the estimate of the album.
     func estimate(album key: String, photos: [String]) -> Int {
         let v = (originals[key] ?? photos).map { estimate($0, useCaption: false) }.sorted()
-        return v.isEmpty ? 1975 : v[v.count / 2]
+        return v.isEmpty ? Self.thisYear : v[v.count / 2]
     }
 
     /// The year of an album: the year of the user or the estimate.
@@ -214,19 +202,6 @@ struct Sorting {
         }
         guard n % 10 == 0, (1850...2090).contains(n) else { return nil }
         return n
-    }
-
-    /// The print type that most photos have. A tie goes to the first type.
-    static func mainType(_ photos: [String], _ types: [String: PrintType]) -> String {
-        var counts: [String: Int] = [:], order: [String] = []
-        for p in photos {
-            let n = types[p]?.name ?? PrintType.unknownName
-            if counts[n] == nil { order.append(n) }
-            counts[n, default: 0] += 1
-        }
-        var best = order.first ?? PrintType.unknownName
-        for n in order where counts[n]! > counts[best]! { best = n }
-        return best
     }
 
     // MARK: Lists

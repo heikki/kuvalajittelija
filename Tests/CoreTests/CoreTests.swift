@@ -17,6 +17,7 @@ func sampleData() -> PhotoData {
         ],
         "cap": ["b1": "Häät 23.5.1953", "b2": "Häät 23.05.1953"],
         "gone": ["gone1"],
+        "created": ["a1": 1975, "a2": 1975, "a3": 1975, "b1": 1955, "b2": 1955, "s1": 1975, "s2": 1978],
     ])
 }
 
@@ -84,7 +85,7 @@ func sampleData() -> PhotoData {
 
     @Test func yearsComeFromCaptionsAndPrints() {
         let s = Sorting(data: sampleData(), state: UserState())
-        // An album does not take the date or the year of a caption. The print size gives the estimate.
+        // An album does not take the date or the year of a caption. The creation dates give the estimate.
         #expect(s.year(of: "b1", photos: ["b1", "b2"]) == 1955)
         #expect(s.yearText(of: "b1", photos: ["b1", "b2"]) == "")
         #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1975)
@@ -144,15 +145,28 @@ func sampleData() -> PhotoData {
         #expect(s.albumsByName(except: "b1").map(\.key) == ["a1"])
     }
 
-    @Test func userYearDatesTheSameTypes() {
+    @Test func userYearChangesNoOtherPhoto() {
         var state = UserState()
         var info = AlbumInfo(name: "Kesä")
         _ = info.setYear(from: "1972")
         state.albums["a1"] = info
         let s = Sorting(data: sampleData(), state: state)
-        #expect(s.typeYears["88 × 125 mm · värikuva · pyöreät kulmat"] == 1972)
-        #expect(s.estimate("s1") == 1972)
+        #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1972)
+        #expect(s.estimate("s1") == 1975)
         #expect(s.estimate("s2") == 1978)
+    }
+
+    @Test func estimateOrder() {
+        var data = PhotoData(json: ["single": ["p", "q"], "created": ["p": 2026], "type": ["q": [60, 60, "mustavalkoinen", ""]]])
+        #expect(Sorting(data: data, state: UserState()).estimate("p") == 2026)
+        // The print type gives no year. A photo with no creation date gets the year of today.
+        #expect(Sorting(data: data, state: UserState()).estimate("q") == Sorting.thisYear)
+        data.captions = ["p": "Kesä 1971"]
+        #expect(Sorting(data: data, state: UserState()).estimate("p") == 1971)
+        var state = UserState()
+        state.years["p"] = 1965
+        #expect(Sorting(data: data, state: state).estimate("p") == 1965)
+        #expect(PhotoData(file: data.file!)?.created == ["p": 2026])
     }
 
     @Test func movesAndOrder() {
@@ -189,6 +203,7 @@ func sampleData() -> PhotoData {
         let d = try JSONSerialization.data(withJSONObject: [
             "groups": [["a1", "a2", "a3"], ["b1", "b2"]], "single": ["s1", "s2"], "names": ["Ryhmä 1", "Ryhmä 2"],
             "cap": ["b1": "Häät 1953"],
+            "created": ["a1": 1975, "a2": 1975, "a3": 1975, "b1": 1975, "b2": 1975, "s1": 1975, "s2": 1975],
         ])
         try d.write(to: project.dataURL)
         return Store(project: project)
@@ -782,6 +797,7 @@ func sampleData() -> PhotoData {
                 "m1": [60, 60, "mustavalkoinen", ""], "m2": [60, 60, "mustavalkoinen", ""],
                 "v1": [125, 88, "värikuva", ""], "v2": [125, 88, "värikuva", ""],
             ],
+            "created": ["a1": 1975, "a2": 1975, "m1": 1955, "m2": 1955, "v1": 1985, "v2": 1985],
             "tags": ["m1": ["talvi"], "v2": ["talvi", "lapset"]],
         ]), state: state)
     }
