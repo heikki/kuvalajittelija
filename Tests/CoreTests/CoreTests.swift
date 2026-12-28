@@ -28,6 +28,16 @@ func sampleData() -> PhotoData {
         #expect(d?.isFull == true)
     }
 
+    @Test func captionThatIsOnlyTheYearIsNoCaption() {
+        var data = sampleData()
+        data.captions = ["b1": " Häät 23.5.1953 ", "b2": "  ", "s1": "1953"]
+        let s = Sorting(data: data, state: UserState())
+        #expect(s.caption(of: "b1") == "Häät 23.5.1953")
+        #expect(s.caption(of: "b2") == nil)
+        #expect(s.caption(of: "s1") == nil)
+        #expect(s.caption(of: "a1") == nil)
+    }
+
     @Test func onlyYear() {
         #expect(CaptionDate(caption: "Kesä 1971 mökillä")?.text == "1971")
         #expect(CaptionDate(caption: "Kuva 12345") == nil)

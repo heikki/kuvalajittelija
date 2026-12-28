@@ -136,6 +136,12 @@ struct Sorting {
         return "Albumi"
     }
 
+    /// The caption of a photo, or nil when it has none or when it is only the year that the photo shows.
+    func caption(of photo: String) -> String? {
+        guard let text = data.captions[photo]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text == yearLabel(ofPhoto: photo) ? nil : text
+    }
+
     func captionDate(of photo: String) -> CaptionDate? { captionDates[photo] }
 
     /// Estimates the year of a photo. The order: the year of the user, the caption, the typical year of the print type,

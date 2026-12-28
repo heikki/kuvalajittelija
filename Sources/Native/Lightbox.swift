@@ -313,8 +313,7 @@ struct Lightbox: View {
 
     /// The caption of the photo in quotes, or nil when it has none or when it is only the year.
     func photoCaption(_ photo: String) -> String? {
-        let cap = (store.data.captions[photo] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return cap.isEmpty || cap == year(photo) ? nil : "“\(cap)”"
+        store.sorting.caption(of: photo).map { "“\($0)”" }
     }
 
     // MARK: Keys

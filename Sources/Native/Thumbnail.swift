@@ -64,6 +64,21 @@ struct PhotoImage: View {
     }
 }
 
+/// The mark of a photo with a caption: a diagonal stripe across the top right corner.
+nonisolated struct CaptionStripe: Shape {
+    func path(in r: CGRect) -> Path {
+        // The stripe grows with the photo, but it stays easy to see on a small photo and small on a large photo.
+        let outer = min(max(min(r.width, r.height) * 0.24, 14), 30), inner = outer * 0.55
+        return Path { p in
+            p.move(to: CGPoint(x: r.maxX - outer, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX - inner, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY + inner))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY + outer))
+            p.closeSubpath()
+        }
+    }
+}
+
 /// One small photo of the page or of the side bar. The photo can be clicked, selected and dragged.
 /// The pointer on the photo shows the whole photo. The album strips read the dragged photo from the state of the time line.
 struct Thumbnail: View {
@@ -71,6 +86,8 @@ struct Thumbnail: View {
     let images: PhotoImages
     let size: Double
     let ui: TimelineState
+    /// True when the photo has a caption. A stripe in the corner shows it.
+    let hasCaption: Bool
     /// True when the photo shows whole. At rest, the photo shows its middle part a little larger.
     @State private var whole = false
     @State private var hover: Task<Void, Never>?
@@ -80,16 +97,27 @@ struct Thumbnail: View {
     /// The scroll id of a small photo. An album key is also a photo name, so the photo id has a prefix.
     static func id(_ photo: String) -> String { "photo:" + photo }
 
-    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState) {
+    init(photo: String, images: PhotoImages, size: Double, ui: TimelineState, hasCaption: Bool) {
         self.photo = photo
         self.images = images
         self.size = size
         self.ui = ui
+        self.hasCaption = hasCaption
         _selected = State(initialValue: ui.selection.contains(photo))
     }
 
     var body: some View {
         PhotoPicture(photo: photo, images: images, size: size, whole: whole)
+            .overlay {
+                if hasCaption {
+                    CaptionStripe().fill(Color.accentOrange)
+                        .shadow(color: .black.opacity(0.35), radius: 1)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel("Kuvateksti")
+                }
+            }
             // The photo in the lightbox hides. Its large copy flies from this place and back, over the empty place.
             // A selected photo has a ring in the accent colour, as in Photos.
             .overlay {
