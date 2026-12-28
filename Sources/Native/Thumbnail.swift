@@ -183,10 +183,11 @@ struct Thumbnail: View {
     /// Shows the whole photo after a short rest of the pointer, so that a quick pass over the row does not zoom each photo.
     func zoom(_ inside: Bool) {
         hover?.cancel()
-        let curve = Animation.timingCurve(0.75, 0, 0.2, 1, duration: 0.45)
+        // The spring starts at once and does not go past its end. It keeps its speed when the pointer leaves in the middle of the zoom.
+        let curve = Animation.smooth(duration: 0.3)
         if inside {
             hover = Task {
-                try? await Task.sleep(for: .milliseconds(120))
+                try? await Task.sleep(for: .milliseconds(60))
                 if !Task.isCancelled { withAnimation(curve) { whole = true } }
             }
         } else {
