@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The side bar of the loose photos at the right side of the window, as the side bar of the review page.
-/// A menu in the title filters the photos by colour, by decade or by topic. The photos show by decade.
-/// A photo from an album that comes on the side bar leaves its album. The button in the title makes the side bar a narrow strip.
+/// A menu in the header filters the photos by colour, by decade or by topic. The photos show by decade.
+/// A photo from an album that comes on the side bar leaves its album. The button in the header makes the side bar a narrow strip.
 ///
 /// The side bar is a plain part of the window, not an inspector. Thus it can become a narrow strip that stays a drop target,
 /// and the time line and the side bar share one coordinate space for the drops, the hover and the flights of the lightbox.
@@ -36,7 +36,7 @@ struct LooseSidebar: View {
         let count = store.sorting.loose.count
         Group {
             if open {
-                panel(count)
+                panel
             } else {
                 strip(count)
             }
@@ -49,10 +49,10 @@ struct LooseSidebar: View {
         } accepts: { store.sorting.place(of: $0) != loosePlace })
     }
 
-    func panel(_ count: Int) -> some View {
+    var panel: some View {
         let sections = ui.looseSections()
         return VStack(alignment: .leading, spacing: 8) {
-            header(count)
+            header
                 .frame(height: headerHeight)
                 .windowHandle()
                 // The line continues the line below the header of the time line.
@@ -94,46 +94,25 @@ struct LooseSidebar: View {
         .transition(.move(edge: .trailing))
     }
 
-    /// The title with the count of the photos below it, as in the title of the window, then the filter menu and the button.
-    func header(_ count: Int) -> some View {
-        let groups = ui.looseFilter.groups(store.sorting)
-        let chosen = groups.flatMap(\.choices).first { $0.id == ui.looseFilter.selection }
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Irtokuvat").font(.headline)
-                Text(verbatim: chosen.map { "\(photoCount($0.count)) · \($0.title)" } ?? photoCount(count))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
-                    let all = LooseFilter.all(store.sorting)
-                    Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)
-                    ForEach(groups) { group in
-                        Section(group.title) {
-                            ForEach(group.choices) { c in
-                                Text(verbatim: "\(c.title) (\(c.count))").tag(c.id)
-                            }
+    /// The filter menu and the button that makes the side bar narrow.
+    /// The menu is also the title: its first choice tells the name of the side bar and the count of the photos.
+    var header: some View {
+        HStack(spacing: 12) {
+            Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
+                let all = LooseFilter.all(store.sorting)
+                Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)
+                ForEach(ui.looseFilter.groups(store.sorting)) { group in
+                    Section(group.title) {
+                        ForEach(group.choices) { c in
+                            Text(verbatim: "\(c.title) (\(c.count))").tag(c.id)
                         }
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                // The filled icon tells that the filter hides some photos.
-                Image(systemName: chosen == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
             }
-            .menuStyle(.button)
-            // The plain style keeps the size and the colour of the icon.
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Suodata irtokuvia")
-            .accessibilityLabel("Suodata irtokuvia")
+            .labelsHidden()
+            .controlSize(.large)
+            .help("Näytä irtokuvat")
+            Spacer(minLength: 0)
             LooseSidebarButton(ui: ui)
         }
     }
@@ -183,7 +162,7 @@ struct LooseSidebar: View {
     }
 }
 
-/// The button in the title of the side bar that minimizes the side bar of the loose photos.
+/// The button in the header of the side bar that minimizes the side bar of the loose photos.
 struct LooseSidebarButton: View {
     let ui: TimelineState
     @AppStorage(LooseSidebar.openKey) private var open = true
