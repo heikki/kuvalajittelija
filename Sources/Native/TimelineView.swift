@@ -84,9 +84,9 @@ struct TimelineView: View {
                 }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
-                // Show an album that opens from a menu, for example a new album.
-                .onChange(of: ui.renaming) { _, key in
-                    if let key { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
+                // Show a new album. Its name is in edit.
+                .onChange(of: ui.openAlbum) { _, key in
+                    if let key, ui.edit == .name(key) { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
                 }
             }
             LooseSidebar(store: store, ui: ui, images: images)

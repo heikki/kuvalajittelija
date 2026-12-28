@@ -10,8 +10,8 @@ final class TimelineState {
 
     /// The open album. One album can be open at a time.
     var openAlbum: String?
-    /// The album whose name field gets the focus.
-    var renaming: String?
+    /// The album name or the album year in edit.
+    var edit: AlbumEdit?
     var lightbox: String?
     /// The drag of a photo or of an album: what the drag moves, its steps and the flights of the drag picture.
     /// The old place of a dragged photo looks empty for the whole drag, so the photo never shows in two places.
@@ -217,10 +217,16 @@ final class TimelineState {
         withAnimation(.snappy(duration: 0.3)) { openAlbum = openAlbum == key ? nil : key }
     }
 
-    /// Opens an album and puts its name in edit.
-    func rename(_ key: String) {
+    /// Puts the name or the year of an album in edit. The album stays open or closed.
+    func begin(_ new: AlbumEdit) {
         endSearch()
+        edit = new
+    }
+
+    /// Opens a new album and puts its name in edit.
+    func openNew(album key: String) {
+        // The edit comes first, because the page scrolls to an album that opens with its name in edit.
+        begin(.name(key))
         withAnimation(.snappy(duration: 0.3)) { openAlbum = key }
-        renaming = key
     }
 }

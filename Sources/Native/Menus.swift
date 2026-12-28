@@ -7,7 +7,8 @@ struct AlbumMenu: View {
     let ui: TimelineState
 
     var body: some View {
-        Button("Nimeä uudelleen") { ui.rename(key) }
+        Button("Nimeä uudelleen") { ui.begin(.name(key)) }
+        Button("Muuta vuotta") { ui.begin(.year(key)) }
         Menu("Yhdistä albumiin") {
             ForEach(store.sorting.albumsByName(except: key), id: \.key) { a in
                 Button(a.name) { ui.join(key, into: a.key) }
@@ -48,7 +49,7 @@ struct PhotoMenu: View {
         }
         Button(n > 1 ? "Tee uusi albumi näistä \(n) kuvasta" : "Tee uusi albumi tästä kuvasta") {
             close?()
-            ui.rename(store.newAlbum(group))
+            ui.openNew(album: store.newAlbum(group))
         }
     }
 

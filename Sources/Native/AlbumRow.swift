@@ -3,8 +3,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One album: the name, the year and the count on the left, the photos on the right.
-/// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows,
-/// and its name and year can be changed.
+/// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows.
+/// The name and the year act the same in both states: a click opens or closes the album, and a drag moves it.
+/// The menu of the album puts the name or the year in edit.
 struct AlbumRow: View {
     @Environment(\.textScale) private var scale
     let album: Album
@@ -22,29 +23,31 @@ struct AlbumRow: View {
         let sorting = store.sorting
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                if isOpen {
-                    NameField(album: album, store: store, ui: ui, images: images)
-                    HStack(spacing: 8) {
-                        YearField(album: album, store: store, ui: ui, images: images)
-                        Text(photoCount(album.photos.count)).foregroundStyle(.secondary)
+                // An album that comes on another album joins it.
+                // Each label is a handle, not the whole header, so that a drag in a text field selects text.
+                InlineEdit(edit: .name(album.key), ui: ui, placeholder: "Albumin nimi",
+                           text: { sorting.name(of: album.key) },
+                           save: { store.rename(album: album.key, to: $0) }) {
+                    Text(sorting.name(of: album.key))
+                        .albumDrag(album, store: store, ui: ui, images: images)
+                }
+                .font(.scaled(16, .semibold, scale))
+                HStack(spacing: 8) {
+                    // The year is for example "24.6.1976" or "n. 1977". A text with no possible year gives a beep.
+                    InlineEdit(edit: .year(album.key), ui: ui, placeholder: "24.6.1976 tai n. 1977", width: 150,
+                               text: { store.state.albums[album.key]?.userYearText ?? "" },
+                               save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) {
+                        let year = sorting.yearLabel(of: album.key, photos: album.photos)
+                        Text(year.isEstimate ? "arvio " + year.text : year.text)
+                            .foregroundStyle(.secondary)
+                            .opacity(year.isEstimate ? 0.6 : 1)
                             .albumDrag(album, store: store, ui: ui, images: images)
                     }
-                    .font(.scaled(14, .regular, scale))
-                } else {
-                    // The name and the year can be dragged. An album that comes on another album joins it.
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sorting.name(of: album.key)).font(.scaled(16, .semibold, scale))
-                        HStack(spacing: 8) {
-                            let year = sorting.yearLabel(of: album.key, photos: album.photos)
-                            Text(YearField.label(album, sorting))
-                                .opacity(year.isEstimate ? 0.6 : 1)
-                            Text(photoCount(album.photos.count))
-                        }
-                        .font(.scaled(14, .regular, scale))
+                    Text(photoCount(album.photos.count))
                         .foregroundStyle(.secondary)
-                    }
-                    .albumDrag(album, store: store, ui: ui, images: images)
+                        .albumDrag(album, store: store, ui: ui, images: images)
                 }
+                .font(.scaled(14, .regular, scale))
             }
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 300, alignment: .leading)
             .padding(.vertical, 12)
@@ -84,7 +87,6 @@ let albumDragPrefix = "album:"
 
 extension View {
     /// Makes the view a handle that drags the album.
-    /// An open album has the handle on each label, not on the whole header, so that a drag in a text field selects text.
     func albumDrag(_ album: Album, store: Store, ui: TimelineState, images: PhotoImages) -> some View {
         onDrag {
             ui.dragging.startAlbumDrag(album.key)
@@ -98,73 +100,47 @@ extension View {
     }
 }
 
-/// The name of an open album. The name is a text, so that a right-click shows the menu of the album.
-/// A click on the name or the menu item "Nimeä uudelleen" puts the name in edit.
-struct NameField: View {
-    @Environment(\.textScale) private var scale
-    let album: Album
-    let store: Store
-    let ui: TimelineState
-    let images: PhotoImages
-
-    var body: some View {
-        let key = album.key
-        InlineEdit(placeholder: "Albumin nimi", text: { store.sorting.name(of: key) },
-                   save: { store.rename(album: key, to: $0) }) { begin in
-            Text(store.sorting.name(of: key))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { begin(true) }
-                .albumDrag(album, store: store, ui: ui, images: images)
-                .onAppear { if ui.renaming == key { ui.renaming = nil; begin(false) } }
-                .onChange(of: ui.renaming) { _, k in if k == key { ui.renaming = nil; begin(false) } }
-        }
-        .font(.scaled(16, .semibold, scale))
-    }
+/// The name or the year of an album in edit.
+enum AlbumEdit: Equatable {
+    case name(String), year(String)
 }
 
-/// A view that changes to a text field for an edit. The label starts the edit.
+/// A label that changes to a text field for an edit. The menu of the album starts the edit.
 /// Return, or a click outside the field, saves the text. Escape cancels the edit.
 /// The edit has the look of a text field with a focus ring, so that it differs from the label.
 struct InlineEdit<Label: View>: View {
+    /// The edit that this view shows.
+    let edit: AlbumEdit
+    let ui: TimelineState
     let placeholder: String
     var width: CGFloat? = nil
     /// The text at the start of the edit.
     let text: () -> String
     /// Saves the text at the end of the edit.
     let save: (String) -> Void
-    /// The view outside the edit. It gets the function that starts the edit.
-    /// With true, the caret goes to the place of the click. With false, it goes to the end of the text.
-    @ViewBuilder let label: (_ begin: @escaping (_ atClick: Bool) -> Void) -> Label
-    @State private var editing = false
+    @ViewBuilder let label: Label
     @State private var draft = ""
-    /// The place of the click that started the edit, on the screen.
-    @State private var click: NSPoint?
     @FocusState private var focused: Bool
 
     var body: some View {
-        if editing {
+        if ui.edit == edit {
             TextField(placeholder, text: $draft)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: width)
                 .focused($focused)
-                .onAppear { focused = true; FieldEdit.placeCaret(at: click) }
+                .onAppear { draft = text(); focused = true; FieldEdit.placeCaretAtEnd() }
                 .onSubmit(end)
                 .onChange(of: focused) { _, now in if !now { end() } }
-                .onExitCommand { editing = false }
+                .onExitCommand { ui.edit = nil }
                 .endEditOnOutsideClick { focused = false }
         } else {
-            label { atClick in
-                click = atClick ? NSEvent.mouseLocation : nil
-                draft = text()
-                editing = true
-            }
+            label
         }
     }
 
     private func end() {
-        guard editing else { return }
-        editing = false
+        guard ui.edit == edit else { return }
+        ui.edit = nil
         save(draft)
     }
 }
@@ -185,18 +161,13 @@ enum FieldEdit {
     /// True while a click must not open or close an album: during an edit, and just after a click ends an edit.
     static var blocksTap: Bool { active || Date().timeIntervalSince(ended) < 0.4 }
 
-    /// Puts the caret of the field in edit at a place on the screen. Without a place, the caret goes to the end of the text.
+    /// Puts the caret of the field in edit at the end of the text.
     /// The field editor exists only after the field gets the focus, so the step waits a moment.
-    static func placeCaret(at screen: NSPoint?) {
+    static func placeCaretAtEnd() {
         Task {
             try? await Task.sleep(for: .milliseconds(30))
-            guard let window = NSApp.keyWindow, let editor = window.firstResponder as? NSTextView else { return }
-            let length = (editor.string as NSString).length
-            var index = length
-            if let screen {
-                index = min(length, max(0, editor.characterIndexForInsertion(at: editor.convert(window.convertPoint(fromScreen: screen), from: nil))))
-            }
-            editor.setSelectedRange(NSRange(location: index, length: 0))
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
         }
     }
 }
@@ -225,36 +196,5 @@ private struct OutsideClick: ViewModifier {
                 FieldEdit.active = false
                 FieldEdit.ended = Date()
             }
-    }
-}
-
-/// The year of an open album. A click puts the year in edit, for example "24.6.1976" or "n. 1977".
-/// A text with no possible year gives a beep.
-struct YearField: View {
-    let album: Album
-    let store: Store
-    let ui: TimelineState
-    let images: PhotoImages
-
-    /// The year text of an album, or the estimate when the user gave no year.
-    static func label(_ album: Album, _ sorting: Sorting) -> String {
-        let year = sorting.yearLabel(of: album.key, photos: album.photos)
-        return year.isEstimate ? "arvio " + year.text : year.text
-    }
-
-    var body: some View {
-        InlineEdit(placeholder: "24.6.1976 tai n. 1977", width: 150,
-                   text: { store.state.albums[album.key]?.userYearText ?? "" },
-                   save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) { begin in
-            // A Button takes the mouse and stops the drag, so the label is a text with a tap.
-            Text(Self.label(album, store.sorting))
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-                .onTapGesture { begin(true) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { begin(false) }
-                .help("Muuta vuotta")
-                .albumDrag(album, store: store, ui: ui, images: images)
-        }
     }
 }
