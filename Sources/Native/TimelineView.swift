@@ -187,22 +187,21 @@ struct PageFade: View {
 }
 
 /// A copy of the title of the decade at the top of the page. It shows when the title itself is above the top.
-/// The title of the next decade pushes it up, so that the two titles do not cover each other.
+/// The title of the next decade slides over it. The copy does not move, so its line does not flash in a fast scroll.
 struct StickyDecade: View {
     let headers: DecadePositions
-    @State private var height: CGFloat = 0
 
     var body: some View {
         if let d = headers.current {
+            // The next title is in the page, below this copy. The copy ends where the next title starts, so the next title seems to cover it.
+            let end = headers.nextTop.flatMap { $0 < headers.height ? $0 : nil }
             DecadeHeader(title: decadeTitle(d))
                 // The photos go to the right edge of the page, so the background of the title does too.
                 .padding(.horizontal, TimelineView.margin)
                 .background(Color.page)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                .offset(y: min(0, (headers.nextTop ?? .infinity) - height))
+                .frame(height: end, alignment: .top)
                 .clipped()
-                // The copy takes no clicks. The clip hides the part above the page, but that part still takes clicks,
-                // and it covers the header.
+                // The copy takes no clicks. The clip hides a part of it, but that part still takes clicks.
                 .allowsHitTesting(false)
         }
     }
