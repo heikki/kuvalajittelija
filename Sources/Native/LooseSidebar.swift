@@ -43,7 +43,6 @@ struct LooseSidebar: View {
         }
         .background(Color.primary.opacity(ui.dragging.isHighlighted("loose") ? 0.1 : 0.03))
         .overlay(alignment: .leading) { Divider() }
-        .overlay(alignment: .leading) { SidebarShadow() }
         // A photo of an album that comes on the side bar becomes a loose photo. A decade strip takes a drop to its place itself.
         .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose") { group in
             store.removeFromAlbum(group)
@@ -91,6 +90,8 @@ struct LooseSidebar: View {
         }
         .padding(.horizontal, 14)
         .frame(width: Self.widths.clamp(width))
+        // Only the open side bar has a shadow. The narrow strip has none.
+        .overlay(alignment: .leading) { SidebarShadow() }
         .overlay(alignment: .leading) { edge }
         .transition(.move(edge: .trailing))
     }
