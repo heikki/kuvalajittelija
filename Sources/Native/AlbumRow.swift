@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// One album: the name, the year and the count on the left, the photos on the right.
 /// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows.
-/// The name and the year act the same in both states: a click opens or closes the album, and a drag moves it.
+/// The name and the year act the same in both states: a double click opens or closes the album, and a drag moves it.
 /// The menu of the album puts the name or the year in edit.
 struct AlbumRow: View {
     @Environment(\.textScale) private var scale
@@ -74,8 +74,8 @@ struct AlbumRow: View {
         }
         .opacity(ui.dragging.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
-        // A click that starts, ends or moves in an edit of the name or the year does not close the album.
-        .onTapGesture { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
+        // A double click opens or closes the album. A double click in an edit of the name or the year, or one that ends the edit, does not.
+        .onTapGesture(count: 2) { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
         .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, store: store, album: album, stripX: stripX))
@@ -158,7 +158,7 @@ enum FieldEdit {
     static var active = false
     static var ended = Date.distantPast
 
-    /// True while a click must not open or close an album: during an edit, and just after a click ends an edit.
+    /// True while a double click must not open or close an album: during an edit, and just after a click ends an edit.
     static var blocksTap: Bool { active || Date().timeIntervalSince(ended) < 0.4 }
 
     /// Puts the caret of the field in edit at the end of the text.
