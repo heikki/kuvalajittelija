@@ -217,6 +217,8 @@ struct DecadeHeader: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.scaled(28, .heavy, scale))
             Rectangle().fill(Color.accentOrange).frame(height: 2)
+                // The line goes to the right edge of the page, as the photos do, so it continues below the side bar.
+                .padding(.trailing, -TimelineView.margin)
         }
         .padding(.top, 14)
         .padding(.bottom, 6)
