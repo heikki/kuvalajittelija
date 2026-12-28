@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// One album: the name, the year and the count on the left, the photos on the right.
 /// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows.
-/// The name and the year act the same in both states: a double click opens or closes the album, and a drag moves it.
+/// The whole row acts the same in both states: a double click opens or closes the album, and a drag moves it.
+/// A photo has its own click and drag.
 /// The menu of the album puts the name or the year in edit.
 struct AlbumRow: View {
     @Environment(\.textScale) private var scale
@@ -23,13 +24,10 @@ struct AlbumRow: View {
         let sorting = store.sorting
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                // An album that comes on another album joins it.
-                // Each label is a handle, not the whole header, so that a drag in a text field selects text.
                 InlineEdit(edit: .name(album.key), ui: ui, placeholder: "Albumin nimi",
                            text: { sorting.name(of: album.key) },
                            save: { store.rename(album: album.key, to: $0) }) {
                     Text(sorting.name(of: album.key))
-                        .albumDrag(album, store: store, ui: ui, images: images)
                 }
                 .font(.scaled(16, .semibold, scale))
                 HStack(spacing: 8) {
@@ -41,11 +39,9 @@ struct AlbumRow: View {
                         Text(year.isEstimate ? "arvio " + year.text : year.text)
                             .foregroundStyle(.secondary)
                             .opacity(year.isEstimate ? 0.6 : 1)
-                            .albumDrag(album, store: store, ui: ui, images: images)
                     }
                     Text(photoCount(album.photos.count))
                         .foregroundStyle(.secondary)
-                        .albumDrag(album, store: store, ui: ui, images: images)
                 }
                 .font(.scaled(14, .regular, scale))
             }
@@ -76,6 +72,8 @@ struct AlbumRow: View {
         .contentShape(Rectangle())
         // A double click opens or closes the album. A double click in an edit of the name or the year, or one that ends the edit, does not.
         .onTapGesture(count: 2) { if !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
+        // A drag from any place that is not a photo moves the album. An album that comes on another album joins it.
+        .albumDrag(album.key, photos: album.photos, store: store, ui: ui, images: images)
         // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
         .coordinateSpace(.named(albumRowSpace))
         .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, store: store, album: album, stripX: stripX))
@@ -86,13 +84,13 @@ struct AlbumRow: View {
 let albumDragPrefix = "album:"
 
 extension View {
-    /// Makes the view a handle that drags the album.
-    func albumDrag(_ album: Album, store: Store, ui: TimelineState, images: PhotoImages) -> some View {
+    /// Lets a drag of the view move the album.
+    func albumDrag(_ key: String, photos: [String], store: Store, ui: TimelineState, images: PhotoImages) -> some View {
         onDrag {
-            ui.dragging.startAlbumDrag(album.key)
-            return NSItemProvider.insideApp(albumDragPrefix + album.key)
+            ui.dragging.startAlbumDrag(key)
+            return NSItemProvider.insideApp(albumDragPrefix + key)
         } preview: {
-            AlbumDragPreview(name: store.sorting.name(of: album.key), photos: album.photos, images: images)
+            AlbumDragPreview(name: store.sorting.name(of: key), photos: photos, images: images)
         }
         .onDragSessionUpdated { session in
             if case .ended = session.phase { ui.dragging.dragEnded() }

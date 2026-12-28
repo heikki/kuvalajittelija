@@ -39,6 +39,13 @@ struct PhotoStrip: View {
         // An open strip gets the width of the strip and puts its photos in rows. It does not scroll.
         ScrollView(.horizontal) {
             StripLayout(ui: ui, strip: frame, isOpen: isOpen, width: width, size: size, inSidebar: inSidebar) { thumbnails }
+                // The scroll view takes the mouse from the album row, so the free area beside the photos has its own drag of the album.
+                .background(alignment: .leading) {
+                    if place != loosePlace {
+                        Color.clear.frame(minWidth: width).contentShape(Rectangle())
+                            .albumDrag(place, photos: photos, store: store, ui: ui, images: images)
+                    }
+                }
                 .background { ScrollViewAccess { [frame] scroll in frame.scrollTo = { x in scroll()?.scrollAtOnce(x: x) } } }
         }
         .scrollPosition($position)
