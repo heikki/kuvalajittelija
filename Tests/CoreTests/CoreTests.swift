@@ -1095,7 +1095,7 @@ func sampleData() -> PhotoData {
         #expect(!PhotoDate("1975")!.agrees(with: time("24.6.1976"), in: calendar))
     }
 
-    @Test func changesHaveOnlyKnownDates() {
+    @Test func changesHaveTheDatesOfTheTimeLine() {
         var state = UserState()
         var info = AlbumInfo(name: "Kesä")
         _ = info.setYear(from: "n. 1972")
@@ -1107,11 +1107,23 @@ func sampleData() -> PhotoData {
         times["a2"] = time("5.7.1972")
         times["a3"] = nil
         let list = sorting.dateChanges(times: times, calendar: calendar)
-        // The photo a2 has a correct date, a3 is not in the library, and s2 has only an estimate.
+        // The photo a2 has a correct date, and a3 is not in the library. The photo s2 gets its estimated year.
         // The album b1 has no date, so its photos get the dates of their captions.
         #expect(Set(list.map { "\($0.album ?? "-") \($0.date.text) \($0.photos.joined(separator: ","))" })
-            == ["Kesä 1.1.1972 a1", "\(sorting.name(of: "b1")) 23.5.1953 b1,b2", "- 1.1.1968 s1"])
-        #expect(list.last?.photos == ["s1"])
+            == ["Kesä 1.1.1972 a1", "\(sorting.name(of: "b1")) 23.5.1953 b1,b2", "- 1.1.1968 s1", "- 1.1.1978 s2"])
+        #expect(list.last?.photos == ["s2"])
+        #expect(list.filter(\.isEstimate).map(\.photos) == [["s2"]])
         #expect(list.first?.now == scan...scan)
+    }
+
+    @Test func anAlbumWithoutADateGivesItsEstimatedYear() {
+        var data = sampleData()
+        data.captions = [:]
+        let sorting = Sorting(data: data, state: UserState())
+        let list = sorting.dateChanges(times: ["b1": time("13.12.2026"), "b2": time("3.4.1955")], calendar: calendar)
+        #expect(list.map(\.date.text) == ["1.1.1955"] && list.map(\.photos) == [["b1"]] && list[0].isEstimate)
+        // A photo without a first year has no estimate.
+        let unknown = Sorting(data: PhotoData(json: ["single": ["p"]]), state: UserState())
+        #expect(unknown.dateChanges(times: ["p": time("3.4.1955")], calendar: calendar).isEmpty)
     }
 }

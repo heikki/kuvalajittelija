@@ -19,7 +19,7 @@ struct DatesSheet: View {
         let count = selected.reduce(0) { $0 + $1.photos.count }
         VStack(alignment: .leading, spacing: 12) {
             Text("Kirjoita päivämäärät Kuviin").font(.headline)
-            Text("Valitse, mitkä kuvat saavat uuden päivämäärän Kuvissa. Pelkästä vuodesta tulee 1.1. ja pelkästä kuukaudesta sen 1. päivä. Kuvalajittelija ei voi perua kirjoitusta.")
+            Text("Valitse, mitkä kuvat saavat uuden päivämäärän Kuvissa. Vuosi on sama kuin aikajanalla, myös silloin, kun se on sovelluksen arvio. Pelkästä vuodesta tulee 1.1. ja pelkästä kuukaudesta sen 1. päivä. Kuvalajittelija ei voi perua kirjoitusta.")
                 .fixedSize(horizontal: false, vertical: true)
             List {
                 section("Albumit", changes.filter { $0.album != nil })
@@ -58,7 +58,9 @@ struct DatesSheet: View {
                 PhotoPicture(photo: change.photos[0], images: images, size: 36).frame(width: 36, height: 36)
                 VStack(alignment: .leading) {
                     Text(change.album ?? change.photos[0]).lineLimit(1).truncationMode(.middle)
-                    if change.album != nil { Text(photoCount(change.photos.count)).font(.caption).foregroundStyle(.secondary) }
+                    let details = [change.album.map { _ in photoCount(change.photos.count) }, change.isEstimate ? "arvioitu vuosi" : nil]
+                    let text = details.compactMap(\.self).joined(separator: " · ")
+                    if !text.isEmpty { Text(text).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Text(Self.text(change.now)).foregroundStyle(.secondary)

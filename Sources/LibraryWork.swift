@@ -228,11 +228,11 @@ extension AppModel {
                 return
             }
             let list = store.sorting.dateChanges(times: Library.times(project.ids), calendar: Calendar(identifier: .gregorian))
-            if list.isEmpty { alert("Ei kirjoitettavaa", "Kuvissa on jo kaikki päivämäärät, jotka projektissa on.") } else { dateChanges = list }
+            if list.isEmpty { alert("Ei kirjoitettavaa", "Kuvissa on jo samat päivämäärät kuin aikajanalla.") } else { dateChanges = list }
         }
     }
 
-    /// Writes the dates that the user chose in the sheet. Then reads the creation dates again, because they give the decades.
+    /// Writes the dates that the user chose in the sheet. The photos keep their places on the time line.
     func writeDates(_ chosen: [DateChange]) {
         dateChanges = nil
         let calendar = Calendar(identifier: .gregorian), ids = project.ids
@@ -246,7 +246,6 @@ extension AppModel {
             status("Kirjoitetaan päivämääriä…")
             do {
                 let written = try await Library.write(times: times)
-                if await runSync() { store.reload() }
                 let missed = times.count - written
                 alert("Päivämäärät kirjoitettu", "Uuden päivämäärän sai \(photoCount(written))."
                     + (missed > 0 ? " Kuvat ei anna muuttaa päivämäärää, tai kuvaa ei löydy: \(photoCount(missed))." : ""))

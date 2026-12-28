@@ -174,6 +174,10 @@ final class AppModel {
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
+            // The app does not quit while a sheet is open.
+            importChoice = nil
+            dateChanges = nil
+            while window?.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(50)) }
             NSApp.terminate(nil)
         }
     }
