@@ -11,6 +11,7 @@ struct TimelineView: View {
     @AppStorage("textScale") private var textScale: Double = 1
     @State private var ui: TimelineState
     @State private var headers = DecadePositions()
+    @State private var end = PageEnd()
 
     init(model: AppModel) {
         self.model = model
@@ -69,6 +70,11 @@ struct TimelineView: View {
                         ScrollViewAccess { scroll in ui.pinch.scrollPageTo = { y in scroll()?.scrollAtOnce(y: y) } }
                     }
                     .padding(.bottom, 60)
+                    // Only the last part of the page is of interest, so the value does not change on each scroll.
+                    .onGeometryChange(for: CGFloat.self) { page in
+                        guard let shown = page.bounds(of: .scrollView) else { return 0 }
+                        return min(max(page.size.height - shown.maxY, 0), PageFade.height)
+                    } action: { end.below = $0 }
                     // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
                     .coordinateSpace(.named(contentSpace))
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(timelineSpace)).origin } action: { o in
@@ -87,6 +93,7 @@ struct TimelineView: View {
                 }
                 // The title of the decade at the top of the page stays in view.
                 .overlay(alignment: .top) { StickyDecade(headers: headers).padding(.horizontal, 24) }
+                .overlay(alignment: .bottom) { PageFade(end: end) }
                 // Show a new album. Its name is in edit.
                 .onChange(of: ui.openAlbum) { _, key in
                     if let key, ui.edit == .name(key) { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
@@ -148,6 +155,33 @@ final class DecadePositions {
 
     /// The place of the first title below the top of the page.
     var nextTop: CGFloat? { top.values.filter { $0 >= 0 }.min() }
+}
+
+/// The part of the page below the window, up to the height of the fade. Only the fade reads it.
+@Observable
+final class PageEnd {
+    var below: CGFloat = 0
+}
+
+/// The bottom of the page gets darker. The fade goes away at the end of the page, so that the last albums are clear.
+struct PageFade: View {
+    nonisolated static let height: CGFloat = 280
+    let end: PageEnd
+
+    var body: some View {
+        LinearGradient(stops: [
+            .init(color: .black.opacity(0.9), location: 0),
+            .init(color: .black.opacity(0.82), location: 0.14),
+            .init(color: .black.opacity(0.66), location: 0.30),
+            .init(color: .black.opacity(0.46), location: 0.47),
+            .init(color: .black.opacity(0.26), location: 0.64),
+            .init(color: .black.opacity(0.1), location: 0.82),
+            .init(color: .black.opacity(0), location: 1),
+        ], startPoint: .bottom, endPoint: .top)
+        .frame(height: Self.height)
+        .opacity(end.below / Self.height)
+        .allowsHitTesting(false)
+    }
 }
 
 /// A copy of the title of the decade at the top of the page. It shows when the title itself is above the top.
