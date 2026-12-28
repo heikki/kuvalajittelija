@@ -147,13 +147,15 @@ final class PhotoFrames {
     }
 
     /// The small photo of the page or of the side bar nearest to a point of the time line, with its place.
-    /// A photo under the point has the distance 0. A pinch changes the photos of one area only, so the search stays in that area.
+    /// The vertical distance comes first, because a pinch keeps the vertical place of the photo. Thus a point beside a short row
+    /// gives the last photo of that row, not a photo of a longer row further up or down.
+    /// A pinch changes the photos of one area only, so the search stays in that area.
     func nearest(to p: CGPoint, inSidebar: Bool = false) -> (photo: String, frame: CGRect)? {
-        var near: (photo: String, frame: CGRect, d: CGFloat)?
+        var near: (photo: String, frame: CGRect, d: (CGFloat, CGFloat))?
         for (photo, strip) in strips where strip.inSidebar == inSidebar {
             guard let r = frame(photo), r.width > 0, r.height > 0 else { continue }
-            let d = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
-            if d < near?.d ?? .infinity { near = (photo, r, d) }
+            let d = (max(r.minY - p.y, 0, p.y - r.maxY), max(r.minX - p.x, 0, p.x - r.maxX))
+            if d < near?.d ?? (.infinity, .infinity) { near = (photo, r, d) }
         }
         return near.map { ($0.photo, $0.frame) }
     }
@@ -163,8 +165,11 @@ final class PhotoFrames {
 struct PinchAnchor {
     let photo: String
     let point: CGPoint
-    /// The place of the point relative to the photo, in units of the photo. A point outside the photo keeps its distance this way.
-    let unit: CGPoint
+    /// The vertical place of the point in the photo, from 0 at the top to 1 at the bottom.
+    let unit: CGFloat
+    /// The vertical distance of the point from the photo, when the point is above it (negative) or below it.
+    /// The distance does not grow with the photo. If it did, the photo would go out of view while it grows.
+    let outside: CGFloat
     /// True when the photo is in the side bar. Then the side bar scrolls to keep the photo in place, not the page.
     let inSidebar: Bool
 
@@ -174,12 +179,14 @@ struct PinchAnchor {
         photo = n.photo
         self.inSidebar = inSidebar
         self.point = point
-        unit = CGPoint(x: (point.x - n.frame.minX) / n.frame.width, y: (point.y - n.frame.minY) / n.frame.height)
+        let y = min(max(point.y, n.frame.minY), n.frame.maxY)
+        unit = (y - n.frame.minY) / n.frame.height
+        outside = point.y - y
     }
 
     /// The vertical distance of the photo from its place under the pinch point.
     func drift(in frames: PhotoFrames) -> CGFloat? {
         guard let r = frames.frame(photo), frames.page.height > 0 else { return nil }
-        return r.minY + unit.y * r.height - point.y
+        return r.minY + unit * r.height + outside - point.y
     }
 }

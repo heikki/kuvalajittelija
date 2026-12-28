@@ -63,6 +63,9 @@ final class Pinch {
         return size
     }
 
+    /// True when the strip has the photo that stays under the pinch point.
+    func holds(_ strip: StripFrame) -> Bool { anchor.map { frames.strips[$0.photo] === strip } ?? false }
+
     /// The vertical distance of the anchor photo from its place under the pinch point.
     func drift() -> CGFloat? { anchor?.drift(in: frames) }
 

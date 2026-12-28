@@ -742,11 +742,33 @@ func sampleData() -> PhotoData {
         f.pointer = CGPoint(x: 149, y: 160)
         let a = try #require(PinchAnchor(at: f.pinchPoint, in: f))
         #expect(a.photo == "b")
-        #expect(a.unit == CGPoint(x: 0.5, y: 0.25))
+        #expect(a.unit == 0.25)
+        #expect(a.outside == 0)
         #expect(a.drift(in: f) == 0)
         // The page scrolls 10 points down. The photo moves 10 points up.
         f.origin.y -= 10
         #expect(a.drift(in: f) == -10)
+    }
+
+    @Test func pinchBesideAShortRowKeepsThatRow() throws {
+        let f = PhotoFrames()
+        f.page = CGRect(x: 0, y: 0, width: 1000, height: 600)
+        // A short row at the height of the point, and a long row below it. The long row has a photo nearer to the point.
+        let short = StripFrame(), long = StripFrame()
+        short.rect = CGRect(x: 0, y: 100, width: 1000, height: 40)
+        short.places = ["short": CGRect(x: 0, y: 0, width: 40, height: 40)]
+        long.rect = CGRect(x: 0, y: 160, width: 1000, height: 40)
+        long.places = ["long": CGRect(x: 780, y: 0, width: 40, height: 40)]
+        f.strips = ["short": short, "long": long]
+        let a = try #require(PinchAnchor(at: CGPoint(x: 800, y: 130), in: f))
+        #expect(a.photo == "short")
+        #expect(a.unit == 0.75)
+        // The point is 8 points below the short row. The distance stays 8 points when the photo grows.
+        let b = try #require(PinchAnchor(at: CGPoint(x: 20, y: 148), in: f))
+        #expect(b.photo == "short")
+        #expect(b.outside == 8)
+        short.places = ["short": CGRect(x: 0, y: 0, width: 80, height: 80)]
+        #expect(b.drift(in: f) == 40)
     }
 
     @Test func pinchPointWithoutPointerIsTheMiddle() {

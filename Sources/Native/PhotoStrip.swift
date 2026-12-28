@@ -206,7 +206,9 @@ struct StripLayout<Content: View>: View {
         let live = ui.pinch.scale(inSidebar: inSidebar)
         // During a pinch, only the strips near the visible part of the page or of the side bar change their size.
         // The other strips change at the end of the pinch. A new layout of all strips on each frame is too slow.
-        let scale = live == 1 || ui.frames.isNearView(strip, scale: live) ? live : 1
+        // The strip of the anchor photo always changes. If it did not, the scroll to the photo would move the strip
+        // near the view and away from it in turn, and the page would shake.
+        let scale = live == 1 || ui.pinch.holds(strip) || ui.frames.isNearView(strip, scale: live) ? live : 1
         // The strip keeps the same views and the same scroll view in both states and changes only the layout.
         // The same layout type in both states keeps the views of the photos. An equal layout value makes no new layout.
         FlowLayout(oneRow: !isOpen, scale: scale, strip: strip, frames: ui.frames) { content }
