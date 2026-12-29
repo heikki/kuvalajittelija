@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The picture of a small photo: the photo in its own shape inside a square of the given size, with round corners.
+/// The picture of a small photo: the photo in its own shape with the given height, with round corners.
 /// At rest the picture shows the middle part of the photo a little larger. With whole, it shows the whole photo.
 /// The small photo, its drag picture and the free place of a drop use it.
 struct PhotoPicture: View {
@@ -20,9 +20,9 @@ struct PhotoPicture: View {
         self.size = size
         self.whole = whole
         // A photo in the cache shows at once, without an empty frame.
-        let cached = images.cached(photo, points: size)
+        let cached = images.cached(photo, points: Self.points(size))
         _image = State(initialValue: cached)
-        _loaded = State(initialValue: cached == nil ? 0 : PhotoImages.pixels(for: size))
+        _loaded = State(initialValue: cached == nil ? 0 : PhotoImages.pixels(for: Self.points(size)))
     }
 
     var body: some View {
@@ -30,22 +30,26 @@ struct PhotoPicture: View {
         PhotoImage(image: image)
             .modifier(RestZoom(whole: whole))
             .clipShape(RoundedRectangle(cornerRadius: 6))
-        // The ideal size fits the photo in the square of the stored size. The layout of the strip can give another size
+        // The ideal size has the stored height. The layout of the strip can give another size
         // with the same shape. A pinch does this, so that the view of the photo does not change.
         .frame(minWidth: 0, idealWidth: fit.width, maxWidth: .infinity, minHeight: 0, idealHeight: fit.height, maxHeight: .infinity)
         // The photo loads again when the access to the Photos library changes, for example at the first start.
         // A larger size loads a sharper image. The old image shows until the new one comes. During a pinch, nothing loads.
-        .task(id: "\(images.generation)/\(photo)/\(Int(PhotoImages.pixels(for: size)))") {
-            let need = PhotoImages.pixels(for: size)
+        .task(id: "\(images.generation)/\(photo)/\(Int(PhotoImages.pixels(for: Self.points(size))))") {
+            let need = PhotoImages.pixels(for: Self.points(size))
             guard image == nil || loaded < need else { return }
-            if let i = await images.image(photo, points: size) { image = i; loaded = need }
+            if let i = await images.image(photo, points: Self.points(size)) { image = i; loaded = need }
         }
     }
 
-    /// The size of a photo that fits in a square and keeps its shape.
-    static func fit(_ s: CGSize, in side: Double) -> CGSize {
-        guard s.width > 0, s.height > 0 else { return CGSize(width: side, height: side) }
-        let k = side / max(s.width, s.height)
+    /// The long side of a common photo of a height. The request of an image needs the long side.
+    static func points(_ height: Double) -> Double { height * 1.5 }
+
+    /// The size of a photo of a height. The photo keeps its shape, so the photos of a row have the same height.
+    /// A very wide photo is lower.
+    static func fit(_ s: CGSize, in height: Double) -> CGSize {
+        guard s.width > 0, s.height > 0 else { return CGSize(width: height, height: height) }
+        let k = min(height / s.height, height * 2.5 / s.width)
         return CGSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
     }
 }

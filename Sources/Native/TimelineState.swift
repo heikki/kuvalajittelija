@@ -2,14 +2,12 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The state of the time line that is not in the project files: what is open and what is in edit.
+/// The state of the time line that is not in the project files: what shows and what is in edit.
 @Observable
 final class TimelineState {
     /// The state of the time line in the window. The window reads the drop place from it.
     @ObservationIgnored static weak var current: TimelineState?
 
-    /// The open album. One album can be open at a time.
-    var openAlbum: String?
     /// The album name or the album year in edit.
     var edit: AlbumEdit?
     var lightbox: String?
@@ -17,8 +15,6 @@ final class TimelineState {
     /// The old place of a dragged photo looks empty for the whole drag, so the photo never shows in two places.
     /// The small photos do not zoom under the pointer during a drag.
     @ObservationIgnored let dragging: Dragging
-    /// The width of the names of the albums.
-    @ObservationIgnored let names = NameColumn()
     /// The pinch of the small photos.
     @ObservationIgnored let pinch: Pinch
 
@@ -33,10 +29,43 @@ final class TimelineState {
         dragging = Dragging(frames: frames)
         dragging.endSearch = { [weak self] in self?.endSearch() }
         store.willChange = { [weak self] in self?.endSearch() }
+        // The page starts with the decade of the last use.
+        let stored = UserDefaults.standard.integer(forKey: Self.decadeKey)
+        if store.timeline.contains(where: { $0.decade == stored }) { choice.choose(stored) }
     }
+
+    /// The decade and the filter that the page shows. The side bar of the decades sets the decade.
+    var choice = PageChoice()
+    private static let decadeKey = "decade"
+
+    /// Shows a decade, or all years. The app keeps the choice between the starts, but not a choice inside a search result.
+    func choose(_ decade: Int?) {
+        endSearch()
+        choice.choose(decade)
+        if !choice.filter.isOn { UserDefaults.standard.set(decade ?? 0, forKey: Self.decadeKey) }
+        // The other decades have no place in the side bar of the loose photos then.
+        if decade != nil, looseFilter.selection.hasPrefix("d") { looseFilter.selection = "" }
+    }
+
+    /// Sets the page for a picture of KL_SNAP: KL_DECADE=1970 (0 for all years), KL_TOPIC=<pattern>, KL_SEARCH=<text>,
+    /// KL_SCROLL=<points>, KL_LOOK=dark or light.
+    func showForTest(_ env: [String: String]) {
+        if let d = env["KL_DECADE"].flatMap({ Int($0) }) { choice.choose(d == 0 ? nil : d) }
+        if let t = env["KL_TOPIC"] { filter.topic = t }
+        if let t = env["KL_SEARCH"] { filter.text = t }
+        if let y = env["KL_SCROLL"].flatMap({ Double($0) }) {
+            // The page has its height only after its first layout.
+            Task { try? await Task.sleep(for: .seconds(2)); pinch.page()?.scrollAtOnce(y: y) }
+        }
+        if let l = env["KL_LOOK"] { NSApp.appearance = NSAppearance(named: l == "dark" ? .darkAqua : .aqua) }
+    }
+
     /// The filter of the albums by name and topic. The header of the time line sets it.
     /// The filter is a state of the view. It is not a change of the user, so undo does not go back through it.
-    var filter = AlbumFilter()
+    var filter: AlbumFilter {
+        get { choice.filter }
+        set { choice.filter = newValue }
+    }
     /// True while the search field has the focus. The search field keeps this value the same as its focus.
     var searching = false
 
@@ -47,24 +76,26 @@ final class TimelineState {
         if searching { searching = false }
     }
 
-    /// The decades of the page: the albums that the filter shows. The loose photos are in the side bar.
-    func timeline() -> [Decade] {
+    /// The albums of all years that the filter shows. The loose photos are in the side bar.
+    func matches() -> [Decade] {
         let sorting = store.sorting
-        return filter.apply(to: store.timeline) { sorting.name(of: $0) }
+        return filter.apply(to: store.timeline) { sorting.yearLabel(of: $0.key, photos: $0.photos).text } name: { sorting.name(of: $0) }
     }
+
+    /// The decades of the page.
+    func timeline() -> [Decade] { choice.apply(to: matches()) }
 
     /// The filter of the loose photos in the side bar. The menu of the side bar sets it.
     var looseFilter = LooseFilter()
 
     /// The loose photos that the side bar shows, by decade.
     func looseSections() -> [LooseFilter.Section] {
-        looseFilter.sections(store.timeline, store.sorting)
+        looseFilter.sections(store.timeline, store.sorting, decade: choice.decade)
     }
 
-    /// The shown loose photos of the decade of a photo, in the order of the side bar. The lightbox moves a photo in this list.
+    /// The shown loose photos of the section of a photo, in the order of the side bar. The lightbox moves a photo in this list.
     func looseGroup(of photo: String) -> [String] {
-        let d = Sorting.decade(store.sorting.estimate(photo))
-        return looseSections().first { $0.decade == d }?.photos ?? [photo]
+        looseSections().first { $0.photos.contains(photo) }?.photos ?? [photo]
     }
 
     /// Puts some photos into a place in one action, with the shown photos of the place in the given order.
@@ -259,24 +290,37 @@ final class TimelineState {
         return shown.contains(photo) ? shown : [photo]
     }
 
-    /// Joins an album to another album and opens the result.
+    /// Joins an album to another album and shows the result.
     func join(_ source: String, into target: String) {
         guard source != target else { return }
         store.merge(source, into: target)
-        if openAlbum != target { toggle(album: target) }
+        reveal(target)
     }
 
-    func toggle(album key: String) {
-        withAnimation(.snappy(duration: 0.3)) { openAlbum = openAlbum == key ? nil : key }
+    /// The album that the page scrolls to. The time line scrolls when the serial number changes.
+    struct Reveal: Equatable {
+        let album: String
+        let serial: Int
+    }
+    private(set) var revealed: Reveal?
+
+    /// Brings an album into view. The page changes to the decade of the album when it shows another decade.
+    func reveal(_ key: String) {
+        if let shown = choice.decade, let album = store.sorting.album(key) {
+            let decade = Sorting.decade(store.sorting.year(of: key, photos: album.photos))
+            if decade != shown { choose(decade) }
+        }
+        serial += 1
+        revealed = Reveal(album: key, serial: serial)
     }
 
-    /// Puts the name or the year of an album in edit. The album stays open or closed.
+    /// Puts the name or the year of an album in edit.
     func begin(_ new: AlbumEdit) {
         endSearch()
         edit = new
     }
 
-    /// Opens a new album when the lightbox is closed. An open lightbox takes the focus, and that ends the edit of the name.
+    /// Shows a new album when the lightbox is closed. An open lightbox takes the focus, and that ends the edit of the name.
     func openNewAfterLightbox(album key: String) {
         Task { [weak self] in
             for _ in 0..<100 {
@@ -287,11 +331,10 @@ final class TimelineState {
         }
     }
 
-    /// Opens a new album and puts its name in edit. The album shows also when the filter does not match its name.
+    /// Shows a new album and puts its name in edit. The album shows also when the filter does not match its name.
     func openNew(album key: String) {
         filter.keep(key)
-        // The edit comes first, because the page scrolls to an album that opens with its name in edit.
         begin(.name(key))
-        withAnimation(.snappy(duration: 0.3)) { openAlbum = key }
+        reveal(key)
     }
 }

@@ -54,13 +54,13 @@ final class Pinch {
 
     /// Sets the size of the small photos during a pinch. The first call starts the pinch.
     /// The stored size is the size of the photos of the area before the pinch.
-    /// The pinch point is the pointer, or the middle of the area. Each strip keeps the content at its visible left edge in place.
+    /// The pinch point is the pointer, or the middle of the area.
     func change(to size: Double, stored: Double, sidebar: Bool) {
         if !isActive {
             isActive = true
             last = nil
             inSidebar = sidebar
-            for strip in frames.allStrips { strip.startPinch() }
+            for strip in frames.allStrips { strip.pinchScale = 1 }
             anchor = PinchAnchor(at: sidebar ? frames.sidebarPinchPoint : frames.pinchPoint, in: frames, inSidebar: sidebar)
             plan = anchor.flatMap { a in
                 scroller.flatMap { PinchPlan(anchor: a, in: frames, scroll: $0.contentView.bounds.minY, content: $0.documentView?.frame.height ?? 0) }
@@ -72,7 +72,6 @@ final class Pinch {
         let step = plan?.step(to: scale)
         if inSidebar { sidebarScale = scale } else { pageScale = scale }
         if let step { scroller?.scrollAtOnce(y: step.scroll, content: step.content) }
-        plan?.scrolled(at: scale) { $0.scrollAhead() }
     }
 
     /// The scroll view of the area of the pinch.

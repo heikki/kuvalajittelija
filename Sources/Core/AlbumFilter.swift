@@ -1,7 +1,7 @@
 import Foundation
 
-/// A filter of the albums by their names: a topic and a search text. Both must match.
-/// It follows the filter of the earlier web page.
+/// A filter of the albums: a topic and a search text. Both must match.
+/// The topic looks at the name. The search text looks at the name, and a text with a digit also at the year.
 struct AlbumFilter: Equatable {
     /// A topic of the albums. A name matches when the pattern finds a part of it.
     struct Topic: Identifiable {
@@ -56,7 +56,8 @@ struct AlbumFilter: Equatable {
         self.text = text
     }
 
-    private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    /// The search text as the filter compares it.
+    var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     /// Shows an album until the next change of the filter.
     mutating func keep(_ key: String) {
@@ -64,13 +65,16 @@ struct AlbumFilter: Equatable {
     }
 
     /// True when the filter shows the album with the key and the name.
-    func shows(_ key: String, name: String) -> Bool { kept.contains(key) || matches(name) }
+    func shows(_ key: String, name: String, year: String = "") -> Bool { kept.contains(key) || matches(name, year: year) }
 
     var isOn: Bool { !topic.isEmpty || !query.isEmpty }
 
-    func matches(_ name: String) -> Bool {
+    /// The year is the year text that the page shows, for example "n. 1974". A text without a digit does not look at it,
+    /// because "n" would match each estimate.
+    func matches(_ name: String, year: String = "") -> Bool {
         let q = query
-        if !q.isEmpty && !name.lowercased().contains(q) { return false }
+        let inYear = q.contains(where: \.isNumber) && year.lowercased().contains(q)
+        if !q.isEmpty && !name.lowercased().contains(q) && !inYear { return false }
         guard !topic.isEmpty else { return true }
         return (Self.topics.first { $0.pattern == topic } ?? Topic(topic, "")).matches(name)
     }
@@ -86,10 +90,10 @@ struct AlbumFilter: Equatable {
 
     /// The albums of the time line that show, without the loose photos. The side bar shows the loose photos.
     /// A year with no albums goes away, and a decade with no years goes away.
-    func apply(to timeline: [Decade], name: (String) -> String) -> [Decade] {
+    func apply(to timeline: [Decade], year: (Album) -> String = { _ in "" }, name: (String) -> String) -> [Decade] {
         timeline.compactMap { d in
             let years = !isOn ? d.years : d.years.compactMap { row -> YearRow? in
-                let albums = row.albums.filter { shows($0.key, name: name($0.key)) }
+                let albums = row.albums.filter { shows($0.key, name: name($0.key), year: year($0)) }
                 return albums.isEmpty ? nil : YearRow(year: row.year, albums: albums)
             }
             return years.isEmpty ? nil : Decade(decade: d.decade, years: years, loose: [])

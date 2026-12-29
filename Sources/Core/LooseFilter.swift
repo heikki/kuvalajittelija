@@ -15,12 +15,14 @@ struct LooseFilter: Equatable {
         var id: String { title }
     }
 
-    /// The loose photos of one decade that the filter shows.
+    /// The loose photos of one decade that the filter shows. When the side bar shows one decade,
+    /// its colour photos and its black and white photos are apart.
     struct Section: Equatable, Identifiable {
         let decade: Int
+        var blackAndWhite: Bool? = nil
         let photos: [String]
-        var id: Int { decade }
-        var title: String { decadeTitle(decade) }
+        var id: String { "\(decade)" + (blackAndWhite.map { $0 ? "bw" : "col" } ?? "") }
+        var title: String { blackAndWhite.map { $0 ? "Mustavalkoiset" : "Värikuvat" } ?? decadeTitle(decade) }
     }
 
     /// The topic tags of the grouping with their names on the earlier web page.
@@ -37,7 +39,7 @@ struct LooseFilter: Equatable {
 
     /// True when a loose photo matches a choice. An unknown choice matches all photos.
     static func matches(_ photo: String, _ choice: String, _ sorting: Sorting) -> Bool {
-        let bw = sorting.data.types[photo]?.isBlackAndWhite ?? false
+        let bw = isBlackAndWhite(photo, sorting)
         switch choice {
         case "bw": return bw
         case "col": return !bw
@@ -50,20 +52,30 @@ struct LooseFilter: Equatable {
         }
     }
 
-    /// The first choice of the menu: all loose photos.
-    static func all(_ sorting: Sorting) -> Choice {
-        Choice(id: "", title: "Kaikki irtokuvat", count: sorting.loose.count)
+    /// The first choice of the menu: all loose photos, or all loose photos of a decade.
+    static func all(_ sorting: Sorting, decade: Int? = nil) -> Choice {
+        Choice(id: "", title: decade.map { "\($0)-luvun irtokuvat" } ?? "Kaikki irtokuvat", count: loose(sorting, decade).count)
+    }
+
+    private static func loose(_ sorting: Sorting, _ decade: Int?) -> [String] {
+        guard let decade else { return sorting.loose }
+        return sorting.loose.filter { Sorting.decade(sorting.estimate($0)) == decade }
+    }
+
+    static func isBlackAndWhite(_ photo: String, _ sorting: Sorting) -> Bool {
+        sorting.data.types[photo]?.isBlackAndWhite ?? false
     }
 
     /// The groups of the menu with the counts of the photos in all loose photos.
     /// A choice with no photos is not included, but the selected choice always is.
-    func groups(_ sorting: Sorting) -> [Group] {
-        let loose = sorting.loose
+    /// With a decade, the counts are the counts of the decade, and the menu has no decades.
+    func groups(_ sorting: Sorting, decade: Int? = nil) -> [Group] {
+        let loose = Self.loose(sorting, decade)
         func choice(_ id: String, _ title: String) -> Choice? {
             let n = loose.filter { Self.matches($0, id, sorting) }.count
             return n > 0 || id == selection ? Choice(id: id, title: title, count: n) : nil
         }
-        let decades = Set(loose.map { Sorting.decade(sorting.estimate($0)) }).sorted()
+        let decades = decade == nil ? Set(loose.map { Sorting.decade(sorting.estimate($0)) }).sorted() : []
         let groups = [
             Group(title: "Väri", choices: [choice("bw", "Mustavalkoiset"), choice("col", "Värikuvat")].compactMap { $0 }),
             Group(title: "Aika", choices: decades.compactMap { choice("d\($0)", decadeTitle($0)) }),
@@ -74,11 +86,16 @@ struct LooseFilter: Equatable {
 
     /// The loose photos that the filter shows, by decade. The order in a decade is the order of the time line:
     /// the order of the user first, then the estimated year. A decade with no shown photos is not included.
-    func sections(_ timeline: [Decade], _ sorting: Sorting) -> [Section] {
-        timeline.compactMap { d in
+    /// With a decade, the sections are the colour photos and the black and white photos of the decade.
+    func sections(_ timeline: [Decade], _ sorting: Sorting, decade: Int? = nil) -> [Section] {
+        let sections = timeline.filter { decade == nil || $0.decade == decade }.flatMap { d in
             let shown = d.loose.filter { Self.matches($0, selection, sorting) }
-            return shown.isEmpty ? nil : Section(decade: d.decade, photos: shown)
+            guard decade != nil else { return [Section(decade: d.decade, photos: shown)] }
+            return [false, true].map { bw in
+                Section(decade: d.decade, blackAndWhite: bw, photos: shown.filter { Self.isBlackAndWhite($0, sorting) == bw })
+            }
         }
+        return sections.filter { !$0.photos.isEmpty }
     }
 
     /// Puts the new order of the shown photos of a decade into the order of all loose photos of the decade.

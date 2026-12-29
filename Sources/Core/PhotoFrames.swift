@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The place and the scroll of a strip. A plain class, so that a scroll does not draw the strip again.
+/// The place of a strip and of its photos. A plain class, so that a scroll does not draw the strip again.
 final class StripFrame {
     /// The place of the strip in the content of the page. A strip of the side bar has its place in the time line.
     var rect: CGRect = .zero
@@ -9,29 +9,19 @@ final class StripFrame {
     var top: CGFloat = 0
     /// True for a strip of the loose photos in the side bar. The side bar scrolls alone, and a pinch does not change its photos.
     var inSidebar = false
-    /// The places of the photos in the scroll content of the strip, from its layout.
+    /// The places of the photos in the strip, from its layout.
     var places: [String: CGRect] = [:]
-    var offset: CGFloat = 0
-    var maxOffset: CGFloat = 0
-    /// The free place where a drop puts the dragged photo, in the scroll content of the strip. Nil when the strip shows none.
+    /// The free place where a drop puts the dragged photo, in the strip. Nil when the strip shows none.
     var slot: CGRect?
-    var contentWidth: CGFloat = 0
-    /// The place of the visible left edge of the strip at the start of a pinch, as a part of the content width.
-    var pinchPoint: CGFloat?
-    /// Scrolls the strip to a horizontal offset at once. The strip sets it.
-    /// The second value is the width of the photos when the layout does not have it yet, or nil.
-    var scrollTo: (CGFloat, CGFloat?) -> Void = { _, _ in }
 
     // The strip as its layout makes it. A pinch finds the next layout from these values.
 
-    /// The album of the strip. It is empty for the loose photos.
-    var album = ""
     /// The free band above and below the photos.
     var inset: CGFloat = 0
     /// The photos in the order of the layout, and their sizes without the scale of a pinch. A free place of a drop has no photo.
     var order: [String?] = []
     var sizes: [CGSize] = []
-    /// The width of the rows. It is infinite in a closed strip.
+    /// The width of the rows.
     var rowWidth: CGFloat = .infinity
     /// The size of a small photo. The strip is at least as high.
     var side: CGFloat = 0
@@ -45,43 +35,18 @@ final class StripFrame {
 
     /// The height of the strip at a scale, without the free bands.
     func height(scale: CGFloat) -> CGFloat {
-        // The photos of one row are not higher than the small photo size, so a closed strip needs no arrangement.
-        rowWidth == .infinity ? side * scale : max(side * scale, arranged(scale: scale).size.height)
-    }
-
-    /// Records the place of the visible left edge at the start of a pinch.
-    func startPinch() {
-        pinchScale = 1
-        pinchPoint = contentWidth > 0 ? offset / contentWidth : 0
-    }
-
-    /// Keeps the content at the visible left edge in place during a pinch. All strips use this one rule.
-    /// The scroll stays between the start and the end of the strip.
-    func keepScroll() {
-        guard let p = pinchPoint else { return }
-        let x = min(max(0, p * contentWidth), maxOffset)
-        if abs(x - offset) > 0.25 { scrollTo(x, nil) }
-    }
-
-    /// Scrolls the strip as keepScroll does, before the layout with the scale of the pinch.
-    func scrollAhead() {
-        guard let p = pinchPoint, rowWidth == .infinity else { return }
-        let width = arranged(scale: pinchScale).size.width
-        // The visible width does not change in a pinch.
-        scrollTo(max(0, min(p * width, width - (contentWidth - maxOffset))), width)
+        max(side * scale, arranged(scale: scale).size.height)
     }
 }
 
 /// The places of the small photos and of the album rows on the time line, and the questions about them.
-/// Three spaces meet here: the content of the page, the scroll content of a strip, and the time line,
+/// Three spaces meet here: the content of the page, the strip, and the time line,
 /// which is the visible window. Only this class changes a place from one space to another.
 /// The class is not observable: a change of a place does not draw the view again.
 final class PhotoFrames {
     /// The strip of each small photo. The layout of a strip writes it.
     /// The small photos do not measure their own places, because such a measure runs for each photo on each scroll of the page.
     var strips: [String: StripFrame] = [:]
-    /// The heights of the names beside the strips, by album.
-    var names: [String: CGFloat] = [:]
     /// The top left corner of the content of the page in the time line. It changes when the page scrolls.
     var origin: CGPoint = .zero
     /// The visible area of the page, under the top bar.
@@ -107,7 +72,7 @@ final class PhotoFrames {
     func frame(_ photo: String) -> CGRect? {
         guard let strip = strips[photo], let p = strip.places[photo] else { return nil }
         let s = place(of: strip)
-        return p.offsetBy(dx: s.minX - strip.offset, dy: s.minY)
+        return p.offsetBy(dx: s.minX, dy: s.minY)
     }
 
     /// The free place of a drop in the time line, when a strip shows one.
@@ -115,7 +80,7 @@ final class PhotoFrames {
         for strip in allStrips {
             if let slot = strip.slot {
                 let s = place(of: strip)
-                return slot.offsetBy(dx: s.minX - strip.offset, dy: s.minY)
+                return slot.offsetBy(dx: s.minX, dy: s.minY)
             }
         }
         return nil
@@ -152,7 +117,7 @@ final class PhotoFrames {
             guard let place = strip.places[photo], area(of: strip).contains(p) else { continue }
             let s = self.place(of: strip)
             guard s.contains(p) else { continue }
-            if place.offsetBy(dx: s.minX - strip.offset, dy: s.minY).contains(p) { return photo }
+            if place.offsetBy(dx: s.minX, dy: s.minY).contains(p) { return photo }
         }
         return nil
     }

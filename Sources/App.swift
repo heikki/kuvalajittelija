@@ -41,7 +41,7 @@ struct RootView: View {
         .toolbar { ToolbarItem { Color.clear.frame(width: 1, height: 1) }.sharedBackgroundVisibility(.hidden) }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .frame(minWidth: 700, minHeight: 450)
+        .frame(minWidth: 860, minHeight: 450)
         .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
             ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,
                         onImport: model.finishImport)
@@ -137,6 +137,7 @@ final class AppModel {
                     dateChanges = store.sorting.dateChanges(
                         times: real.isEmpty ? project.ids.mapValues { _ in Date() } : real, calendar: Calendar(identifier: .gregorian))
                 }
+                TimelineState.current?.showForTest(ProcessInfo.processInfo.environment)
                 snap(to: path); return
             }
             assistant.onChanges = { [weak self] summary in
@@ -199,7 +200,7 @@ final class AppModel {
         statusText = text
     }
 
-    /// Shows a note below the title for a while, when no work runs.
+    /// Shows a note below the decades for a while, when no work runs.
     func showNote(_ text: String) {
         guard !busy else { return }
         statusText = text

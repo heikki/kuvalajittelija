@@ -6,7 +6,7 @@ import CoreGraphics
 /// The layout of a strip puts the photos at these places. A drop finds its place from the same places.
 nonisolated struct StripArrangement: Equatable {
     /// The space between two photos and between two rows.
-    static let gap: CGFloat = 4
+    static let gap: CGFloat = 6
 
     let spacing: CGFloat
     /// The place of each photo, in the order of the sizes.
@@ -31,7 +31,9 @@ nonisolated struct StripArrangement: Equatable {
             row = []; x = 0; rowHeight = 0
         }
         for (i, base) in sizes.enumerated() {
-            let size = scale == 1 ? base : CGSize(width: base.width * scale, height: base.height * scale)
+            // A photo that is wider than the row gets the width of the row and keeps its shape.
+            let k = min(scale, base.width > 0 ? width / base.width : scale)
+            let size = k == 1 ? base : CGSize(width: base.width * k, height: base.height * k)
             if x > 0, x + size.width > width { endRow() }
             frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
             rows.append(bottoms.count)

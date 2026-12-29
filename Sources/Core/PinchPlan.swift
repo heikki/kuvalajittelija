@@ -9,9 +9,7 @@ struct PinchPlan {
     /// A strip with its place at the start of the pinch.
     private struct Row {
         let strip: StripFrame
-        /// The height of the name beside the strip. The row is at least as high.
-        let name: CGFloat
-        /// The free space between the previous row and this row, for example the title of a decade.
+        /// The free space between the previous row and this row, for example the name of an album.
         let gap: CGFloat
         /// The height of the row at the start of the pinch.
         let height: CGFloat
@@ -37,9 +35,8 @@ struct PinchPlan {
         guard let row = strips.firstIndex(where: { $0 === held }), let photo = held.order.firstIndex(of: anchor.photo) else { return nil }
         var rows: [Row] = [], end: CGFloat?
         for s in strips {
-            let name = frames.names[s.album] ?? 0
-            let y = frames.place(of: s).minY - s.inset, height = Self.height(s, name, 1)
-            rows.append(Row(strip: s, name: name, gap: y - (end ?? y), height: height))
+            let y = frames.place(of: s).minY - s.inset, height = Self.height(s, 1)
+            rows.append(Row(strip: s, gap: y - (end ?? y), height: height))
             end = y + height
         }
         self.rows = rows
@@ -52,9 +49,7 @@ struct PinchPlan {
         top = scroll + frames.place(of: strips[0]).minY - strips[0].inset - area.minY
     }
 
-    private static func height(_ s: StripFrame, _ name: CGFloat, _ scale: CGFloat) -> CGFloat {
-        max(name, s.height(scale: scale) + 2 * s.inset)
-    }
+    private static func height(_ s: StripFrame, _ scale: CGFloat) -> CGFloat { s.height(scale: scale) + 2 * s.inset }
 
     /// The scroll and the height of the content after a step of the pinch.
     struct Step {
@@ -71,7 +66,7 @@ struct PinchPlan {
         // The point of the anchor in its row, and the place of the row in the time line.
         let inRow = held.inset + free + place.minY + anchor.unit * place.height + anchor.outside
         let start = anchor.point.y - inRow
-        let full = rows.map { Self.height($0.strip, $0.name, scale) }
+        let full = rows.map { Self.height($0.strip, scale) }
         // At an end of the page the scroll stops. Then the view shows more of the other side.
         let above = top + rows[..<row].indices.reduce(0) { $0 + full[$1] + rows[$1].gap } + rows[row].gap
         let last = top + rows.reduce(0) { $0 + $1.gap + $1.height }
@@ -97,17 +92,12 @@ struct PinchPlan {
 
         var height = content, anchorTop = top
         for (i, r) in rows.enumerated() {
-            let h = r.strip.pinchScale == scale ? full[i] : Self.height(r.strip, r.name, r.strip.pinchScale)
+            let h = r.strip.pinchScale == scale ? full[i] : Self.height(r.strip, r.strip.pinchScale)
             height += h - r.height
             if i < row { anchorTop += r.gap + h }
         }
         anchorTop += rows[row].gap
         let y0 = anchorTop - (start - area.minY)
         return Step(scroll: min(max(0, y0), max(0, height - area.height)), content: height)
-    }
-
-    /// Calls the function with each strip that has the scale now and that was scrolled at the start of the pinch.
-    func scrolled(at scale: CGFloat, _ body: (StripFrame) -> Void) {
-        for r in rows where r.strip.pinchScale == scale && (r.strip.pinchPoint ?? 0) > 0 { body(r.strip) }
     }
 }

@@ -582,7 +582,7 @@ func sampleData() -> PhotoData {
     let tall = CGSize(width: 10, height: 20)
 
     @Test func oneRowWithoutWidth() {
-        let a = StripArrangement(sizes: [square, tall, wide], width: .infinity)
+        let a = StripArrangement(sizes: [square, tall, wide], width: .infinity, spacing: 4)
         #expect(a.rows == [0, 0, 0])
         #expect(a.frames.map(\.minX) == [0, 14, 28])
         // The photos of a row are centred on the middle line of the row.
@@ -591,7 +591,7 @@ func sampleData() -> PhotoData {
     }
 
     @Test func photoThatDoesNotFitStartsARow() {
-        let a = StripArrangement(sizes: [square, square, wide, square], width: 35)
+        let a = StripArrangement(sizes: [square, square, wide, square], width: 35, spacing: 4)
         #expect(a.rows == [0, 0, 1, 1])
         #expect(a.frames[2].origin == CGPoint(x: 0, y: 14))
         #expect(a.bottoms == [10, 24])
@@ -599,12 +599,12 @@ func sampleData() -> PhotoData {
     }
 
     @Test func scaleMultipliesTheSizes() {
-        let a = StripArrangement(sizes: [square, square], width: .infinity, scale: 2)
+        let a = StripArrangement(sizes: [square, square], width: .infinity, spacing: 4, scale: 2)
         #expect(a.frames[1] == CGRect(x: 24, y: 0, width: 20, height: 20))
     }
 
     @Test func dropGoesBeforeThePhotoRightOfThePoint() {
-        let a = StripArrangement(sizes: [square, square, square], width: .infinity)
+        let a = StripArrangement(sizes: [square, square, square], width: .infinity, spacing: 4)
         let photos = ["a", "b", "c"]
         #expect(a.order(photos, dropping: "x", at: CGPoint(x: 1, y: 5)) == ["x", "a", "b", "c"])
         #expect(a.order(photos, dropping: "x", at: CGPoint(x: 12, y: 5)) == ["a", "x", "b", "c"])
@@ -613,13 +613,13 @@ func sampleData() -> PhotoData {
 
     @Test func freePlaceMovesPastTheMiddleOfAPhoto() {
         // The free place of "a" is first. The point is left of the middle of "b", so the order stays.
-        let a = StripArrangement(sizes: [square, square, square], width: .infinity)
+        let a = StripArrangement(sizes: [square, square, square], width: .infinity, spacing: 4)
         #expect(a.order(["a", "b", "c"], dropping: "a", at: CGPoint(x: 18, y: 5)) == ["a", "b", "c"])
         #expect(a.order(["a", "b", "c"], dropping: "a", at: CGPoint(x: 20, y: 5)) == ["b", "a", "c"])
     }
 
     @Test func pointFindsItsRow() {
-        let a = StripArrangement(sizes: [square, square, square, square], width: 25)
+        let a = StripArrangement(sizes: [square, square, square, square], width: 25, spacing: 4)
         let photos = ["a", "b", "c", "d"]
         // A point in the gap between the rows goes to the row above it.
         #expect(a.order(photos, dropping: "x", at: CGPoint(x: 100, y: 11)) == ["a", "b", "x", "c", "d"])
@@ -628,20 +628,25 @@ func sampleData() -> PhotoData {
     }
 
     @Test func rowWithOnlyTheFreePlaceKeepsTheOrder() {
-        let a = StripArrangement(sizes: [square, square, wide], width: 25)
+        let a = StripArrangement(sizes: [square, square, wide], width: 25, spacing: 4)
         #expect(a.order(["a", "b", "x"], dropping: "x", at: CGPoint(x: 1, y: 20)) == ["a", "b", "x"])
     }
 
     @Test func higherStripCentresThePhotos() {
         // Two rows of 24 points in a strip of 40 points. The free band above the rows is 8 points.
-        let a = StripArrangement(sizes: [square, square], width: 15)
+        let a = StripArrangement(sizes: [square, square], width: 15, spacing: 4)
         #expect(a.size.height == 24)
         #expect(a.order(["a", "b"], dropping: "x", at: CGPoint(x: 100, y: 19)) == ["a", "b", "x"])
         #expect(a.order(["a", "b"], dropping: "x", at: CGPoint(x: 100, y: 19), height: 40) == ["a", "x", "b"])
     }
 
+    @Test func veryWidePhotoFitsInTheRow() {
+        let a = StripArrangement(sizes: [CGSize(width: 100, height: 40)], width: 50)
+        #expect(a.frames == [CGRect(x: 0, y: 0, width: 50, height: 20)])
+    }
+
     @Test func emptyStrip() {
-        let a = StripArrangement(sizes: [], width: .infinity)
+        let a = StripArrangement(sizes: [], width: .infinity, spacing: 4)
         #expect(a.size == .zero)
         #expect(a.order([], dropping: "x", at: .zero) == ["x"])
     }
@@ -705,7 +710,7 @@ func sampleData() -> PhotoData {
 }
 
 @Suite struct Frames {
-    /// A page that shows the content from 100 to 500. One strip at 200 in the content, scrolled 30 points to the left,
+    /// A page that shows the content from 100 to 500. One strip at 200 in the content,
     /// with the photos a and b of 50 × 40.
     func frames() -> PhotoFrames {
         let f = PhotoFrames()
@@ -713,7 +718,6 @@ func sampleData() -> PhotoData {
         f.origin = CGPoint(x: 0, y: -50)
         let s = StripFrame()
         s.rect = CGRect(x: 100, y: 200, width: 300, height: 40)
-        s.offset = 30
         s.places = ["a": CGRect(x: 0, y: 0, width: 50, height: 40), "b": CGRect(x: 54, y: 0, width: 50, height: 40)]
         f.strips = ["a": s, "b": s]
         return f
@@ -722,24 +726,23 @@ func sampleData() -> PhotoData {
     @Test func placeOfAPhotoInTheTimeLine() {
         let f = frames()
         #expect(f.scroll == 100)
-        #expect(f.frame("a") == CGRect(x: 70, y: 150, width: 50, height: 40))
-        #expect(f.frame("b") == CGRect(x: 124, y: 150, width: 50, height: 40))
+        #expect(f.frame("a") == CGRect(x: 100, y: 150, width: 50, height: 40))
+        #expect(f.frame("b") == CGRect(x: 154, y: 150, width: 50, height: 40))
     }
 
     @Test func photoAtAPoint() {
         let f = frames()
-        #expect(f.photo(at: CGPoint(x: 130, y: 160)) == "b")
-        // The part of "a" left of the strip is scrolled out of view.
+        #expect(f.photo(at: CGPoint(x: 160, y: 160)) == "b")
         #expect(f.photo(at: CGPoint(x: 80, y: 160)) == nil)
-        #expect(f.photo(at: CGPoint(x: 121, y: 160)) == nil)
+        #expect(f.photo(at: CGPoint(x: 152, y: 160)) == nil)
         // A point above the visible area has no photo.
-        #expect(f.photo(at: CGPoint(x: 130, y: 20)) == nil)
+        #expect(f.photo(at: CGPoint(x: 160, y: 20)) == nil)
     }
 
     @Test func nearestPhotoAndPinchAnchor() throws {
         let f = frames()
         #expect(f.nearest(to: CGPoint(x: 400, y: 170))?.photo == "b")
-        f.pointer = CGPoint(x: 149, y: 160)
+        f.pointer = CGPoint(x: 179, y: 160)
         let a = try #require(PinchAnchor(at: f.pinchPoint, in: f))
         #expect(a.photo == "b")
         #expect(a.unit == 0.25)
@@ -790,7 +793,7 @@ func sampleData() -> PhotoData {
         #expect(f.pinchPoint == CGPoint(x: 400, y: 250))
     }
 
-    /// A page of 400 points with closed albums of one photo of 100 × 100. Each row is 124 points high, with 6 points between the rows.
+    /// A page of 400 points with albums of one photo of 100 × 100. Each row is 124 points high, with 6 points between the rows.
     func album(count: Int, scroll: CGFloat) -> PhotoFrames {
         let f = PhotoFrames()
         f.page = CGRect(x: 0, y: 0, width: 800, height: 400)
@@ -826,29 +829,26 @@ func sampleData() -> PhotoData {
         #expect(end.content == 4660)
     }
 
-    @Test func pinchPlanStopsAtTheTopAndCountsTheNames() throws {
+    @Test func pinchPlanStopsAtTheTop() throws {
         let f = album(count: 20, scroll: 0)
         let a = try #require(PinchAnchor(at: CGPoint(x: 50, y: 192), in: f))
         #expect(a.photo == "p1")
-        // The name of the first album is higher than its small photo.
-        f.strips["p0"]?.album = "first"
-        f.names["first"] = 100
         let plan = try #require(PinchPlan(anchor: a, in: f, scroll: 0, content: 2660))
         let step = plan.step(to: 0.5)
         #expect(step.scroll == 0)
-        // The page cannot scroll up, so the view shows the rows up to 400 points: the first row of 100 points and rows of 74 points.
+        // The page cannot scroll up, so the view shows the rows up to 400 points: rows of 74 points.
         #expect((0..<5).allSatisfy { f.strips["p\($0)"]?.pinchScale == 0.5 })
         #expect(f.strips["p19"]?.pinchScale == 1)
     }
 
-    @Test func openStripHasTheHeightOfItsRows() {
+    @Test func stripHasTheHeightOfItsRows() {
         let s = StripFrame()
         s.side = 100
         s.sizes = Array(repeating: CGSize(width: 100, height: 100), count: 4)
         s.rowWidth = 210
-        #expect(s.height(scale: 1) == 204)
-        #expect(s.height(scale: 0.5) == 104)
-        #expect(s.height(scale: 2) == 812)
+        #expect(s.height(scale: 1) == 206)
+        #expect(s.height(scale: 0.5) == 106)
+        #expect(s.height(scale: 2) == 818)
     }
 
     /// A side bar right of the page with one strip. The strip has its place in the time line, so the scroll of the page does not move it.
@@ -878,6 +878,38 @@ func sampleData() -> PhotoData {
         // A closed side bar has no photos at a point.
         f.sidebar = .zero
         #expect(f.photo(at: CGPoint(x: 830, y: 110)) == nil)
+    }
+}
+
+@Suite struct PageChoices {
+    @Test func aSearchLooksInAllYearsAndGoesBack() {
+        var c = PageChoice(decade: 1970)
+        #expect(!c.showsTitles)
+        c.filter.text = "kesä"
+        #expect(c.decade == nil && !c.showsTitles)
+        c.filter.text = "kesäl"
+        c.filter.text = ""
+        #expect(c.decade == 1970)
+    }
+
+    @Test func aDecadeOfTheResultStays() {
+        var c = PageChoice(decade: 1970)
+        c.filter.topic = "hautaj"
+        c.choose(1950)
+        c.filter.text = "isoäiti"
+        #expect(c.decade == 1950)
+        c.filter = AlbumFilter()
+        #expect(c.decade == 1950)
+        c.choose(nil)
+        #expect(c.showsTitles)
+    }
+
+    @Test func searchFindsTheYear() {
+        let f = AlbumFilter(text: "1974")
+        #expect(f.matches("Kesäloma", year: "7.1974"))
+        #expect(!f.matches("Kesäloma", year: "7.1973"))
+        // A text without a digit looks only at the name.
+        #expect(!AlbumFilter(text: "n.").matches("Kesäloma", year: "n. 1974"))
     }
 }
 
@@ -920,6 +952,15 @@ func sampleData() -> PhotoData {
         #expect(LooseFilter(selection: "ttalvi").sections(t, s).map(\.photos) == [["m1"], ["v2"]])
         #expect(LooseFilter(selection: "col").sections(t, s).map(\.decade) == [1980])
         #expect(LooseFilter(selection: "d1950").sections(t, s).map(\.photos) == [["m1", "m2"]])
+    }
+
+    @Test func oneDecadeHasItsColoursApart() {
+        let s = sorting(), t = s.timeline()
+        #expect(LooseFilter().sections(t, s, decade: 1950).map(\.title) == ["Mustavalkoiset"])
+        #expect(LooseFilter().sections(t, s, decade: 1980).map(\.id) == ["1980col"])
+        #expect(LooseFilter.all(s, decade: 1980).title == "1980-luvun irtokuvat")
+        #expect(LooseFilter.all(s, decade: 1980).count == 2)
+        #expect(LooseFilter().groups(s, decade: 1980).map(\.title) == ["Väri", "Aihe"])
     }
 
     @Test func sectionsKeepTheOrderOfTheUser() {

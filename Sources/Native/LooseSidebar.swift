@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The side bar of the loose photos at the right side of the window, as the side bar of the review page.
 /// A menu in the header filters the photos by colour, by decade or by topic. The photos show by decade.
+/// When the page shows one decade, the side bar shows the loose photos of that decade.
 /// A photo from an album that comes on the side bar leaves its album. The button in the header makes the side bar a narrow strip.
 ///
 /// The side bar is a plain part of the window, not an inspector. Thus it can become a narrow strip that stays a drop target,
@@ -20,15 +21,17 @@ struct LooseSidebar: View {
     @AppStorage(LooseSidebar.widthKey) private var width: Double = LooseSidebar.defaultWidth
     @State private var dragStart: Double?
 
+    /// The free space at the left and at the right of the photos.
+    static let margin: CGFloat = 16
     static let widthKey = "looseWidth"
-    static let defaultWidth: Double = 320
+    static let defaultWidth: Double = 340
     /// The widths that a drag of the edge can give. One photo of the largest size fits at the smallest width.
     static let widths: ClosedRange<Double> = 228...560
-    /// The side of a photo in the side bar. A pinch over the side bar changes it. The time line has its own size.
+    /// The height of a photo in the side bar. A pinch over the side bar changes it. The time line has its own size.
     @AppStorage(LooseSidebar.sizeKey) private var photoSize: Double = LooseSidebar.defaultSize
 
-    static let sizeKey = "looseThumbSize"
-    static let defaultSize: Double = 64
+    static let sizeKey = "looseHeight"
+    static let defaultSize: Double = 76
     /// The sizes that a pinch over the side bar can give. Two photos of the largest size fit in a row at a large width.
     static let sizes: ClosedRange<Double> = 40...200
 
@@ -41,8 +44,9 @@ struct LooseSidebar: View {
                 strip(count)
             }
         }
-        .background(Color.primary.opacity(ui.dragging.isHighlighted("loose") ? 0.1 : 0.03))
-        .overlay(alignment: .leading) { Divider() }
+        .background(Color.primary.opacity(ui.dragging.isHighlighted("loose") ? 0.07 : 0))
+        .background(Color.looseBar)
+        .overlay(alignment: .leading) { Rectangle().fill(Color.edge).frame(width: 1) }
         // A photo of an album that comes on the side bar becomes a loose photo. A decade strip takes a drop to its place itself.
         .onDrop(of: [.plainText], delegate: PhotoDrop(ui: ui, key: "loose") { group in
             store.removeFromAlbum(group)
@@ -51,26 +55,30 @@ struct LooseSidebar: View {
 
     var panel: some View {
         let sections = ui.looseSections()
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: headerGap) {
             header
+                .padding(.horizontal, Self.margin)
                 .frame(height: headerHeight)
                 .windowHandle()
-                // The line continues the line below the header of the time line.
-                .overlay(alignment: .bottom) { Divider().padding(.horizontal, -14).offset(y: 1) }
             ScrollViewReader { scroll in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(sections) { section in
-                            Text(verbatim: "\(section.title) (\(section.photos.count))")
-                                .font(.scaled(15, .semibold, scale))
-                                .padding(.top, 8)
-                            PhotoStrip(photos: section.photos, place: loosePlace, decade: section.decade, store: store, ui: ui,
-                                       images: images, size: photoSize, isOpen: true, inset: 4, inSidebar: true)
+                            if section.blackAndWhite == nil {
+                                DecadeHeader(title: section.title, trailing: Self.margin)
+                            } else {
+                                Text(verbatim: section.title).font(.scaled(15, .semibold, scale)).padding(.top, AlbumRow.top)
+                            }
+                            PhotoStrip(photos: section.photos, place: loosePlace, section: section, store: store, ui: ui,
+                                       images: images, size: photoSize, inset: AlbumRow.band, inSidebar: true)
                         }
                         if sections.isEmpty {
-                            Text("Ei irtokuvia").foregroundStyle(.secondary).padding(.top, 8)
+                            Text("Ei irtokuvia").foregroundStyle(.secondary).padding(.top, AlbumRow.top)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, TimelineView.top)
+                    .padding(.horizontal, Self.margin)
                     .padding(.bottom, 24)
                     .coordinateSpace(.named(contentSpace))
                     // A pinch over the side bar scrolls the side bar directly, as a pinch over the page scrolls the page.
@@ -85,10 +93,7 @@ struct LooseSidebar: View {
                 .onDisappear { ui.frames.sidebar = .zero }
             }
         }
-        .padding(.horizontal, 14)
         .frame(width: Self.widths.clamp(width))
-        // Only the open side bar has a shadow. The narrow strip has none.
-        .overlay(alignment: .leading) { SidebarShadow() }
         .overlay(alignment: .leading) { edge }
         .transition(.move(edge: .trailing))
     }
@@ -97,19 +102,22 @@ struct LooseSidebar: View {
     /// The menu is also the title: its first choice tells the name of the side bar and the count of the photos.
     var header: some View {
         HStack(spacing: 12) {
-            Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
-                let all = LooseFilter.all(store.sorting)
-                Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)
-                ForEach(ui.looseFilter.groups(store.sorting)) { group in
-                    Section(group.title) {
-                        ForEach(group.choices) { c in
-                            Text(verbatim: "\(c.title) (\(c.count))").tag(c.id)
+            let decade = ui.choice.decade
+            let all = LooseFilter.all(store.sorting, decade: decade)
+            let groups = ui.looseFilter.groups(store.sorting, decade: decade)
+            let now = groups.flatMap(\.choices).first { $0.id == ui.looseFilter.selection } ?? all
+            PillMenu(title: "\(now.title) (\(now.count))") {
+                Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
+                    Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)
+                    ForEach(groups) { group in
+                        Section(group.title) {
+                            ForEach(group.choices) { c in
+                                Text(verbatim: "\(c.title) (\(c.count))").tag(c.id)
+                            }
                         }
                     }
                 }
             }
-            .labelsHidden()
-            .controlSize(.large)
             .help("Näytä irtokuvat")
             Spacer(minLength: 0)
             LooseSidebarButton(ui: ui)
@@ -159,27 +167,6 @@ struct LooseSidebar: View {
     static func toggle(_ ui: TimelineState, _ open: Binding<Bool>) {
         ui.endSearch()
         withAnimation(.snappy(duration: 0.3)) { open.wrappedValue.toggle() }
-    }
-}
-
-/// The shadow of the side bar on the albums, not on the header. It is a gradient at the left of the side bar, not a shadow of the view:
-/// a shadow of the view makes the side bar draw again as a picture while its photos scroll.
-struct SidebarShadow: View {
-    static let width: CGFloat = 28
-
-    var body: some View {
-        LinearGradient(stops: [
-            .init(color: .black.opacity(0.18), location: 0),
-            .init(color: .black.opacity(0.1), location: 0.25),
-            .init(color: .black.opacity(0.045), location: 0.55),
-            .init(color: .black.opacity(0.012), location: 0.8),
-            .init(color: .black.opacity(0), location: 1),
-        ], startPoint: .trailing, endPoint: .leading)
-        .frame(width: Self.width)
-        // The shadow starts below the header of the time line and its line.
-        .padding(.top, headerHeight + 1)
-        .offset(x: -Self.width)
-        .allowsHitTesting(false)
     }
 }
 

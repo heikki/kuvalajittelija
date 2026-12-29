@@ -1,19 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// The native view of the sorting: a time line by decades and years.
+/// The native view of the sorting: the decades at the left, the albums in the middle, the loose photos at the right.
 struct TimelineView: View {
     let model: AppModel
     let store: Store
     let images: PhotoImages
-    @AppStorage("thumbSize") private var thumbSize: Double = 64
+    @AppStorage(TimelineView.sizeKey) private var thumbSize: Double = 128
     @AppStorage(LooseSidebar.sizeKey) private var looseSize: Double = LooseSidebar.defaultSize
     @AppStorage("textScale") private var textScale: Double = 1
-    /// The free space at the left and at the right of the page.
-    static let margin: CGFloat = 24
+    /// The height of a small photo of the page.
+    static let sizeKey = "photoHeight"
+    /// The free space at the left, at the right and at the top of the page.
+    static let leading: CGFloat = 28, margin: CGFloat = 24, top: CGFloat = 5
     @State private var ui: TimelineState
     @State private var headers = DecadePositions()
-    @State private var end = PageEnd()
 
     init(model: AppModel) {
         self.model = model
@@ -37,46 +38,46 @@ struct TimelineView: View {
     }
 
     var body: some View {
-        let timeline = ui.timeline()
+        let timeline = ui.timeline(), titles = ui.choice.showsTitles
         ScrollViewReader { scroll in
-        // The time line of the albums on the left, the loose photos in the side bar on the right.
+        // The decades on the left, the albums in the middle, the loose photos on the right.
         // Each has its header at the top of the window.
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
+            DecadeRail(model: model, store: store, ui: ui)
+            VStack(spacing: headerGap) {
                 TimelineHeader(model: model, ui: ui)
-                Divider()
                 // A plain VStack, not a lazy one: the page knows its full height at once, so the scroll bar keeps its size.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(timeline) { decade in
-                            DecadeHeader(title: decade.title)
-                                // Only a title near the top of the page is of interest. Other places are limited,
-                                // so that most titles do not change their value while the page scrolls.
-                                .onGeometryChange(for: CGFloat.self) { min(max($0.frame(in: .scrollView).minY, -1), 400) } action: { y in
-                                    headers.top[decade.decade] = y
-                                }
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                                    if headers.height != h { headers.height = h }
-                                }
-                                // A decade that the filter hides has no title on the page. Its old place must not choose the sticky title.
-                                .onDisappear { headers.top[decade.decade] = nil }
-                            ForEach(decade.years) { row in
-                                YearRowView(row: row, store: store, ui: ui, images: images, size: thumbSize, headers: headers)
+                            if titles {
+                                DecadeHeader(title: decade.title, trailing: Self.margin)
+                                    // Only a title near the top of the page is of interest. Other places are limited,
+                                    // so that most titles do not change their value while the page scrolls.
+                                    .onGeometryChange(for: CGFloat.self) { min(max($0.frame(in: .scrollView).minY, -1), 400) } action: { y in
+                                        headers.top[decade.decade] = y
+                                    }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                                        if headers.height != h { headers.height = h }
+                                    }
+                                    // A title that goes away must not choose the sticky title with its old place.
+                                    .onDisappear { headers.top[decade.decade] = nil }
+                            }
+                            ForEach(decade.years.flatMap(\.albums)) { album in
+                                AlbumRow(album: album, store: store, ui: ui, images: images, size: thumbSize)
+                                    .id(album.key)
                             }
                         }
                     }
-                    .overlay { NameColumnHandle(column: ui.names) { ui.contentMoved() } }
-                    .padding(.horizontal, Self.margin)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, Self.top)
+                    .padding(.leading, Self.leading)
+                    .padding(.trailing, Self.margin)
                     // The pinch scrolls the page directly, without a state of the view. A state would make the whole page again on each frame.
                     .background {
                         ScrollViewAccess { ui.pinch.page = $0 }
                     }
                     .padding(.bottom, 60)
-                    // Only the last part of the page is of interest, so the value does not change on each scroll.
-                    .onGeometryChange(for: CGFloat.self) { page in
-                        guard let shown = page.bounds(of: .scrollView) else { return 0 }
-                        return min(max(page.size.height - shown.maxY, 0), PageFade.height)
-                    } action: { end.below = $0 }
                     // The small photos and the rows measure their places in the content. Only the content itself follows the scroll.
                     .coordinateSpace(.named(contentSpace))
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(timelineSpace)).origin } action: { o in
@@ -94,11 +95,12 @@ struct TimelineView: View {
                     if PerfProbe.on { PerfProbe.frames = ui.frames; PerfProbe.drift = { [ui] in ui.pinch.drift() } }
                 }
                 // The title of the decade at the top of the page stays in view.
-                .overlay(alignment: .top) { StickyDecade(headers: headers) }
-                .overlay(alignment: .bottom) { PageFade(end: end) }
-                // Show a new album. Its name is in edit.
-                .onChange(of: ui.openAlbum) { _, key in
-                    if let key, ui.edit == .name(key) { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(key, anchor: .center) } }
+                .overlay(alignment: .top) { if titles { StickyDecade(headers: headers) } }
+                .overlay { if timeline.allSatisfy(\.years.isEmpty) { EmptyPage(store: store, ui: ui) } }
+                // Another decade starts at its top. A new album or a joined album then comes into view.
+                .onChange(of: ui.choice.decade) { ui.pinch.page()?.scrollAtOnce(y: 0) }
+                .onChange(of: ui.revealed) { _, r in
+                    if let r { withAnimation(.snappy(duration: 0.3)) { scroll.scrollTo(r.album, anchor: .center) } }
                 }
             }
             LooseSidebar(store: store, ui: ui, images: images)
@@ -149,7 +151,7 @@ struct TimelineView: View {
 @Observable
 final class DecadePositions {
     var top: [Int: CGFloat] = [:]
-    /// The height of a decade title. The years stick below the sticky title.
+    /// The height of a decade title.
     var height: CGFloat = 60
 
     /// The last decade whose title is above the top of the page.
@@ -159,30 +161,45 @@ final class DecadePositions {
     var nextTop: CGFloat? { top.values.filter { $0 >= 0 }.min() }
 }
 
-/// The part of the page below the window, up to the height of the fade. Only the fade reads it.
-@Observable
-final class PageEnd {
-    var below: CGFloat = 0
-}
-
-/// The bottom of the page gets darker. The fade goes away at the end of the page, so that the last albums are clear.
-struct PageFade: View {
-    nonisolated static let height: CGFloat = 280
-    let end: PageEnd
+/// The text of a page with no albums. It tells why, and its button shows more.
+struct EmptyPage: View {
+    let store: Store
+    let ui: TimelineState
 
     var body: some View {
-        LinearGradient(stops: [
-            .init(color: .black.opacity(0.36), location: 0),
-            .init(color: .black.opacity(0.32), location: 0.14),
-            .init(color: .black.opacity(0.26), location: 0.30),
-            .init(color: .black.opacity(0.18), location: 0.47),
-            .init(color: .black.opacity(0.1), location: 0.64),
-            .init(color: .black.opacity(0.04), location: 0.82),
-            .init(color: .black.opacity(0), location: 1),
-        ], startPoint: .bottom, endPoint: .top)
-        .frame(height: Self.height)
-        .opacity(end.below / Self.height)
-        .allowsHitTesting(false)
+        let filter = ui.filter, elsewhere = ui.matches().reduce(0) { $0 + $1.years.reduce(0) { $0 + $1.albums.count } }
+        let topic = AlbumFilter.topics.first { $0.pattern == filter.topic }?.title ?? ""
+        // An empty project has nothing to look for.
+        if filter.isOn || ui.choice.decade != nil {
+            VStack(spacing: 8) {
+                Text(filter.query.isEmpty ? "Ei albumeja" : "Ei osumia haulla ”\(filter.text)”").font(.title3.bold())
+                Group {
+                    if !filter.isOn {
+                        Text("Tällä vuosikymmenellä on vain irtokuvia.")
+                    } else if ui.choice.decade != nil, elsewhere > 0 {
+                        Text(verbatim: "Muilta vuosikymmeniltä löytyy \(elsewhere).")
+                    } else if !filter.topic.isEmpty, !filter.query.isEmpty {
+                        Text(verbatim: "Haku koskee nyt vain aihetta \(topic).")
+                    } else {
+                        Text("Haku etsii albumin nimestä ja vuodesta.")
+                    }
+                }
+                .foregroundStyle(.secondary)
+                Group {
+                    if !filter.isOn || (ui.choice.decade != nil && elsewhere > 0) {
+                        Button("Näytä kaikki vuodet") { ui.choose(nil) }
+                    } else if !filter.topic.isEmpty, !filter.query.isEmpty {
+                        Button("Hae kaikista aiheista") { ui.filter.topic = "" }
+                    } else {
+                        Button("Tyhjennä haku") { ui.filter = AlbumFilter() }
+                    }
+                }
+                .controlSize(.large)
+                .padding(.top, 6)
+            }
+            .multilineTextAlignment(.center)
+            .padding(24)
+        }
     }
 }
 
@@ -195,9 +212,10 @@ struct StickyDecade: View {
         if let d = headers.current {
             // The next title is in the page, below this copy. The copy ends where the next title starts, so the next title seems to cover it.
             let end = headers.nextTop.flatMap { $0 < headers.height ? $0 : nil }
-            DecadeHeader(title: decadeTitle(d))
+            DecadeHeader(title: decadeTitle(d), trailing: TimelineView.margin)
                 // The photos go to the right edge of the page, so the background of the title does too.
-                .padding(.horizontal, TimelineView.margin)
+                .padding(.leading, TimelineView.leading)
+                .padding(.trailing, TimelineView.margin)
                 .background(Color.page)
                 .frame(height: end, alignment: .top)
                 .clipped()
@@ -207,89 +225,19 @@ struct StickyDecade: View {
     }
 }
 
-/// The title of a decade. It stays at the top while the decade scrolls.
+/// The title of a decade and a thin line below it. The page and the side bar of the loose photos use the same title.
 struct DecadeHeader: View {
     @Environment(\.textScale) private var scale
     let title: String
+    /// The free space right of the title. The line goes over it to the edge.
+    let trailing: CGFloat
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.scaled(28, .heavy, scale))
-            Rectangle().fill(Color.accentOrange).frame(height: 2)
-                // The line goes to the right edge of the page, as the photos do, so it continues below the side bar.
-                .padding(.trailing, -TimelineView.margin)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.scaled(19, .bold, scale))
+            Rectangle().fill(Color.rule).frame(height: 1).padding(.trailing, -trailing)
         }
-        .padding(.top, 14)
-        .padding(.bottom, 6)
+        .padding(.top, AlbumRow.top)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.page)
-    }
-}
-
-/// One year of the time line: the year, a dot on the line, and the albums of the year.
-struct YearRowView: View {
-    @Environment(\.textScale) private var scale
-    let row: YearRow
-    let store: Store
-    let ui: TimelineState
-    let images: PhotoImages
-    let size: Double
-    let headers: DecadePositions
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            // The year and its dot are in the overlay, so that they can stick at the top while the year scrolls.
-            Color.clear.frame(width: 64 * scale, height: 1)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(row.albums) { album in
-                    AlbumRow(album: album, store: store, ui: ui, images: images, size: size)
-                        .id(album.key)
-                    Divider()
-                        // The line continues below the side bar, as the line of the decade does.
-                        .padding(.trailing, -TimelineView.margin)
-                }
-            }
-        }
-        .padding(.leading, 12)
-        .overlay(alignment: .topLeading) { StickyYear(year: row.year, headers: headers) }
-        .background(alignment: .leading) {
-            Rectangle().fill(.separator).frame(width: 3).offset(x: -1.5)
-        }
-        .padding(.leading, 20)
-    }
-}
-
-/// The year of a year row and its dot on the line. They stay below the sticky decade title until the end of the year row.
-/// Only this view follows the scroll, so the albums of the year do not draw again.
-struct StickyYear: View {
-    @Environment(\.textScale) private var scale
-    let year: Int
-    let headers: DecadePositions
-    /// The move of the year down from the top of the year row.
-    @State private var y: CGFloat = 0
-
-    var body: some View {
-        // The height of the label: the top padding + the line.
-        let label = 12 + 30 * scale
-        let top = headers.height
-        Color.clear
-            // The measure gives the move itself. Thus the view changes only while the year sticks, not on each scroll of the page.
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                let row = proxy.frame(in: .scrollView)
-                return max(0, min(top - row.minY, row.height - label))
-            } action: { y = $0 }
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    // The dot is on the middle of the first line of the year: the top padding + half the line height.
-                    Circle().fill(Color.accentOrange).frame(width: 15, height: 15).offset(x: -7.5, y: 12 + 12 * scale - 7.5)
-                    Text(String(year))
-                        .font(.scaled(20, .heavy, scale))
-                        .monospacedDigit()
-                        .padding(.top, 12)
-                        .offset(x: 12)
-                }
-                .offset(y: y)
-            }
-            .allowsHitTesting(false)
     }
 }

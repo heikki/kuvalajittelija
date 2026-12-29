@@ -20,7 +20,8 @@ enum PerfProbe {
     /// True when the pinch of the measure is over the side bar of the loose photos. KL_PERF_SIDEBAR=1 sets it.
     static let sidebar = ProcessInfo.processInfo.environment["KL_PERF_SIDEBAR"] != nil
     /// The key of the stored size that the pinch of the measure changes.
-    static var sizeKey: String { sidebar ? "looseThumbSize" : "thumbSize" }
+    static var defaultSize: Double { sidebar ? LooseSidebar.defaultSize : 128 }
+    static var sizeKey: String { sidebar ? LooseSidebar.sizeKey : TimelineView.sizeKey }
 }
 
 extension View {
@@ -94,7 +95,7 @@ final class NativePerf: NSObject {
     }
 
     func start() {
-        // The page is the scroll view with the highest content. The strips are scroll views too.
+        // The page is the scroll view with the highest content. The side bars are scroll views too.
         var best: NSScrollView?
         func walk(_ v: NSView) {
             if let s = v as? NSScrollView, (s.documentView?.frame.height ?? 0) > (best?.documentView?.frame.height ?? 0) { best = s }
@@ -157,105 +158,35 @@ final class NativePerf: NSObject {
                 scroll.reflectScrolledClipView(clip)
                 return
             }
-            if stats[3].times.count == 2 { prepareStrips(); return }
+            if stats[3].times.count == 2 { preparePinch(); return }
             if stats[3].times.count == 3 { return }
             if pinchStart == 0 { pinchStart = now }
             var t = now - pinchStart
             if pinchRounds > 1, t >= 2 { pinchRounds -= 1; pinchStart = now; t = 0 }
-            if t >= 2 { measureStrips() }
             // The last frame of the pinch has the stored size again. Thus the end of the pinch shows only the jump of the last layout.
-            if t >= 2, !pinchBack { pinchBack = true; PerfProbe.pinch.send(UserDefaults.standard.object(forKey: PerfProbe.sizeKey) as? Double ?? 64); return }
+            if t >= 2, !pinchBack { pinchBack = true; PerfProbe.pinch.send(UserDefaults.standard.object(forKey: PerfProbe.sizeKey) as? Double ?? PerfProbe.defaultSize); return }
             if t >= 2 { PerfProbe.pinch.send(nil); phase = 4; return }
             let f = t < 1 ? t : 2 - t
-            measureStrips()
             // The pinch starts at the stored size, so that its first frame does not jump. KL_PERF_TO sets the other size.
             // KL_PERF_FROM starts at another size. Then the first frame jumps, and the end of the pinch jumps back.
-            let base = Double(ProcessInfo.processInfo.environment["KL_PERF_FROM"] ?? "") ?? UserDefaults.standard.object(forKey: PerfProbe.sizeKey) as? Double ?? 64
+            let base = Double(ProcessInfo.processInfo.environment["KL_PERF_FROM"] ?? "") ?? UserDefaults.standard.object(forKey: PerfProbe.sizeKey) as? Double ?? PerfProbe.defaultSize
             let to = Double(ProcessInfo.processInfo.environment["KL_PERF_TO"] ?? "") ?? (base < 110 ? 140 : 64)
             PerfProbe.pinch.send(base + (to - base) * f)
-            if watches.isEmpty { measureStrips() }
         case 4:
             // The new layout at the end of the pinch.
             stats[4].times.append(dt)
             if let d = PerfProbe.drift?() { maxDrift = max(maxDrift, abs(d)) }
-            measureStrips()
             if now - pinchStart >= 2.5 { finish() }
         default: break
         }
     }
 
-    /// The visible strips during the pinch: the photo at the visible left edge at the start, and the measures.
-    struct StripWatch {
-        let strip: StripFrame
-        let photo: String
-        let unit: CGFloat
-        let start: String
-        var worst: CGFloat = 0
-        var clamped = 0
-        var frames = 0
-        var lastX: CGFloat?
-        var endShift: CGFloat = 0
-    }
-    var watches: [StripWatch] = []
-    var focusX: CGFloat = 0
-
-    /// Sets the pinch point and the scroll of the visible strips before the pinch.
-    /// KL_PERF_X is the place of the pinch point as a part of the page width (default 0.5).
-    /// KL_PERF_STRIPS=1 scrolls the scrollable strips in turn to the start, the middle and the end.
-    func prepareStrips() {
+    /// Sets the pinch point before the pinch. KL_PERF_X is its place as a part of the page width (default 0.5).
+    func preparePinch() {
         guard let frames = PerfProbe.frames else { return }
         let fx = Double(ProcessInfo.processInfo.environment["KL_PERF_X"] ?? "") ?? 0.5
-        focusX = frames.page.minX + fx * frames.page.width
-        frames.pointer = CGPoint(x: focusX, y: frames.page.midY)
+        frames.pointer = CGPoint(x: frames.page.minX + fx * frames.page.width, y: frames.page.midY)
         if PerfProbe.sidebar { frames.pointer = CGPoint(x: frames.sidebar.midX, y: frames.sidebar.midY) }
-        guard ProcessInfo.processInfo.environment["KL_PERF_STRIPS"] != nil else { return }
-        var seen = Set<ObjectIdentifier>()
-        var i = 0
-        for s in frames.visibleStrips where s.maxOffset > 0 && seen.insert(ObjectIdentifier(s)).inserted {
-            s.scrollTo([0, s.maxOffset / 2, s.maxOffset][i % 3], nil)
-            i += 1
-        }
-    }
-
-    /// Measures the distance of the photo at the visible left edge from the left edge in each visible strip.
-    /// A strip at the start or the end of its scroll cannot keep the photo in place. The measure counts these frames apart.
-    func measureStrips() {
-        guard let frames = PerfProbe.frames else { return }
-        if watches.isEmpty {
-            for s in frames.visibleStrips {
-                // The photo at the visible left edge, or the nearest photo.
-                var near: (photo: String, place: CGRect, d: CGFloat)?
-                for (photo, place) in s.places {
-                    let d = max(place.minX - s.offset, 0, s.offset - place.maxX)
-                    if d < near?.d ?? .infinity { near = (photo, place, d) }
-                }
-                guard let n = near, frames.frame(n.photo) != nil else { continue }
-                let at = s.contentWidth <= frames.toTimeline(s.rect).width + 0.5 ? "fits" : s.offset < 0.5 ? "start" : s.offset > s.maxOffset - 0.5 ? "end" : "middle"
-                watches.append(StripWatch(strip: s, photo: n.photo, unit: (s.offset - n.place.minX) / max(n.place.width, 1), start: at))
-            }
-            return
-        }
-        for i in watches.indices {
-            let w = watches[i]
-            guard let r = frames.frame(w.photo) else { continue }
-            let x = r.minX + w.unit * r.width
-            let s = w.strip
-            if phase == 4 {
-                if let l = w.lastX { watches[i].endShift = max(w.endShift, abs(x - l)) }
-                continue
-            }
-            watches[i].lastX = x
-            watches[i].frames += 1
-            if s.offset < 0.5 || s.offset > s.maxOffset - 0.5 { watches[i].clamped += 1; continue }
-            watches[i].worst = max(w.worst, abs(x - frames.toTimeline(s.rect).minX))
-        }
-    }
-
-    func stripReport() -> String {
-        watches.map { w in
-            String(format: "strip y %.0f, %d photos, start %@: drift %.1f pt in %d free frames, %d frames at an end, end shift %.1f pt, offset %.0f of %.0f\n",
-                   w.strip.rect.minY, w.strip.places.count, w.start, w.worst, w.frames - w.clamped, w.clamped, w.endShift, w.strip.offset, w.strip.maxOffset)
-        }.joined()
     }
 
     /// Picks the visible small photos for the zoom, from the top left.
@@ -278,7 +209,6 @@ final class NativePerf: NSObject {
              + stats[0].report("scroll down") + stats[1].report("scroll up") + stats[2].report("zoom") + stats[3].report("pinch") + stats[4].report("pinch end")
              + busy[0].report("work down") + busy[1].report("work up") + busy[2].report("work zoom") + busy[3].report("work pinch") + busy[4].report("work pinch end")
              + String(format: "pinch anchor drift: worst %.1f pt\n", maxDrift)
-             + stripReport()
              + "photos access \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue)\n")
     }
 }

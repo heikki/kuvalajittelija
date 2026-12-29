@@ -2,10 +2,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One album: the name and the year on the left, the photos on the right.
-/// A closed album shows its photos in one row that scrolls. An open album shows all its photos in rows.
-/// The whole row acts the same in both states: a double click opens or closes the album, and a drag moves it.
-/// A photo has its own click and drag.
+/// One album: the name and the year above, and all photos in rows below them.
+/// A drag from any place that is not a photo moves the album. A photo has its own click and drag.
 /// The menu of the album puts the name or the year in edit.
 struct AlbumRow: View {
     @Environment(\.textScale) private var scale
@@ -15,63 +13,50 @@ struct AlbumRow: View {
     let images: PhotoImages
     let size: Double
 
-    /// The free space at the left and at the right of the row.
-    static let padding: CGFloat = 12
-
-    /// The left edge of the strip in the row. A drop left of it puts the photo first.
-    @State private var stripX: CGFloat = 200
-
-    var isOpen: Bool { ui.openAlbum == album.key }
+    /// The free band above the name, and the band above and below the photos.
+    static let top: CGFloat = 13, band: CGFloat = 9
 
     var body: some View {
         let sorting = store.sorting
-        HStack(alignment: .top, spacing: NameColumn.gap) {
-            VStack(alignment: .leading, spacing: 2) {
-                InlineEdit(edit: .name(album.key), ui: ui, placeholder: "Albumin nimi",
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                InlineEdit(edit: .name(album.key), ui: ui, placeholder: "Albumin nimi", width: 320,
                            text: { sorting.name(of: album.key) },
                            save: { store.rename(album: album.key, to: $0) }) {
-                    // A long name goes on more lines. Without this, the row can cut it.
-                    Text(sorting.name(of: album.key)).fixedSize(horizontal: false, vertical: true)
+                    Text(highlighted(sorting.name(of: album.key))).fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.scaled(14, .semibold, scale))
-                year.font(.scaled(14, .regular, scale))
+                .font(.scaled(15, .semibold, scale))
+                year.font(.scaled(13, .regular, scale))
             }
-            .modifier(NameColumnWidth(column: ui.names))
-            .padding(.vertical, 12)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { ui.frames.names[album.key] = $0 }
-            PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, isOpen: isOpen,
-                       bleed: Self.padding + TimelineView.margin)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(albumRowSpace)).minX } action: { stripX = $0 }
-        }
-        // The padding is the same in both states, so that the text and the photos stay in place.
-        // The strip has the vertical padding inside its drop target, so the bands above and below the photos act as the strip.
-        .padding(.horizontal, Self.padding)
-        // The background changes quickly, also when the album opens with a slower animation.
-        .background {
-            Rectangle().fill(isOpen ? Color.primary.opacity(0.05) : .clear)
-                .animation(.easeOut(duration: 0.12), value: isOpen)
-        }
-        .overlay(alignment: .leading) {
-            if isOpen { Rectangle().fill(.primary).frame(width: 3) }
+            .padding(.top, Self.top)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            PhotoStrip(photos: album.photos, place: album.key, store: store, ui: ui, images: images, size: size, inset: Self.band)
         }
         // An album that would join this album shows a faint frame around it.
         .overlay {
             if ui.dragging.isHighlighted("merge:" + album.key) {
                 RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                    .padding(.horizontal, -10)
             }
         }
         .opacity(ui.dragging.liftedAlbum == album.key ? 0.4 : 1)
         .contentShape(Rectangle())
-        // A double click opens or closes the album. A double click in an edit of the name or the year, or one that ends the edit, does not.
-        // The gesture is a single tap that reads the click count. A gesture for two taps makes each click on a photo wait for a second click.
-        .onTapGesture { if NSApp.currentEvent?.clickCount == 2, !FieldEdit.blocksTap { ui.toggle(album: album.key) } }
-        // A drag from any place that is not a photo moves the album. An album that comes on another album joins it.
+        // An album that comes on another album joins it.
         .albumDrag(album.key, photos: album.photos, store: store, ui: ui, images: images)
-        // A photo that comes on the edge of the album goes to its start (the side of the name) or to its end.
-        .coordinateSpace(.named(albumRowSpace))
-        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, store: store, album: album, stripX: stripX))
+        .onDrop(of: [.plainText], delegate: EdgeDrop(ui: ui, store: store, album: album))
         .contextMenu { AlbumMenu(key: album.key, store: store, ui: ui) }
+    }
+
+    /// The text with a mark on the part that the search found.
+    private func highlighted(_ text: String) -> AttributedString {
+        var s = AttributedString(text)
+        let q = ui.filter.query
+        if !q.isEmpty, let r = s.range(of: q, options: .caseInsensitive) {
+            s[r].backgroundColor = .active
+            s[r].foregroundColor = .activeText
+        }
+        return s
     }
 
     private var year: some View {
@@ -79,11 +64,15 @@ struct AlbumRow: View {
         // The year is for example "24.6.1976" or "n. 1977". A text with no possible year gives a beep.
         return InlineEdit(edit: .year(album.key), ui: ui, placeholder: "24.6.1976 tai n. 1977", width: 150,
                           text: { store.state.albums[album.key]?.userYearText ?? "" },
-                          save: { if !store.setYear(album: album.key, from: $0) { NSSound.beep() } }) {
+                          save: {
+            guard store.setYear(album: album.key, from: $0) else { NSSound.beep(); return }
+            // The new year can move the album to another place of the page, or to another decade.
+            ui.reveal(album.key)
+        }) {
             let year = sorting.yearLabel(of: album.key, photos: album.photos)
-            Text(year.isEstimate ? "arvio " + year.text : year.text)
+            Text(highlighted(year.isEstimate ? "arvio " + year.text : year.text))
+                .italic(year.isEstimate)
                 .foregroundStyle(.secondary)
-                .opacity(year.isEstimate ? 0.6 : 1)
         }
     }
 }
@@ -158,14 +147,8 @@ extension View {
     }
 }
 
-/// The state of the edit of an album name or year.
+/// The caret of an edit of an album name or year.
 enum FieldEdit {
-    static var active = false
-    static var ended = Date.distantPast
-
-    /// True while a double click must not open or close an album: during an edit, and just after a click ends an edit.
-    static var blocksTap: Bool { active || Date().timeIntervalSince(ended) < 0.4 }
-
     /// Puts the caret of the field in edit at the end of the text.
     /// The field editor exists only after the field gets the focus, so the step waits a moment.
     static func placeCaretAtEnd() {
@@ -193,13 +176,10 @@ private struct OutsideClick: ViewModifier {
                     if !inside { end() }
                     return event
                 }
-                FieldEdit.active = true
             }
             .onDisappear {
                 if let m = monitor { NSEvent.removeMonitor(m) }
                 monitor = nil
-                FieldEdit.active = false
-                FieldEdit.ended = Date()
             }
     }
 }

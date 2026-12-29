@@ -5,7 +5,6 @@ import SwiftUI
 /// SwiftUI asks the layout from outside the main actor. It runs the layout on the main thread.
 nonisolated struct FlowLayout: Layout {
     var spacing: CGFloat = StripArrangement.gap
-    var oneRow = false
     /// The scale of the photos during a pinch. Each view gets its ideal size times the scale.
     var scale: CGFloat = 1
     /// The size of a small photo without the scale.
@@ -33,7 +32,9 @@ nonisolated struct FlowLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        arrange(width: oneRow ? .infinity : proposal.width ?? .infinity, &cache).size
+        // A strip is at least as high as a small photo, also an album with only very wide photos.
+        let size = arrange(width: proposal.width ?? .infinity, &cache).size
+        return CGSize(width: size.width, height: max(size.height, side * scale))
     }
 
     /// The strip has no alignment guides of its own. Without this, SwiftUI places all photos to find them.
@@ -41,17 +42,20 @@ nonisolated struct FlowLayout: Layout {
     func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let a = arrange(width: oneRow ? .infinity : bounds.width, &cache)
+        let a = arrange(width: proposal.width ?? bounds.width, &cache)
         var places: [String: CGRect] = [:]
         var slot: CGRect?
         var order: [String?] = []
-        for (i, frame) in a.frames.enumerated() {
+        let free = max(0, (side * scale - a.size.height) / 2)
+        for (i, arranged) in a.frames.enumerated() {
+            // The places are in the strip. The bounds can start at any point, because the parent has its own space.
+            let frame = arranged.offsetBy(dx: 0, dy: free)
             subviews[i].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                               proposal: ProposedViewSize(frame.size))
             let photo = subviews[i][PhotoKey.self]
             order.append(photo)
-            if let photo { places[photo] = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
-            if subviews[i][SlotKey.self] { slot = frame.offsetBy(dx: bounds.minX, dy: bounds.minY) }
+            if let photo { places[photo] = frame }
+            if subviews[i][SlotKey.self] { slot = frame }
         }
         guard let strip else { return }
         MainActor.assumeIsolated {
@@ -60,7 +64,7 @@ nonisolated struct FlowLayout: Layout {
             strip.order = order
             strip.sizes = cache.sizes
             // The bounds are only as wide as the widest row. The next layout gets the proposed width.
-            strip.rowWidth = oneRow ? .infinity : proposal.width ?? bounds.width
+            strip.rowWidth = proposal.width ?? bounds.width
             strip.side = side
             if let frames { for photo in places.keys where frames.strips[photo] !== strip { frames.strips[photo] = strip } }
         }

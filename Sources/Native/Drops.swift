@@ -2,15 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-nonisolated let albumRowSpace = "albumRow"
-
-/// The drop target of an album row outside its strip. Left of the strip, the photo goes first. Right of it, the photo goes last.
+/// The drop target of the name of an album, above its strip. The photo goes first in the album.
 /// A dragged album that comes on the row joins the album of the row.
 struct EdgeDrop: DropDelegate {
     let ui: TimelineState
     let store: Store
     let album: Album
-    let stripX: CGFloat
 
     /// The dragged album, when this row takes it.
     var albumDrag: String? {
@@ -42,17 +39,16 @@ struct EdgeDrop: DropDelegate {
         }
         guard ui.dragging.photo != nil else { return false }
         let group = ui.dragging.group
-        let atStart = info.location.x < stripX
         ui.dragging.endDrag()
         withoutAnimation {
-            store.put(group, in: .album(album.key), order: GroupMove.order(album.photos, group: group, atStart: atStart))
+            store.put(group, in: .album(album.key), order: GroupMove.order(album.photos, group: group, atStart: true))
         }
         return true
     }
 
     func update(_ info: DropInfo) {
         guard ui.dragging.photo != nil else { return }
-        ui.dragging.set(edge: DropEdge(album: album.key, atStart: info.location.x < stripX))
+        ui.dragging.set(edge: DropEdge(album: album.key, atStart: true))
     }
 }
 
@@ -114,7 +110,7 @@ struct ReorderDrop: DropDelegate {
     }
 
     func validateDrop(info: DropInfo) -> Bool {
-        (strip.ui.dragging.photo != nil || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
+        (strip.ui.dragging.photo.map(strip.takes) ?? false || albumDrag != nil) && info.hasItemsConforming(to: [.plainText])
     }
 
     func dropEntered(info: DropInfo) {
