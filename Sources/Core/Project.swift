@@ -22,10 +22,16 @@ nonisolated final class Project: @unchecked Sendable {
         return base.appendingPathComponent("Kuvalajittelija", isDirectory: true)
     }
 
+    /// The folder of a test, or nil for the real project.
+    static var testFolder: String? {
+        ProcessInfo.processInfo.environment["KL_PROJECT"] ?? Bundle.main.object(forInfoDictionaryKey: "KLProject") as? String
+    }
+
     /// The one project of this version. A later version can keep many projects.
     /// KL_PROJECT=<folder> uses another folder. Use it for tests with a copy of the project.
+    /// The test app that build.sh installs names its own folder in its Info.plist.
     static func current() -> Project {
-        if let path = ProcessInfo.processInfo.environment["KL_PROJECT"] { return Project(folder: URL(fileURLWithPath: path, isDirectory: true)) }
+        if let path = testFolder { return Project(folder: URL(fileURLWithPath: path, isDirectory: true)) }
         return Project(folder: root.appendingPathComponent("projekti", isDirectory: true))
     }
 

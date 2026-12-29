@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-- Build with `./build.sh`. `./build.sh --install` builds the last commit and replaces ~/Applications/Kuvalajittelija.app.
+- Build with `./build.sh`. `./build.sh --install` builds the last commit and replaces ~/Applications/Kuvalajittelija.app. `./build.sh --install-test` installs `Kuvalajittelija testi.app` beside it, with its own settings and a copy of the project. The Photos library is the same.
 - Write comments and commit messages in ASD-STE100 style: one idea per sentence, active voice, imperative commit subject.
 - No real person names in committed files. The project data in ~/Library/Application Support/Kuvalajittelija stays out of git.
 - Test the model with `swift test`. The model in `Sources/Core` has no AppKit or Photos code.

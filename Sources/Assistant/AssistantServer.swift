@@ -20,6 +20,8 @@ final class AssistantServer {
     init(store: Store) { self.store = store }
 
     func start() {
+        // A test must not take the socket from the installed app.
+        guard Project.testFolder == nil else { return }
         let path = Self.socketURL.path
         try? FileManager.default.createDirectory(at: Project.root, withIntermediateDirectories: true)
         unlink(path)

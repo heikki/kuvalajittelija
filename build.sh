@@ -3,20 +3,24 @@
 #   ./build.sh                    Builds build/Kuvalajittelija.app from the files in the folder, also changes that are not committed.
 #   ./build.sh --install          Builds the last commit in a clean copy and replaces ~/Applications/Kuvalajittelija.app.
 #                                 An open Kuvalajittelija keeps running. The new version starts at the next launch.
+#   ./build.sh --install-test     Builds the last commit to ~/Applications/Kuvalajittelija testi.app, beside the installed app.
+#                                 The test app has its own settings and a copy of the project. A later build keeps the copy.
 #   ./build.sh --install --restart  Also closes an open Kuvalajittelija and starts the new version.
 set -euo pipefail
 cd "${0:A:h}"
 ROOT=$PWD
 
-install=0 restart=0
+install=0 restart=0 beside=0
 for arg in "$@"; do
   case $arg in
     --install) install=1 ;;
     --restart) restart=1 ;;
+    --install-test) beside=1 ;;
     *) echo "Unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 if (( restart && !install )); then echo "--restart needs --install" >&2; exit 2; fi
+if (( install && beside )); then echo "Use --install or --install-test" >&2; exit 2; fi
 
 mkdir -p build
 CLEAN=""
@@ -43,7 +47,7 @@ keep_symbols() {
 
 # An install uses only committed files.
 SRC=$ROOT
-if (( install )); then
+if (( install || beside )); then
   CLEAN=$(mktemp -d)
   git archive HEAD | tar -x -C "$CLEAN"
   SRC=$CLEAN
@@ -82,6 +86,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# The test app has its own identifier, name and project folder.
+DATA=~/Library/Application\ Support/Kuvalajittelija
+if (( beside )); then
+  plist=$APP/Contents/Info.plist
+  plutil -replace CFBundleIdentifier -string local.kuvalajittelija.testi "$plist"
+  plutil -replace CFBundleName -string "Kuvalajittelija testi" "$plist"
+  plutil -replace CFBundleDisplayName -string "Kuvalajittelija testi" "$plist"
+  plutil -insert KLProject -string "$DATA-testi/projekti" "$plist"
+fi
+
 # Sign with the local certificate "Kuvalajittelija Local" when the keychain has it.
 # A fixed signature keeps the Photos permission across builds. Without the certificate, use an ad hoc signature.
 if security find-identity -p codesigning | grep -q '"Kuvalajittelija Local"'; then
@@ -101,4 +115,15 @@ if (( install )); then
   else
     echo "Installed to ~/Applications/Kuvalajittelija.app. The new version starts at the next launch."
   fi
+fi
+
+if (( beside )); then
+  TEST=~/Applications/"Kuvalajittelija testi.app"
+  if [[ ! -e "$DATA-testi/projekti" ]]; then
+    mkdir -p "$DATA-testi"
+    cp -R "$DATA/projekti" "$DATA-testi/projekti"
+  fi
+  rm -rf "$TEST"
+  cp -R "$APP" "$TEST"
+  echo "Installed to $TEST"
 fi
