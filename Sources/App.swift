@@ -22,6 +22,7 @@ struct Kuvalajittelija: SwiftUI.App {
         }
         .defaultSize(width: 1280, height: 860)
         .commands { AppCommands(model: model) }
+        Settings { SettingsView() }
     }
 }
 
@@ -41,7 +42,7 @@ struct RootView: View {
         .toolbar { ToolbarItem { Color.clear.frame(width: 1, height: 1) }.sharedBackgroundVisibility(.hidden) }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .frame(minWidth: 860, minHeight: 450)
+        .frame(minWidth: 960, minHeight: 450)
         .sheet(isPresented: Binding(get: { model.importChoice != nil }, set: { if !$0 { model.importChoice = nil } })) {
             ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,
                         onImport: model.finishImport)
@@ -114,6 +115,7 @@ final class AppModel {
     func start() {
         guard !started else { return }
         started = true
+        Look.stored.apply()
         TestMark.markIcon()
         // The task holds the model until the start ends. The handler of the assistant holds it weakly, because the assistant belongs to the model.
         Task { @MainActor [self] in

@@ -10,9 +10,14 @@ struct DecadeRail: View {
     let store: Store
     let ui: TimelineState
 
-    static let width: CGFloat = 196
+    /// The user changes the width with a drag of the right edge. The app keeps it between the starts.
+    @AppStorage("railWidth") private var width: Double = DecadeRail.defaultWidth
+    static let defaultWidth: Double = 248
+    static let widths: ClosedRange<Double> = 180...340
+    /// The free space beside the rows, and in a row beside its text.
+    private static let outside: CGFloat = 14, inside: CGFloat = 14
     /// The space for the longest bar.
-    private static let bar: CGFloat = 128
+    private var bar: CGFloat { Self.widths.clamp(width) - 2 * (Self.outside + Self.inside) - 4 }
 
     private struct Row: Identifiable {
         let decade: Int
@@ -32,7 +37,6 @@ struct DecadeRail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     button(nil, "Kaikki vuodet", on ? rows.reduce(0) { $0 + $1.found } : store.sorting.loose.count, dim: false) { EmptyView() }
-                    Rectangle().fill(Color.rule).frame(height: 1).padding(.horizontal, 12).padding(.vertical, 5)
                     ForEach(rows) { r in
                         button(r.decade, decadeTitle(r.decade), on ? r.found : r.loose, dim: on && r.found == 0) {
                             if !on { bars(r, most) }
@@ -44,9 +48,15 @@ struct DecadeRail: View {
             .scrollIndicators(.never)
             foot
         }
-        .padding(.horizontal, 12)
-        .frame(width: Self.width)
+        .padding(.horizontal, Self.outside)
+        .frame(width: Self.widths.clamp(width))
         .background(Color.rail)
+        .overlay(alignment: .trailing) {
+            WidthEdge(side: .trailing, width: $width, widths: Self.widths, normal: Self.defaultWidth) { ui.contentMoved() }
+                .help("Muuta vuosikymmenten leveyttä vetämällä")
+        }
+        // The edge goes over the page a little.
+        .zIndex(1)
     }
 
     private func rows(filtered: Bool) -> [Row] {
@@ -71,8 +81,8 @@ struct DecadeRail: View {
                 }
                 bars()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, Self.inside)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
             .background {
                 if selected {
@@ -88,7 +98,7 @@ struct DecadeRail: View {
     private func bars(_ r: Row, _ most: Int) -> some View {
         HStack(spacing: 2) {
             ForEach([(r.inAlbums, Color.albumBar), (r.loose, Color.looseBarMark)].filter { $0.0 > 0 }, id: \.1) { n, colour in
-                Capsule().fill(colour).frame(width: max(4, Self.bar * CGFloat(n) / CGFloat(most)), height: 6)
+                Capsule().fill(colour).frame(width: max(4, bar * CGFloat(n) / CGFloat(most)), height: 6)
             }
         }
         .frame(height: 6)
@@ -107,7 +117,7 @@ struct DecadeRail: View {
         }
         .font(.scaled(12, .regular, scale))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Self.inside)
         .padding(.vertical, 14)
     }
 

@@ -19,7 +19,6 @@ struct LooseSidebar: View {
     static let openKey = "looseOpen"
     /// The width of the open side bar. The user changes it with a drag of the left edge. The app keeps it between the starts.
     @AppStorage(LooseSidebar.widthKey) private var width: Double = LooseSidebar.defaultWidth
-    @State private var dragStart: Double?
 
     /// The free space at the left and at the right of the photos.
     static let margin: CGFloat = 16
@@ -94,7 +93,10 @@ struct LooseSidebar: View {
             }
         }
         .frame(width: Self.widths.clamp(width))
-        .overlay(alignment: .leading) { edge }
+        .overlay(alignment: .leading) {
+            WidthEdge(side: .leading, width: $width, widths: Self.widths, normal: Self.defaultWidth) { ui.contentMoved() }
+                .help("Muuta irtokuvien leveyttä vetämällä")
+        }
         .transition(.move(edge: .trailing))
     }
 
@@ -122,26 +124,6 @@ struct LooseSidebar: View {
             Spacer(minLength: 0)
             LooseSidebarButton(ui: ui)
         }
-    }
-
-    /// The left edge of the open side bar. A drag of the edge changes the width. A double click gives the default width.
-    var edge: some View {
-        Color.clear
-            .frame(width: 8)
-            .contentShape(Rectangle())
-            .offset(x: -4)
-            .pointerStyle(.frameResize(position: .leading))
-            // The global space does not move with the edge, so the drag does not shake.
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { g in
-                    let start = dragStart ?? Self.widths.clamp(width)
-                    dragStart = start
-                    width = Self.widths.clamp(start - g.translation.width)
-                    ui.contentMoved()
-                }
-                .onEnded { _ in dragStart = nil })
-            .onTapGesture(count: 2) { width = Self.defaultWidth }
-            .help("Muuta irtokuvien leveyttä vetämällä")
     }
 
     /// The narrow strip at the right edge: the button, the name and the count. A click opens the side bar.
