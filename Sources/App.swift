@@ -61,9 +61,6 @@ struct AppCommands: Commands {
             Button("Tuo albumit Kuvista…") { model.importAlbums() }.keyboardShortcut("i")
             Button("Luo albumit Kuviin…") { model.exportAlbums() }.keyboardShortcut("e")
             Button("Kirjoita päivämäärät Kuviin…") { model.writeDates() }
-            Divider()
-            Button("Näytä projektikansio") { NSWorkspace.shared.open(model.project.folder) }
-            Button("Lue projekti uudelleen") { model.store.reload() }.keyboardShortcut("r")
         }
         // The side bar item of SwiftUI has the same shortcut ⌃⌘S, so the item of the loose photos replaces it.
         CommandGroup(replacing: .sidebar) {
