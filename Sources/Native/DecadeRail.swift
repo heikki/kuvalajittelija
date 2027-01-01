@@ -105,10 +105,11 @@ struct DecadeRail: View {
         .accessibilityHidden(true)
     }
 
-    /// The note of the work that goes on, the names of the bars, and the mark of a test copy.
+    /// The note of the work that goes on, the count of the unwritten dates, the names of the bars, and the mark of a test copy.
     private var foot: some View {
         VStack(alignment: .leading, spacing: 5) {
             if !model.statusText.isEmpty { Text(verbatim: model.statusText).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4) }
+            UnwrittenDates(model: model)
             if !ui.filter.isOn {
                 name("albumeissa", .albumBar)
                 name("irtokuvina", .looseBarMark)
@@ -125,6 +126,27 @@ struct DecadeRail: View {
         HStack(spacing: 8) {
             Capsule().fill(colour).frame(width: 14, height: 6)
             Text(verbatim: text)
+        }
+    }
+}
+
+/// The count of the photos whose date in Photos is not the date of the time line. A click writes the dates, after a question.
+/// It is a view of its own, so that the count is made again only when the photos or the dates change.
+private struct UnwrittenDates: View {
+    let model: AppModel
+
+    var body: some View {
+        let count = model.unwrittenDates.count
+        if count > 0 {
+            Button { model.writeDates() } label: {
+                Label(count == 1 ? "1 kirjoittamaton päivämäärä" : "\(count) kirjoittamatonta päivämäärää", systemImage: "calendar.badge.exclamationmark")
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 4)
+            .help("Näiden kuvien päivämäärä on Kuvissa eri kuin aikajanalla. Kirjoita päivämäärät Kuviin…")
         }
     }
 }

@@ -45,6 +45,7 @@ extension AppModel {
             guard r.files.data != nil else { alert("Tuonti epäonnistui", "Kuvien tietoja ei voitu tallentaa."); return }
             project.backUp("ennen-tuontia")
             store.replace(with: r.files, state: keep ? store.state : UserState(), name: "Tuonti")
+            readTimes()
             if keep { alert("Tuonti valmis", r.summary) }
         }
     }
@@ -114,6 +115,7 @@ extension AppModel {
     func syncStore() async {
         let years = store.data.photosYears
         if await runSync(shown: store.sorting.shownYears) { store.reload(photosYearsBefore: years) }
+        readTimes()
     }
 
     /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
@@ -223,6 +225,13 @@ extension AppModel {
 extension AppModel {
     // MARK: Dates
 
+    func readTimes() { photosTimes = Library.times(project.ids) }
+
+    /// The dates of the time line that Photos does not have.
+    var unwrittenDates: [String: PhotoDate] {
+        store.sorting.datesToWrite(times: photosTimes, calendar: Calendar(identifier: .gregorian))
+    }
+
     /// Writes the dates of the time line to all photos that have another date in Photos. Asks the user once before the write.
     func writeDates() {
         guard !busy, project.exists else { return }
@@ -234,10 +243,10 @@ extension AppModel {
                 alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
                 return
             }
+            readTimes()
             let calendar = Calendar(identifier: .gregorian), ids = project.ids
-            let dates = store.sorting.datesToWrite(times: Library.times(ids), calendar: calendar)
             var times: [String: Date] = [:]
-            for (photo, date) in dates { if let id = ids[photo] { times[id] = date.time(in: calendar) } }
+            for (photo, date) in unwrittenDates { if let id = ids[photo] { times[id] = date.time(in: calendar) } }
             guard !times.isEmpty else { alert("Ei kirjoitettavaa", "Kuvissa on jo samat päivämäärät kuin aikajanalla."); return }
             let a = NSAlert()
             a.messageText = "Kirjoitetaanko päivämäärä Kuviin: \(photoCount(times.count))?"

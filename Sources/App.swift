@@ -85,6 +85,8 @@ final class AppModel {
     let images: PhotoImages
     @ObservationIgnored let assistant: AssistantServer
     var statusText = ""
+    /// The dates in Photos at the last read, by the name of the photo. The count of the unwritten dates uses them.
+    var photosTimes: [String: Date] = [:]
     /// The albums of the import sheet. The sheet is open when this is not nil.
     var importChoice: [Library.Album]?
     @ObservationIgnored var busy = false
@@ -125,6 +127,7 @@ final class AppModel {
             if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
                 // KL_SHEET=import opens the import sheet with sample albums. The picture then shows the sheet.
                 if ProcessInfo.processInfo.environment["KL_SHEET"] == "import" { importChoice = Self.sampleAlbums() }
+                readTimes()
                 TimelineState.current?.showForTest(ProcessInfo.processInfo.environment)
                 snap(to: path); return
             }
