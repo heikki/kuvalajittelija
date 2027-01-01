@@ -42,19 +42,6 @@ nonisolated struct PhotoDate: Hashable, Comparable, Sendable {
     }
 }
 
-/// Some photos that get one date in Photos: the photos of an album, or one loose photo.
-struct DateChange: Identifiable, Equatable {
-    let id: String
-    /// The name of the album. Nil for a loose photo.
-    let album: String?
-    let date: PhotoDate
-    /// True when the year is the estimate of the app: no user and no caption gave it.
-    let isEstimate: Bool
-    let photos: [String]
-    /// The first and the last date that the photos have in Photos now.
-    let now: ClosedRange<Date>?
-}
-
 extension Sorting {
     /// The known date of a photo, or nil when there is only an estimate.
     /// The order is the same as in the views: the date of the album, or the year of a loose photo, and then the caption.
@@ -70,39 +57,40 @@ extension Sorting {
 
     /// The date that the views show for a photo: the known date, or the estimated year of its album or of the loose photo.
     /// A photo without a first year has no real estimate, so it gives nil.
-    func shownDate(of photo: String) -> (date: PhotoDate, isEstimate: Bool)? {
-        if let d = knownDate(of: photo) { return (d, false) }
+    func shownDate(of photo: String) -> PhotoDate? {
+        if let d = knownDate(of: photo) { return d }
         guard data.firstYears[photo] != nil else { return nil }
         let place = place(of: photo)
-        let year = place == loosePlace ? estimate(photo) : estimate(album: place, photos: album(place)?.photos ?? [photo])
-        return PhotoDate(String(year)).map { ($0, true) }
+        return PhotoDate(String(place == loosePlace ? estimate(photo) : estimate(album: place, photos: album(place)?.photos ?? [photo])))
     }
 
-    /// The dates to write to Photos: the albums in time order, then the loose photos in time order.
+    /// The years that the views show, by the name of the photo.
+    var shownYears: [String: Int] {
+        Dictionary(uniqueKeysWithValues: photos.compactMap { p in shownDate(of: p).map { (p, $0.year) } })
+    }
+
+    /// The dates to write to Photos, by the name of the photo.
     /// The times are the creation dates in Photos now. A photo without a time is not in the library and is not included.
     /// A photo that has a correct date already is not included.
-    func dateChanges(times: [String: Date], calendar: Calendar) -> [DateChange] {
-        struct Target: Hashable { let date: PhotoDate, isEstimate: Bool }
-        func target(_ p: String) -> Target? {
-            guard let t = times[p], let d = shownDate(of: p), !d.date.agrees(with: t, in: calendar) else { return nil }
-            return Target(date: d.date, isEstimate: d.isEstimate)
+    func datesToWrite(times: [String: Date], calendar: Calendar) -> [String: PhotoDate] {
+        var out: [String: PhotoDate] = [:]
+        for p in photos {
+            if let t = times[p], let d = shownDate(of: p), !d.agrees(with: t, in: calendar) { out[p] = d }
         }
-        func change(_ id: String, _ album: String?, _ target: Target, _ photos: [String]) -> DateChange {
-            let t = photos.compactMap { times[$0] }
-            return DateChange(id: id, album: album, date: target.date, isEstimate: target.isEstimate, photos: photos,
-                              now: t.min().map { $0...t.max()! })
+        return out
+    }
+
+    /// The loose photos that must follow a change of the date in Photos, with the new years.
+    /// The old years are the years in Photos before the last sync.
+    /// A year that the user gave in this app and that is not in Photos yet wins over the change in Photos.
+    func yearsChangedInPhotos(since old: [String: Int]) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for p in loose {
+            guard let before = old[p], let now = data.photosYears[p], before != now,
+                  let known = knownDate(of: p), known.year != now,
+                  state.years[p] == nil || state.years[p] == before else { continue }
+            out[p] = now
         }
-        var out: [DateChange] = []
-        for a in sortedAlbums() {
-            // The photos of an album without a date can have different dates in their captions.
-            let byTarget = Dictionary(grouping: a.photos.filter { target($0) != nil }) { target($0)! }
-            for t in byTarget.keys.sorted(by: { $0.date != $1.date ? $0.date < $1.date : !$0.isEstimate && $1.isEstimate }) {
-                out.append(change("\(a.key)/\(t.date.text)/\(t.isEstimate)", name(of: a.key), t, byTarget[t]!))
-            }
-        }
-        let dated = loose.compactMap { p in target(p).map { (photo: p, target: $0) } }
-        out += dated.sorted { $0.target.date != $1.target.date ? $0.target.date < $1.target.date : jsLess($0.photo, $1.photo) }
-            .map { change($0.photo, nil, $0.target, [$0.photo]) }
         return out
     }
 }

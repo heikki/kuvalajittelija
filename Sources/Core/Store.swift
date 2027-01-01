@@ -30,6 +30,17 @@ final class Store {
         update()
     }
 
+    /// Reads the project files after a sync. The loose photos whose dates changed in Photos get the new years.
+    /// The old years are the years in Photos before the sync. This is no action of the user, so it has no undo.
+    func reload(photosYearsBefore old: [String: Int]) {
+        reload()
+        let years = sorting.yearsChangedInPhotos(since: old)
+        guard !years.isEmpty else { return }
+        var target = state
+        target.years.merge(years) { $1 }
+        restore(target)
+    }
+
     private func update() {
         sorting = Sorting(data: data, state: state)
         timeline = sorting.timeline()

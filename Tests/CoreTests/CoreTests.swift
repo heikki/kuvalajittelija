@@ -1004,11 +1004,24 @@ func sampleData() -> PhotoData {
         #expect(data.json["gone"] == ["a2", "s1"])
     }
 
-    @Test func onlyNewPhotosGetAFirstYear() throws {
+    @Test func aYearComesFromPhotosWhenItIsNewOrChanges() throws {
         var data = PhotoData(json: ["single": ["s1", "s2"], "firstYears": ["s1": 1962]])
-        data.addFirstYears(["s1": 2026, "s2": 2026])
+        data.readYears(["s1": 2026, "s2": 2026])
+        // The year of the scan does not replace the earlier year of s1.
         #expect(data.firstYears == ["s1": 1962, "s2": 2026])
-        #expect(PhotoData(file: try #require(data.file))?.firstYears == data.firstYears)
+        data.readYears(["s1": 2026, "s2": 2026])
+        #expect(data.firstYears == ["s1": 1962, "s2": 2026])
+        // The date of s1 was written to Photos, and the user changed s2 in Photos.
+        data.readYears(["s1": 1962, "s2": 1980])
+        #expect(data.firstYears == ["s1": 1962, "s2": 1980])
+        data.readYears(["s1": 1965])
+        #expect(data.firstYears == ["s1": 1965, "s2": 1980])
+        // The date of an album is in Photos already, so the earlier year of the photo goes away.
+        var written = PhotoData(json: ["single": ["s1"], "firstYears": ["s1": 1962]])
+        written.readYears(["s1": 1970], shown: ["s1": 1970])
+        #expect(written.firstYears == ["s1": 1970])
+        let saved = PhotoData(file: try #require(data.file))
+        #expect(saved?.firstYears == data.firstYears && saved?.photosYears == ["s1": 1965, "s2": 1980])
     }
 
     @Test func aPhotoThatComesBackKeepsItsAlbum() {
@@ -1230,35 +1243,59 @@ func sampleData() -> PhotoData {
         #expect(!PhotoDate("1975")!.agrees(with: time("24.6.1976"), in: calendar))
     }
 
-    @Test func changesHaveTheDatesOfTheTimeLine() {
+    @Test func writesTheDatesOfTheTimeLine() {
         var state = UserState()
         var info = AlbumInfo(name: "Kesä")
         _ = info.setYear(from: "n. 1972")
         state.albums["a1"] = info
         state.years["s1"] = 1968
         let sorting = Sorting(data: sampleData(), state: state)
-        let scan = time("13.12.2026")
-        var times = Dictionary(uniqueKeysWithValues: sorting.photos.map { ($0, scan) })
+        var times = Dictionary(uniqueKeysWithValues: sorting.photos.map { ($0, time("13.12.2026")) })
         times["a2"] = time("5.7.1972")
         times["a3"] = nil
-        let list = sorting.dateChanges(times: times, calendar: calendar)
         // The photo a2 has a correct date, and a3 is not in the library. The photo s2 gets its estimated year.
         // The album b1 has no date, so its photos get the dates of their captions.
-        #expect(Set(list.map { "\($0.album ?? "-") \($0.date.text) \($0.photos.joined(separator: ","))" })
-            == ["Kesä 1.1.1972 a1", "\(sorting.name(of: "b1")) 23.5.1953 b1,b2", "- 1.1.1968 s1", "- 1.1.1978 s2"])
-        #expect(list.last?.photos == ["s2"])
-        #expect(list.filter(\.isEstimate).map(\.photos) == [["s2"]])
-        #expect(list.first?.now == scan...scan)
+        #expect(sorting.datesToWrite(times: times, calendar: calendar).mapValues(\.text)
+            == ["a1": "1.1.1972", "b1": "23.5.1953", "b2": "23.5.1953", "s1": "1.1.1968", "s2": "1.1.1978"])
     }
 
     @Test func anAlbumWithoutADateGivesItsEstimatedYear() {
         var data = sampleData()
         data.captions = [:]
         let sorting = Sorting(data: data, state: UserState())
-        let list = sorting.dateChanges(times: ["b1": time("13.12.2026"), "b2": time("3.4.1955")], calendar: calendar)
-        #expect(list.map(\.date.text) == ["1.1.1955"] && list.map(\.photos) == [["b1"]] && list[0].isEstimate)
+        #expect(sorting.datesToWrite(times: ["b1": time("13.12.2026"), "b2": time("3.4.1955")], calendar: calendar).mapValues(\.text) == ["b1": "1.1.1955"])
         // A photo without a first year has no estimate.
         let unknown = Sorting(data: PhotoData(json: ["single": ["p"]]), state: UserState())
-        #expect(unknown.dateChanges(times: ["p": time("3.4.1955")], calendar: calendar).isEmpty)
+        #expect(unknown.datesToWrite(times: ["p": time("3.4.1955")], calendar: calendar).isEmpty)
+    }
+
+    @Test func aChangeInPhotosReplacesOnlyWrittenYears() {
+        var data = PhotoData(json: ["single": ["p", "q", "r", "s"], "cap": ["r": "Kesä 1971"]])
+        let old = ["p": 1968, "q": 2026, "r": 1971, "s": 2026]
+        data.readYears(old)
+        var state = UserState()
+        // The year of p is in Photos already. The year of q is not.
+        state.years = ["p": 1968, "q": 1960]
+        data.readYears(["p": 1970, "q": 1975, "r": 1973, "s": 1980])
+        let sorting = Sorting(data: data, state: state)
+        #expect(sorting.yearsChangedInPhotos(since: old) == ["p": 1970, "r": 1973])
+        #expect(sorting.estimate("q") == 1960 && sorting.estimate("s") == 1980)
+        // The write of the years of the app changes nothing.
+        data.readYears(["p": 1968, "q": 1960])
+        #expect(Sorting(data: data, state: state).yearsChangedInPhotos(since: ["p": 2026, "q": 2026]).isEmpty)
+    }
+
+    @Test func anAlbumUsesItsOwnPhotosWhenTheirYearsAreInPhotos() {
+        var data = sampleData()
+        data.captions = [:]
+        var state = UserState()
+        state.moves = ["a2": "b1", "a3": "b1"]
+        #expect(Sorting(data: data, state: state).estimate(album: "b1", photos: ["a2", "a3", "b1", "b2"]) == 1955)
+        // Photos gets the year of the album for all its photos. The photos that left the album a1 do not change its year.
+        data.readYears(["a1": 2026, "a2": 2026, "a3": 2026, "b1": 2026, "b2": 2026])
+        data.readYears(["a1": 1975, "a2": 1955, "a3": 1955, "b1": 1955, "b2": 1955])
+        let sorting = Sorting(data: data, state: state)
+        #expect(sorting.estimate(album: "a1", photos: ["a1"]) == 1975)
+        #expect(sorting.estimate(album: "b1", photos: ["a2", "a3", "b1", "b2"]) == 1955)
     }
 }

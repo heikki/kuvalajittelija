@@ -47,9 +47,6 @@ struct RootView: View {
             ImportSheet(albums: model.importChoice ?? [], preselected: model.sourceAlbums, hasProject: model.project.exists,
                         onImport: model.finishImport)
         }
-        .sheet(isPresented: Binding(get: { model.dateChanges != nil }, set: { if !$0 { model.dateChanges = nil } })) {
-            DatesSheet(changes: model.dateChanges ?? [], images: model.images, onWrite: model.writeDates)
-        }
         .task { model.start() }
     }
 }
@@ -63,7 +60,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Tuo albumit Kuvista…") { model.importAlbums() }.keyboardShortcut("i")
             Button("Luo albumit Kuviin…") { model.exportAlbums() }.keyboardShortcut("e")
-            Button("Kirjoita päivämäärät Kuviin…") { model.chooseDates() }
+            Button("Kirjoita päivämäärät Kuviin…") { model.writeDates() }
             Divider()
             Button("Näytä projektikansio") { NSWorkspace.shared.open(model.project.folder) }
             Button("Lue projekti uudelleen") { model.store.reload() }.keyboardShortcut("r")
@@ -93,8 +90,6 @@ final class AppModel {
     var statusText = ""
     /// The albums of the import sheet. The sheet is open when this is not nil.
     var importChoice: [Library.Album]?
-    /// The changes of the dates sheet. The sheet is open when this is not nil.
-    var dateChanges: [DateChange]?
     @ObservationIgnored var busy = false
     @ObservationIgnored private var started = false
     /// The running measure of KL_PERF.
@@ -133,12 +128,6 @@ final class AppModel {
             if let path = ProcessInfo.processInfo.environment["KL_SNAP"] {
                 // KL_SHEET=import opens the import sheet with sample albums. The picture then shows the sheet.
                 if ProcessInfo.processInfo.environment["KL_SHEET"] == "import" { importChoice = Self.sampleAlbums() }
-                // KL_SHEET=dates opens the dates sheet. Without access to Photos, all photos have the date of today.
-                if ProcessInfo.processInfo.environment["KL_SHEET"] == "dates" {
-                    let real = Library.times(project.ids)
-                    dateChanges = store.sorting.dateChanges(
-                        times: real.isEmpty ? project.ids.mapValues { _ in Date() } : real, calendar: Calendar(identifier: .gregorian))
-                }
                 TimelineState.current?.showForTest(ProcessInfo.processInfo.environment)
                 snap(to: path); return
             }
@@ -155,7 +144,7 @@ final class AppModel {
     func startSync() {
         run {
             guard await Library.requestAccess() else { return }
-            if await self.runSync() { self.store.reload() }
+            await self.syncStore()
             // Load the photos that did not come at the start.
             self.images.accessChanged()
         }
@@ -185,7 +174,6 @@ final class AppModel {
             }
             // The app does not quit while a sheet is open.
             importChoice = nil
-            dateChanges = nil
             while window?.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(50)) }
             NSApp.terminate(nil)
         }

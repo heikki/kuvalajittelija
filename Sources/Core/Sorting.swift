@@ -145,10 +145,12 @@ struct Sorting {
 
     static var thisYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
 
-    /// The estimated year of an album: the median of the estimates of the photos that the grouping found.
+    /// The estimated year of an album: the median of the estimates of its photos when Photos has their years.
+    /// Before that, the median of the photos that the grouping of an older version found.
     /// The captions of the photos do not change the estimate of the album.
     func estimate(album key: String, photos: [String]) -> Int {
-        let v = (originals[key] ?? photos).map { estimate($0, useCaption: false) }.sorted()
+        let inPhotos = photos.allSatisfy { data.firstYears[$0] != nil && data.firstYears[$0] == data.photosYears[$0] }
+        let v = (inPhotos ? photos : originals[key] ?? photos).map { estimate($0, useCaption: false) }.sorted()
         return v.isEmpty ? Self.thisYear : v[v.count / 2]
     }
 

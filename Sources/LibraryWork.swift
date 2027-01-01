@@ -80,7 +80,8 @@ extension AppModel {
         data.addLoose(freshNames, seen: scan.photos)
         data.title = albums.map(\.title).joined(separator: ", ")
         data.albums = scan.albums
-        data.addFirstYears(scan.created)
+        // The next sync reads the changed dates of the known photos.
+        data.readYears(scan.created.filter { !known.contains($0.key) })
         data.sources = albums.map(\.id)
         data.synced = Date().timeIntervalSince1970
         let summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
@@ -109,10 +110,16 @@ extension AppModel {
 
     // MARK: Sync
 
+    /// Reads the albums, the captions and the dates from Photos, and shows the changes.
+    func syncStore() async {
+        let years = store.data.photosYears
+        if await runSync(shown: store.sorting.shownYears) { store.reload(photosYearsBefore: years) }
+    }
+
     /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
-    /// and reads the captions of all photos again, because the user can change a caption in Photos at any time.
-    /// The changes of the user stay. Gives true when the store must read the files again.
-    @concurrent nonisolated func runSync() async -> Bool {
+    /// and reads the captions and the dates of all photos again, because the user can change them in Photos at any time.
+    /// The changes of the user stay. The shown years are the years on the time line now. Gives true when the store must read the files again.
+    @concurrent nonisolated func runSync(shown: [String: Int]) async -> Bool {
         let start = Date()
         guard var data = project.data() else { return false }
         var sources = data.sources
@@ -161,10 +168,10 @@ extension AppModel {
         NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
               scan.assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
         if data.gone != oldGone { changed = true }
-        // Only the photos with no first year get one. A known photo keeps its place.
-        let oldYears = data.firstYears
-        data.addFirstYears(scan.created)
-        if data.firstYears != oldYears { changed = true }
+        // The user can change the date of a photo in Photos at any time.
+        let oldYears = (data.firstYears, data.photosYears)
+        data.readYears(scan.created, shown: shown)
+        if (data.firstYears, data.photosYears) != oldYears { changed = true }
         var ids = project.ids
         for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
         data.captions = cap
@@ -216,8 +223,8 @@ extension AppModel {
 extension AppModel {
     // MARK: Dates
 
-    /// Opens the sheet with the photos whose date in Photos is not the date in the project.
-    func chooseDates() {
+    /// Writes the dates of the time line to all photos that have another date in Photos. Asks the user once before the write.
+    func writeDates() {
         guard !busy, project.exists else { return }
         // End an edit first. The year in the edit then goes to the store.
         window?.makeFirstResponder(window?.contentView)
@@ -227,25 +234,28 @@ extension AppModel {
                 alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
                 return
             }
-            let list = store.sorting.dateChanges(times: Library.times(project.ids), calendar: Calendar(identifier: .gregorian))
-            if list.isEmpty { alert("Ei kirjoitettavaa", "Kuvissa on jo samat päivämäärät kuin aikajanalla.") } else { dateChanges = list }
+            let calendar = Calendar(identifier: .gregorian), ids = project.ids
+            let dates = store.sorting.datesToWrite(times: Library.times(ids), calendar: calendar)
+            var times: [String: Date] = [:]
+            for (photo, date) in dates { if let id = ids[photo] { times[id] = date.time(in: calendar) } }
+            guard !times.isEmpty else { alert("Ei kirjoitettavaa", "Kuvissa on jo samat päivämäärät kuin aikajanalla."); return }
+            let a = NSAlert()
+            a.messageText = "Kirjoitetaanko päivämäärä Kuviin: \(photoCount(times.count))?"
+            a.informativeText = "Kuvat saavat Kuvissa saman päivämäärän kuin aikajanalla. Pelkästä vuodesta tulee 1.1. ja pelkästä kuukaudesta sen 1. päivä. Kirjoitusta ei voi perua."
+            a.addButton(withTitle: "Kirjoita")
+            a.addButton(withTitle: "Kumoa")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            write(times)
         }
     }
 
-    /// Writes the dates that the user chose in the sheet. The photos keep their places on the time line.
-    func writeDates(_ chosen: [DateChange]) {
-        dateChanges = nil
-        let calendar = Calendar(identifier: .gregorian), ids = project.ids
-        var times: [String: Date] = [:]
-        for change in chosen {
-            guard let time = change.date.time(in: calendar) else { continue }
-            for p in change.photos { if let id = ids[p] { times[id] = time } }
-        }
-        guard !times.isEmpty else { return }
+    /// Writes the dates, by the Photos id of the photo. Then reads them back from Photos, so that the time line uses them.
+    private func write(_ times: [String: Date]) {
         run { [self] in
             status("Kirjoitetaan päivämääriä…")
             do {
                 let written = try await Library.write(times: times)
+                await syncStore()
                 let missed = times.count - written
                 alert("Päivämäärät kirjoitettu", "Uuden päivämäärän sai \(photoCount(written))."
                     + (missed > 0 ? " Kuvat ei anna muuttaa päivämäärää, tai kuvaa ei löydy: \(photoCount(missed))." : ""))

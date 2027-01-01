@@ -29,10 +29,11 @@ nonisolated struct PhotoData: Equatable, Sendable {
     var sources: [String] { didSet { json["sources"] = JSONValue(sources) } }
     /// The titles of the source albums of each photo.
     var albums: [String: [String]] { didSet { json["albums"] = JSONValue(albums) } }
-    /// The first year of each photo. A new photo gets the year of its creation date in Photos.
-    /// The year does not change later, so that a photo keeps its place on the time line.
-    /// The photos from before this rule have the years of the earlier estimate from the print size and the colour.
+    /// The year of each photo that has no date from the user. A new photo gets the year of its date in Photos.
+    /// The year changes only when the date in Photos changes, so that a photo keeps its place on the time line.
     private(set) var firstYears: [String: Int]
+    /// The year that each photo had in Photos at the last import or sync.
+    private(set) var photosYears: [String: Int]
     /// The time of the last import or sync, in seconds from 1970.
     var synced: Double? { didSet { json["synced"] = synced.map(JSONValue.number) } }
 
@@ -50,6 +51,7 @@ nonisolated struct PhotoData: Equatable, Sendable {
         sources = read("sources", [])
         albums = read("albums", [:])
         firstYears = read("firstYears", [:])
+        photosYears = read("photosYears", [:])
         synced = json["synced"]?.number
     }
 
@@ -72,10 +74,17 @@ nonisolated struct PhotoData: Equatable, Sendable {
         single = Set(single + fresh).sorted()
     }
 
-    /// Adds the first years of the photos that have none. The other photos keep their years.
-    mutating func addFirstYears(_ new: [String: Int]) {
-        firstYears.merge(new) { old, _ in old }
+    /// Takes the years that the photos have in Photos now.
+    /// A new photo, and a photo whose year changed in Photos, gets the year from Photos. The other photos keep their years.
+    /// Thus a scanned photo does not go to the year of the scan before its year is in Photos.
+    /// The shown years are the years on the time line. A photo whose shown year is in Photos also gets the year from Photos.
+    mutating func readYears(_ now: [String: Int], shown: [String: Int] = [:]) {
+        for (photo, year) in now {
+            let old = photosYears.updateValue(year, forKey: photo)
+            if firstYears[photo] == nil || (old != nil && old != year) || shown[photo] == year { firstYears[photo] = year }
+        }
         json["firstYears"] = JSONValue(firstYears)
+        json["photosYears"] = JSONValue(photosYears)
     }
 
     /// Adds or changes the print types of some photos.
