@@ -1222,6 +1222,60 @@ func sampleData() -> PhotoData {
 
     func time(_ text: String) -> Date { PhotoDate(text)!.time(in: calendar)! }
 
+    /// The days that the app writes, for example "1.1.1972".
+    func days(_ sorting: Sorting, _ now: [String: Date]) -> [String: String] {
+        sorting.timesToWrite(now: now, calendar: calendar).mapValues {
+            let c = calendar.dateComponents([.year, .month, .day], from: $0)
+            return "\(c.day!).\(c.month!).\(c.year!)"
+        }
+    }
+
+    /// The photos in the order of their times in Photos after the write.
+    func order(_ sorting: Sorting, _ now: [String: Date]) -> [String] {
+        let after = now.merging(sorting.timesToWrite(now: now, calendar: calendar)) { $1 }
+        #expect(sorting.timesToWrite(now: after, calendar: calendar).isEmpty)
+        return after.keys.sorted { after[$0]! < after[$1]! }
+    }
+
+    @Test func theTimesFollowTheOrderOfTheAlbums() {
+        let data = PhotoData(json: ["single": ["a", "b", "c", "d", "e", "f"], "firstYears": ["f": 1955]])
+        var state = UserState()
+        for (key, year, photos) in [("new:1", "1955", ["c", "a"]), ("new:2", "1.5.1955", ["e"]), ("new:3", "1955", ["d", "b"])] {
+            var info = AlbumInfo(name: key)
+            _ = info.setYear(from: year)
+            info.order = photos
+            state.albums[key] = info
+            for p in photos { state.moves[p] = key }
+        }
+        let sorting = Sorting(data: data, state: state)
+        let scan = Dictionary(uniqueKeysWithValues: sorting.photos.map { ($0, time("13.12.2026")) })
+        // The time line shows the full date first. The albums with only the year come on the next day.
+        let albums = sorting.sortedAlbums().flatMap(\.photos)
+        #expect(albums == ["e", "c", "a", "d", "b"])
+        #expect(order(sorting, scan) == ["f"] + albums)
+        #expect(days(sorting, scan)["c"] == "2.5.1955" && days(sorting, scan)["f"] == "1.1.1955")
+        // The same time for all photos of the year, as an earlier version wrote it, is no order.
+        let same = scan.mapValues { _ in time("1955") }
+        #expect(order(sorting, same) == ["f"] + albums)
+    }
+
+    @Test func aMoveChangesOnlyTheMovedPhoto() {
+        let old: [Double?] = [43200, 43320, 43260, 43380]
+        #expect(DayOrder.times(old, noon: 43200, end: 86400) == [43200, 43230, 43260, 43380])
+        #expect(DayOrder.times([nil, nil, nil], noon: 43200, end: 86400) == [43200, 43260, 43320])
+        #expect(DayOrder.times([43200, 43200, 43200], noon: 43200, end: 86400) == [43200, 43260, 43320])
+        #expect(DayOrder.times([nil, 43200], noon: 43200, end: 86400) == [43140, 43200])
+        // There is no space between the times, so all photos get new times.
+        #expect(DayOrder.times([43200, nil, 43201], noon: 43200, end: 86400) == [43200, 43260, 43320])
+        let many = DayOrder.times(Array(repeating: nil, count: 3000), noon: 43200, end: 86400)
+        #expect(zip(many, many.dropFirst()).allSatisfy { $0 < $1 } && many.last! < 86400)
+    }
+
+    @Test func anExactDateInPhotosStays() {
+        let sorting = Sorting(data: PhotoData(json: ["single": ["p", "q"], "firstYears": ["p": 2017, "q": 2017]]), state: UserState())
+        #expect(days(sorting, ["p": time("14.7.2017"), "q": time("3.2.2017")]).isEmpty)
+    }
+
     @Test func readsTheKnownParts() {
         #expect(PhotoDate("24.6.1976")?.text == "24.6.1976")
         #expect(PhotoDate("6.1976")?.text == "1.6.1976")
@@ -1255,7 +1309,7 @@ func sampleData() -> PhotoData {
         times["a3"] = nil
         // The photo a2 has a correct date, and a3 is not in the library. The photo s2 gets its estimated year.
         // The album b1 has no date, so its photos get the dates of their captions.
-        #expect(sorting.datesToWrite(times: times, calendar: calendar).mapValues(\.text)
+        #expect(days(sorting, times)
             == ["a1": "1.1.1972", "b1": "23.5.1953", "b2": "23.5.1953", "s1": "1.1.1968", "s2": "1.1.1978"])
     }
 
@@ -1263,10 +1317,10 @@ func sampleData() -> PhotoData {
         var data = sampleData()
         data.captions = [:]
         let sorting = Sorting(data: data, state: UserState())
-        #expect(sorting.datesToWrite(times: ["b1": time("13.12.2026"), "b2": time("3.4.1955")], calendar: calendar).mapValues(\.text) == ["b1": "1.1.1955"])
+        #expect(days(sorting, ["b1": time("13.12.2026"), "b2": time("3.4.1955")]) == ["b1": "1.1.1955"])
         // A photo without a first year has no estimate.
         let unknown = Sorting(data: PhotoData(json: ["single": ["p"]]), state: UserState())
-        #expect(unknown.datesToWrite(times: ["p": time("3.4.1955")], calendar: calendar).isEmpty)
+        #expect(days(unknown, ["p": time("3.4.1955")]).isEmpty)
     }
 
     @Test func aChangeInPhotosReplacesOnlyWrittenYears() {

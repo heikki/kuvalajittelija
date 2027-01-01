@@ -227,9 +227,9 @@ extension AppModel {
 
     func readTimes() { photosTimes = Library.times(project.ids) }
 
-    /// The dates of the time line that Photos does not have.
-    var unwrittenDates: [String: PhotoDate] {
-        store.sorting.datesToWrite(times: photosTimes, calendar: Calendar(identifier: .gregorian))
+    /// The dates of the time line that Photos does not have, also those that only put the photos in the correct order.
+    var unwrittenDates: [String: Date] {
+        store.sorting.timesToWrite(now: photosTimes, calendar: Calendar(identifier: .gregorian))
     }
 
     /// Writes the dates of the time line to all photos that have another date in Photos. Asks the user once before the write.
@@ -244,13 +244,13 @@ extension AppModel {
                 return
             }
             readTimes()
-            let calendar = Calendar(identifier: .gregorian), ids = project.ids
+            let ids = project.ids
             var times: [String: Date] = [:]
-            for (photo, date) in unwrittenDates { if let id = ids[photo] { times[id] = date.time(in: calendar) } }
+            for (photo, time) in unwrittenDates { if let id = ids[photo] { times[id] = time } }
             guard !times.isEmpty else { alert("Ei kirjoitettavaa", "Kuvissa on jo samat päivämäärät kuin aikajanalla."); return }
             let a = NSAlert()
             a.messageText = "Kirjoitetaanko päivämäärä Kuviin: \(photoCount(times.count))?"
-            a.informativeText = "Kuvat saavat Kuvissa saman päivämäärän kuin aikajanalla. Pelkästä vuodesta tulee 1.1. ja pelkästä kuukaudesta sen 1. päivä. Kirjoitusta ei voi perua."
+            a.informativeText = "Kuvat saavat Kuvissa saman päivämäärän kuin aikajanalla. Pelkästä vuodesta tulee 1.1. ja pelkästä kuukaudesta sen 1. päivä. Kellonajat seuraavat albumien ja kuvien järjestystä. Kirjoitusta ei voi perua."
             a.addButton(withTitle: "Kirjoita")
             a.addButton(withTitle: "Kumoa")
             guard a.runModal() == .alertFirstButtonReturn else { return }

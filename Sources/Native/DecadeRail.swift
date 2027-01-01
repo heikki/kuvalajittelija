@@ -146,7 +146,7 @@ private struct UnwrittenDates: View {
             }
             .buttonStyle(.plain)
             .padding(.bottom, 4)
-            .help("Näiden kuvien päivämäärä on Kuvissa eri kuin aikajanalla. Kirjoita päivämäärät Kuviin…")
+            .help("Näiden kuvien päivämäärä tai järjestys on Kuvissa eri kuin aikajanalla. Kirjoita päivämäärät Kuviin…")
         }
     }
 }

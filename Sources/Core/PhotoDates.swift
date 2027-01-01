@@ -69,13 +69,36 @@ extension Sorting {
         Dictionary(uniqueKeysWithValues: photos.compactMap { p in shownDate(of: p).map { (p, $0.year) } })
     }
 
-    /// The dates to write to Photos, by the name of the photo.
-    /// The times are the creation dates in Photos now. A photo without a time is not in the library and is not included.
-    /// A photo that has a correct date already is not included.
-    func datesToWrite(times: [String: Date], calendar: Calendar) -> [String: PhotoDate] {
-        var out: [String: PhotoDate] = [:]
-        for p in photos {
-            if let t = times[p], let d = shownDate(of: p), !d.agrees(with: t, in: calendar) { out[p] = d }
+    /// The times to write to Photos, by the name of the photo. The order of the times is the order of the albums and of their photos.
+    /// The times of the parameter are the creation dates in Photos now. A photo without a time is not in the library and is not included.
+    /// A photo that has a correct date and a correct place in the order is not included.
+    func timesToWrite(now: [String: Date], calendar: Calendar) -> [String: Date] {
+        // The photos of each day, in the order of the time line: first the albums, then the loose photos.
+        var days: [Date: [String]] = [:]
+        var last: (date: PhotoDate, day: Date)?
+        func add(_ photo: String, after previous: (date: PhotoDate, day: Date)?) -> (date: PhotoDate, day: Date)? {
+            guard let time = now[photo], let date = shownDate(of: photo), let noon = date.time(in: calendar) else { return previous }
+            var day = noon
+            // An album with only a year can come after an album with a full date of the same year. It then gets the next day.
+            if date.day == nil, let previous, previous.day >= noon {
+                let next = previous.date.day == nil ? previous.day : calendar.date(byAdding: .day, value: 1, to: previous.day)!
+                if let d = [next, previous.day].first(where: { date.agrees(with: $0, in: calendar) }) { day = d }
+            }
+            // A time in Photos that is more exact than the date of the time line stays.
+            let isExact = date.agrees(with: time, in: calendar) && !calendar.isDate(time, inSameDayAs: noon) && !calendar.isDate(time, inSameDayAs: day)
+            if !isExact { days[day, default: []].append(photo) }
+            return (date, day)
+        }
+        let timeline = timeline()
+        for album in timeline.flatMap(\.years).flatMap(\.albums) { for p in album.photos { last = add(p, after: last) } }
+        for p in timeline.flatMap(\.loose) { _ = add(p, after: nil) }
+
+        var out: [String: Date] = [:]
+        for (noon, photos) in days {
+            let start = calendar.startOfDay(for: noon), end = calendar.date(byAdding: .day, value: 1, to: start)!
+            let old = photos.map { p in now[p].flatMap { $0 >= start && $0 < end ? $0.timeIntervalSince(start) : nil } }
+            let new = DayOrder.times(old, noon: noon.timeIntervalSince(start), end: end.timeIntervalSince(start))
+            for (i, p) in photos.enumerated() where new[i] != old[i] { out[p] = start.addingTimeInterval(new[i]) }
         }
         return out
     }
@@ -92,5 +115,44 @@ extension Sorting {
             out[p] = now
         }
         return out
+    }
+}
+
+/// Gives times to the photos of one day, so that the times are in the order of the photos. It changes as few times as possible.
+nonisolated enum DayOrder {
+    /// The times are in seconds from the start of the day, in the order of the photos. A photo from another day has no time.
+    /// The first photo of a new day gets noon, and the others follow one minute apart. A day with many photos has shorter steps.
+    static func times(_ old: [Double?], noon: Double, end: Double) -> [Double] {
+        let step = max(1, min(60, ((end - noon) / Double(old.count + 1)).rounded(.down)))
+        let fresh = old.indices.map { noon + step * Double($0) }
+        let kept = longestIncreasing(old)
+        guard let first = kept.first, let last = kept.last else { return fresh }
+        var out = old.map { $0 ?? 0 }
+        /// Spreads the photos between two kept photos. Gives false when there is no space.
+        func fill(_ range: Range<Int>, from a: Double, to b: Double) -> Bool {
+            let space = (b - a) / Double(range.count + 1)
+            guard range.isEmpty || space >= 2 else { return false }
+            for (k, i) in range.enumerated() { out[i] = (a + space * Double(k + 1)).rounded(.down) }
+            return true
+        }
+        var ok = fill(0..<first, from: max(0, old[first]! - step * Double(first + 1)), to: old[first]!)
+        for (a, b) in zip(kept, kept.dropFirst()) { ok = ok && fill(a + 1..<b, from: old[a]!, to: old[b]!) }
+        let after = old.count - last - 1
+        ok = ok && fill(last + 1..<old.count, from: old[last]!, to: min(end, old[last]! + step * Double(after + 1)))
+        return ok ? out : fresh
+    }
+
+    /// The places of the longest list of times that increase. Of equal lists, the one that starts first.
+    static func longestIncreasing(_ times: [Double?]) -> [Int] {
+        var tails: [Int] = [], before: [Int: Int] = [:]
+        for (i, t) in times.enumerated() {
+            guard let t else { continue }
+            let n = tails.firstIndex { times[$0]! >= t } ?? tails.count
+            if n > 0 { before[i] = tails[n - 1] }
+            if n == tails.count { tails.append(i) } else if t < times[tails[n]]! { tails[n] = i }
+        }
+        var out: [Int] = [], i = tails.last
+        while let k = i { out.append(k); i = before[k] }
+        return out.reversed()
     }
 }
