@@ -12,6 +12,8 @@ final class Store {
     /// Runs before each action of the user. The view takes the focus from the search field here,
     /// so that ⌘Z goes to the undo manager of the window and not to the text of the field.
     @ObservationIgnored var willChange: () -> Void = {}
+    /// Runs after an import, its undo and its redo. The project then has other photos, so the app reads their dates in Photos again.
+    @ObservationIgnored var photosChanged: () -> Void = {}
     private(set) var data = PhotoData()
     private(set) var state = UserState()
     /// The albums and the loose photos now. The store makes it again after each change.
@@ -30,11 +32,16 @@ final class Store {
         update()
     }
 
-    /// Reads the project files after a sync. The loose photos whose dates changed in Photos get the new years.
-    /// The old years are the years in Photos before the sync. This is no action of the user, so it has no undo.
-    func reload(photosYearsBefore old: [String: Int]) {
+    /// Takes the result of a sync. The loose photos whose dates changed in Photos get the new years.
+    /// The base is the photo data that the sync started from. When an import or its undo changed the data during the sync,
+    /// the result is too old, and the store drops it. The next sync reads Photos again.
+    /// This is no action of the user, so it has no undo.
+    func take(_ new: PhotoData, ids: [String: String], from base: PhotoData, changed: Bool) {
+        guard project.data() == base else { return }
+        project.save(data: new, ids: ids)
+        guard changed else { return }
         reload()
-        let years = sorting.yearsChangedInPhotos(since: old)
+        let years = sorting.yearsChangedInPhotos(since: base.photosYears)
         guard !years.isEmpty else { return }
         var target = state
         target.years.merge(years) { $1 }
@@ -122,6 +129,7 @@ final class Store {
         project.restore(files)
         data = files.data.flatMap(PhotoData.init(file:)) ?? PhotoData()
         restore(target)
+        photosChanged()
     }
 
     private func registerReplace(_ name: String, undo: UndoManager?, back: (Project.Files, UserState), forward: (Project.Files, UserState)) {

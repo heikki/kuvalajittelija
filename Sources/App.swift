@@ -101,6 +101,7 @@ final class AppModel {
         store = Store(project: project)
         images = PhotoImages(project: project)
         assistant = AssistantServer(store: store)
+        store.photosChanged = { [weak self] in self?.readTimes() }
     }
 
     var window: NSWindow? { TimelineAnchor.shown?.window }

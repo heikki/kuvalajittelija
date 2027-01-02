@@ -25,7 +25,7 @@ extension AppModel {
     private func sourceOrder() -> [String: Int] {
         let scan = SourceScan(albums: project.data()?.sources ?? [])
         var order: [String: Int] = [:]
-        for (i, n) in scan.names.enumerated() { order[n] = i }
+        for (i, p) in scan.library.photos.enumerated() { order[p.name] = i }
         return order
     }
 

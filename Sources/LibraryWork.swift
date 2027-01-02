@@ -45,7 +45,6 @@ extension AppModel {
             guard r.files.data != nil else { alert("Tuonti epäonnistui", "Kuvien tietoja ei voitu tallentaa."); return }
             project.backUp("ennen-tuontia")
             store.replace(with: r.files, state: keep ? store.state : UserState(), name: "Tuonti")
-            readTimes()
             if keep { alert("Tuonti valmis", r.summary) }
         }
     }
@@ -70,118 +69,77 @@ extension AppModel {
             try? FileManager.default.removeItem(at: project.bigs)
         }
         var data = keep ? project.data() ?? PhotoData() : PhotoData()
-        var ids = keep ? project.ids : [:]
-        for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
-        // Only the new photos are read. The sync at the start reads the captions of the known photos.
-        let known = data.known
-        let fresh = scan.assets.indices.filter { !known.contains(scan.names[$0]) }
-        let freshNames = fresh.map { scan.names[$0] }
-        let info = await read(fresh.map { scan.assets[$0] })
-        info.put(into: &data, names: freshNames)
-        data.addLoose(freshNames, seen: scan.photos)
+        let fresh = data.newPhotos(in: scan.library)
+        let new = await read(scan.assets(fresh))
+        _ = data.merge(scan.library, sources: albums.map(\.id), new: new, known: nil)
         data.title = albums.map(\.title).joined(separator: ", ")
-        data.albums = scan.albums
-        // The next sync reads the changed dates of the known photos.
-        data.readYears(scan.created.filter { !known.contains($0.key) })
-        data.sources = albums.map(\.id)
-        data.synced = Date().timeIntervalSince1970
+        let ids = (keep ? project.ids : [:]).merging(scan.ids) { $1 }
         let summary = fresh.isEmpty ? "Albumeissa ei ollut uusia kuvia." :
             "Irtokuviin tuli \(fresh.count == 1 ? "1 uusi kuva" : "\(fresh.count) uutta kuvaa"). Voit perua tuonnin komennolla Kumoa (⌘Z)."
         return ImportResult(files: Project.Files(data: data.file, ids: ids), summary: summary)
     }
 
-    /// Reads the features, the tags and the caption of each photo.
+    /// Reads the print type, the tags and the caption of each photo, by the name of the photo.
     /// A few photos at a time are read, one for each processor core.
-    @concurrent nonisolated func read(_ assets: [PHAsset]) async -> PhotoInfo {
-        var info = PhotoInfo(count: assets.count)
-        let all = await Parallel.map(assets, width: ProcessInfo.processInfo.activeProcessorCount, progress: { done in
-            if done % 10 == 0 { await self.status("Luetaan kuvia: \(done) / \(assets.count)") }
+    @concurrent nonisolated func read(_ photos: [(name: String, asset: PHAsset)]) async -> [String: PhotoDetails] {
+        let all = await Parallel.map(photos.map(\.asset), width: ProcessInfo.processInfo.activeProcessorCount, progress: { done in
+            if done % 10 == 0 { await self.status("Luetaan kuvia: \(done) / \(photos.count)") }
         }) { a in
-            var f: Features?
-            var t: [String] = []
+            var details = PhotoDetails()
             if let img = await Library.image(a, size: 512) {
-                f = await Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight)
-                t = await Tags.of(img)
+                details.type = await Grouping.features(img, pixelWidth: a.pixelWidth, pixelHeight: a.pixelHeight).map { PrintType($0) }
+                details.tags = await Tags.of(img)
             }
-            return (f, t, await Library.caption(a))
+            details.caption = await Library.caption(a)
+            return details
         }
-        for (i, r) in all.enumerated() { (info.features[i], info.tags[i], info.captions[i]) = r }
-        return info
+        return Dictionary(uniqueKeysWithValues: zip(photos.map(\.name), all))
     }
 
     // MARK: Sync
 
     /// Reads the albums, the captions and the dates from Photos, and shows the changes.
     func syncStore() async {
-        let years = store.data.photosYears
-        if await runSync(shown: store.sorting.shownYears) { store.reload(photosYearsBefore: years) }
+        if let r = await readSources(shown: store.sorting.shownYears) { store.take(r.data, ids: r.ids, from: r.base, changed: r.changed) }
         readTimes()
     }
 
-    /// Reads the source albums again at the start. Adds the new photos as loose photos, hides the removed photos
-    /// and reads the captions and the dates of all photos again, because the user can change them in Photos at any time.
-    /// The changes of the user stay. The shown years are the years on the time line now. Gives true when the store must read the files again.
-    @concurrent nonisolated func runSync(shown: [String: Int]) async -> Bool {
+    /// The result of a sync. The base is the photo data that the sync started from.
+    nonisolated struct SyncResult: Sendable {
+        let base: PhotoData
+        let data: PhotoData
+        let ids: [String: String]
+        let changed: Bool
+    }
+
+    /// Reads the source albums again at the start, because the user can change the albums, the captions and the dates in Photos at any time.
+    /// The shown years are the years on the time line now. Gives nil when the project has no source albums. Writes nothing.
+    @concurrent nonisolated func readSources(shown: [String: Int]) async -> SyncResult? {
         let start = Date()
-        guard var data = project.data() else { return false }
-        var sources = data.sources
+        guard let base = project.data() else { return nil }
+        var sources = base.sources
         if sources.isEmpty {
             // A project from before this version names its albums only in the title.
-            let titles = Set(data.albums.values.flatMap { $0 })
+            let titles = Set(base.albums.values.flatMap { $0 })
             sources = Library.albums().filter { titles.contains($0.title) }.map(\.id)
         }
-        guard !sources.isEmpty else { return false }
+        guard !sources.isEmpty else { return nil }
         await status("Tarkistetaan albumeja…")
         let scan = SourceScan(albums: sources)
-        guard !scan.assets.isEmpty else { return false }
-        let known = data.known
-        let oldGone = data.gone
-        let fresh = scan.assets.indices.filter { !known.contains(scan.names[$0]) }
-        let freshNames = fresh.map { scan.names[$0] }
-        let info = await read(fresh.map { scan.assets[$0] })
-        info.put(into: &data, names: freshNames)
-        data.addLoose(freshNames, seen: scan.photos)
-        var changed = !fresh.isEmpty
-        // Read the captions of the known photos. The fetch got the captions of Photos already, so this is fast.
-        // The caption of Photos wins. When Photos has no caption, the caption of the file is used.
-        // Thus an empty caption in Photos removes the caption only when the file has no caption too.
-        // Photos can give no caption for a photo that it imported without the caption, and then the file has the correct text.
-        // The file is read only for a photo that has no caption in Photos but has a caption in the project.
-        var cap = data.captions
-        let isFresh = Set(fresh)
-        var captionChanges = 0
-        var fileCheck: [Int] = []
-        for i in scan.assets.indices where !isFresh.contains(i) {
-            let n = scan.names[i]
-            if let c = Library.photosCaption(scan.assets[i]) {
-                if cap[n] != c { cap[n] = c; captionChanges += 1 }
-            } else if cap[n] != nil {
-                fileCheck.append(i)
-            }
-        }
-        let fileCaps = await Parallel.map(fileCheck.map { scan.assets[$0] }, width: ProcessInfo.processInfo.activeProcessorCount) { a in
+        guard !scan.library.photos.isEmpty else { return nil }
+        let fresh = base.newPhotos(in: scan.library), check = base.captionsToCheck(in: scan.library)
+        let new = await read(scan.assets(fresh))
+        let texts = await Parallel.map(scan.assets(check).map(\.asset), width: ProcessInfo.processInfo.activeProcessorCount) { a in
             await Library.fileCaption(a)
         }
-        for (k, i) in fileCheck.enumerated() where cap[scan.names[i]] != fileCaps[k] {
-            cap[scan.names[i]] = fileCaps[k]; captionChanges += 1
-        }
-        if captionChanges > 0 { changed = true }
+        var known = KnownPhotos(shownYears: shown)
+        for (name, text) in zip(check, texts) { known.fileCaptions[name] = text }
+        var data = base
+        let changed = data.merge(scan.library, sources: sources, new: new, known: known)
         // Write the counts and the time to the system log. "log show --predicate 'process == \"Kuvalajittelija\"'" shows them.
-        NSLog("sync: %d photos, %d new, %d captions changed, %d files read, %.2f s",
-              scan.assets.count, fresh.count, captionChanges, fileCheck.count, Date().timeIntervalSince(start))
-        if data.gone != oldGone { changed = true }
-        // The user can change the date of a photo in Photos at any time.
-        let oldYears = (data.firstYears, data.photosYears)
-        data.readYears(scan.created, shown: shown)
-        if (data.firstYears, data.photosYears) != oldYears { changed = true }
-        var ids = project.ids
-        for (i, a) in scan.assets.enumerated() { ids[scan.names[i]] = a.localIdentifier }
-        data.captions = cap
-        data.albums = scan.albums
-        data.sources = sources
-        data.synced = Date().timeIntervalSince1970
-        project.save(data: data, ids: ids)
-        return changed
+        NSLog("sync: %d photos, %d new, %d files read, %@, %.2f s",
+              scan.library.photos.count, fresh.count, check.count, changed ? "changed" : "no change", Date().timeIntervalSince(start))
+        return SyncResult(base: base, data: data, ids: project.ids.merging(scan.ids) { $1 }, changed: changed)
     }
 
     // MARK: Export
@@ -304,17 +262,11 @@ extension AppModel {
     }
 }
 
-/// The photos of some source albums of Photos, each photo once, in the order of the albums.
+/// The photos of some source albums of Photos: the plain data for the project, and the assets to read more from.
 nonisolated struct SourceScan {
-    private(set) var assets: [PHAsset] = []
-    /// The names of the photos, in the order of the assets.
-    private(set) var names: [String] = []
-    /// The titles of the source albums of each photo.
-    private(set) var albums: [String: [String]] = [:]
-    /// The year of the creation date of each photo.
-    private(set) var created: [String: Int] = [:]
-    /// The names of all photos.
-    private(set) var photos: Set<String> = []
+    private(set) var library = LibraryScan()
+    /// The assets, by the name of the photo.
+    private var assets: [String: PHAsset] = [:]
 
     init() {}
 
@@ -322,53 +274,33 @@ nonisolated struct SourceScan {
         for id in ids { add(album: id) }
     }
 
-    /// Reads the photos of one album. A photo that an earlier album had is not added again.
+    /// The Photos ids, by the name of the photo.
+    var ids: [String: String] { assets.mapValues(\.localIdentifier) }
+
+    func assets(_ names: [String]) -> [(name: String, asset: PHAsset)] { names.compactMap { n in assets[n].map { (n, $0) } } }
+
+    /// Reads the photos of one album. A photo that an earlier album had is not read again.
     mutating func add(album id: String) {
         let (title, list) = Library.assets(inAlbum: id)
         let calendar = Calendar(identifier: .gregorian)
         for a in list {
-            let n = Library.name(of: a)
-            albums[n, default: []].append(title)
-            if photos.insert(n).inserted {
-                assets.append(a); names.append(n)
-                if let d = a.creationDate { created[n] = calendar.component(.year, from: d) }
+            let name = Library.name(of: a)
+            var photo = LibraryScan.Photo(name: name, id: a.localIdentifier, albums: [title])
+            if !library.contains(name) {
+                assets[name] = a
+                photo.year = a.creationDate.map { calendar.component(.year, from: $0) }
+                photo.caption = Library.photosCaption(a)
             }
+            library.add(photo)
         }
     }
 }
 
-/// What the app reads from each photo: the features of the print, the topic tags and the caption.
-nonisolated struct PhotoInfo: Sendable {
-    var features: [Features?]
-    var tags: [[String]]
-    var captions: [String?]
-
-    init(count: Int) {
-        features = Array(repeating: nil, count: count)
-        tags = Array(repeating: [], count: count)
-        captions = Array(repeating: nil, count: count)
-    }
-
-    /// Puts the print type, the tags and the caption of each photo in the photo data of data.json.
-    /// The names are the names of the photos, in the order of the info.
-    func put(into data: inout PhotoData, names: [String]) {
-        var types: [String: PrintType] = [:]
-        var tagMap = data.tags
-        var captions = data.captions
-        for (i, n) in names.enumerated() {
-            if let f = features[i] { types[n] = Self.type(f) }
-            if !tags[i].isEmpty { tagMap[n] = tags[i] }
-            if let c = self.captions[i] { captions[n] = c }
-        }
-        data.addTypes(types)
-        data.tags = tagMap
-        data.captions = captions
-    }
-
-    /// The print type of a photo: the sides in whole millimetres, the colour and the corners.
-    static func type(_ f: Features) -> PrintType {
+extension PrintType {
+    /// The print type from the features of a photo: the sides in whole millimetres, the colour and the corners.
+    nonisolated init(_ f: Features) {
         let corner = f.cornerType.map { $0 == 1 ? "pyöreät kulmat" : "suorat kulmat" } ?? ""
-        return PrintType(long: f.widthMM.rounded(), short: f.heightMM.rounded(), colour: f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corners: corner)
+        self.init(long: f.widthMM.rounded(), short: f.heightMM.rounded(), colour: f.chroma < 0.02 ? "mustavalkoinen" : "värikuva", corners: corner)
     }
 }
 

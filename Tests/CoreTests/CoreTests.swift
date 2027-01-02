@@ -1150,6 +1150,71 @@ func sampleData() -> PhotoData {
         #expect(saved?.firstYears == data.firstYears && saved?.photosYears == ["s1": 1965, "s2": 1980])
     }
 
+    /// A scan of Photos: the name, the year and the caption of each photo.
+    func scan(_ photos: [(String, Int, String?)]) -> LibraryScan {
+        var s = LibraryScan()
+        for (name, year, caption) in photos { s.add(.init(name: name, id: "id-" + name, albums: ["Albumi"], year: year, caption: caption)) }
+        return s
+    }
+
+    @Test func aScanHasEachPhotoOnce() {
+        var s = scan([("p", 1960, "Kesä")])
+        s.add(.init(name: "p", id: "id-p", albums: ["Toinen"]))
+        #expect(s.photos.count == 1 && s.photos[0].albums == ["Albumi", "Toinen"] && s.photos[0].caption == "Kesä")
+    }
+
+    @Test func aSyncTakesTheChangesOfPhotos() {
+        var data = PhotoData(json: ["single": ["a", "b", "c", "d"], "cap": ["a": "Vanha", "b": "Poistettu", "c": "Tiedostosta"]])
+        data.readYears(["a": 2026, "b": 2026, "c": 2026, "d": 2026])
+        let now = scan([("a", 1961, "Uusi"), ("b", 2026, nil), ("c", 2026, nil), ("n", 1985, nil)])
+        #expect(data.newPhotos(in: now) == ["n"])
+        // Only the files of the photos whose caption went away are read.
+        #expect(data.captionsToCheck(in: now) == ["b", "c"])
+        let new = ["n": PhotoDetails(type: PrintType(long: 60, short: 60, colour: "värikuva"), tags: ["talvi"], caption: "Hiihto")]
+        let known = KnownPhotos(shownYears: [:], fileCaptions: ["c": "Tiedostosta"])
+        let changed = data.merge(now, sources: ["S"], new: new, known: known, at: Date(timeIntervalSince1970: 5))
+        #expect(changed)
+        #expect(data.captions == ["a": "Uusi", "c": "Tiedostosta", "n": "Hiihto"])
+        #expect(data.single == ["a", "b", "c", "d", "n"] && data.gone == ["d"])
+        #expect(data.firstYears == ["a": 1961, "b": 2026, "c": 2026, "d": 2026, "n": 1985])
+        #expect(data.tags == ["n": ["talvi"]] && data.types["n"]?.long == 60)
+        #expect(data.sources == ["S"] && data.albums["n"] == ["Albumi"] && data.synced == 5)
+        // The same photos again change nothing on the time line.
+        let knownAgain = KnownPhotos(shownYears: [:], fileCaptions: ["c": "Tiedostosta", "n": "Hiihto"])
+        let changedAgain = data.merge(now, sources: ["S"], new: [:], known: knownAgain)
+        #expect(!changedAgain)
+    }
+
+    @Test func anImportLeavesTheKnownPhotosForTheSync() throws {
+        let store = try Stores().store(), project = store.project
+        var data = PhotoData(json: ["single": ["p"], "cap": ["p": "Kesä 1971"]])
+        _ = data.merge(scan([("p", 1971, "Kesä 1971")]), sources: ["S"], new: [:], known: KnownPhotos(shownYears: [:]))
+        // The user changes the date of p in Photos. Then the user imports a new photo before the next sync.
+        let now = scan([("p", 1975, "Kesä 1971"), ("n", 1980, nil)])
+        _ = data.merge(now, sources: ["S"], new: [:], known: nil)
+        #expect(data.photosYears == ["p": 1971, "n": 1980])
+        project.save(data: data, ids: [:])
+        store.reload()
+        var synced = data
+        let changed = synced.merge(now, sources: ["S"], new: [:], known: KnownPhotos(shownYears: store.sorting.shownYears))
+        store.take(synced, ids: ["p": "id-p"], from: data, changed: changed)
+        #expect(store.sorting.dating(of: "p").year == 1975)
+        #expect(project.ids == ["p": "id-p"])
+    }
+
+    @Test func aSyncDoesNotReplaceAnImportThatCameDuringIt() throws {
+        let store = try Stores().store(), base = try #require(store.project.data())
+        var reads = 0
+        store.photosChanged = { reads += 1 }
+        let imported = PhotoData(json: ["single": ["n"]])
+        store.replace(with: Project.Files(data: imported.file, ids: ["n": "id-n"]), state: UserState(), name: "Tuonti")
+        var synced = base
+        synced.captions["s1"] = "Kesä"
+        store.take(synced, ids: [:], from: base, changed: true)
+        #expect(store.project.data() == imported && store.project.ids == ["n": "id-n"])
+        #expect(reads == 1)
+    }
+
     @Test func aPhotoThatComesBackKeepsItsAlbum() {
         var data = PhotoData(json: ["single": ["s1", "s2"]])
         let state = UserState(json: ["moves": ["s1": ["to": "new:Joulu"]]])
@@ -1211,7 +1276,10 @@ func sampleData() -> PhotoData {
         #expect(store.sorting.albums.map(\.key).contains("c1"))
         #expect(store.sorting.name(of: "a1") == "Juhannus")
         #expect(undo.undoActionName == "Tuonti")
+        var reads = 0
+        store.photosChanged = { reads += 1 }
         undo.undo()
+        #expect(reads == 1)
         #expect(store.state == beforeState)
         #expect(project.files() == beforeFiles)
         #expect(!store.sorting.albums.map(\.key).contains("c1"))
