@@ -1259,6 +1259,26 @@ func sampleData() -> PhotoData {
         #expect(order(sorting, same) == ["f"] + albums)
     }
 
+    @Test func anOldCaptionKeepsTheOrderOfTheAlbum() {
+        let data = PhotoData(json: [
+            "single": ["x", "p1", "p2", "p3"], "cap": ["p2": "Häät 1950"],
+            "firstYears": ["x": 1976, "p1": 1976, "p2": 1976, "p3": 1976],
+        ])
+        var state = UserState()
+        var dated = AlbumInfo(name: "X")
+        _ = dated.setYear(from: "1.5.1976")
+        state.albums["new:X"] = dated
+        var estimated = AlbumInfo(name: "Y")
+        estimated.order = ["p1", "p2", "p3"]
+        state.albums["new:Y"] = estimated
+        state.moves = ["x": "new:X", "p1": "new:Y", "p2": "new:Y", "p3": "new:Y"]
+        let sorting = Sorting(data: data, state: state)
+        let scan = Dictionary(uniqueKeysWithValues: sorting.photos.map { ($0, time("13.12.2026")) })
+        // The photo with the old caption gets its own year. The photo after it does not go to the first of January.
+        #expect(days(sorting, scan) == ["x": "1.5.1976", "p1": "2.5.1976", "p2": "1.1.1950", "p3": "2.5.1976"])
+        #expect(order(sorting, scan) == ["p2", "x", "p1", "p3"])
+    }
+
     @Test func aMoveChangesOnlyTheMovedPhoto() {
         let old: [Double?] = [43200, 43320, 43260, 43380]
         #expect(DayOrder.times(old, noon: 43200, end: 86400) == [43200, 43230, 43260, 43380])

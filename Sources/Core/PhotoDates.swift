@@ -75,23 +75,30 @@ extension Sorting {
     func timesToWrite(now: [String: Date], calendar: Calendar) -> [String: Date] {
         // The photos of each day, in the order of the time line: first the albums, then the loose photos.
         var days: [Date: [String]] = [:]
-        var last: (date: PhotoDate, day: Date)?
-        func add(_ photo: String, after previous: (date: PhotoDate, day: Date)?) -> (date: PhotoDate, day: Date)? {
-            guard let time = now[photo], let date = shownDate(of: photo), let noon = date.time(in: calendar) else { return previous }
+        // The latest day of the albums so far, for each year and for each month of a year.
+        // A photo of an album can have an old caption. The photos after it must still come after the photos before it.
+        var latest: [DateComponents: (day: Date, isFull: Bool)] = [:]
+        func add(_ photo: String, inAlbum: Bool) {
+            guard let time = now[photo], let date = shownDate(of: photo), let noon = date.time(in: calendar) else { return }
             var day = noon
             // An album with only a year can come after an album with a full date of the same year. It then gets the next day.
-            if date.day == nil, let previous, previous.day >= noon {
-                let next = previous.date.day == nil ? previous.day : calendar.date(byAdding: .day, value: 1, to: previous.day)!
-                if let d = [next, previous.day].first(where: { date.agrees(with: $0, in: calendar) }) { day = d }
+            if inAlbum, date.day == nil, let previous = latest[DateComponents(year: date.year, month: date.month)] {
+                let next = previous.isFull ? calendar.date(byAdding: .day, value: 1, to: previous.day)! : previous.day
+                day = date.agrees(with: next, in: calendar) ? next : previous.day
+            }
+            if inAlbum {
+                let month = calendar.component(.month, from: day)
+                for key in [DateComponents(year: date.year), DateComponents(year: date.year, month: month)] where latest[key].map({ $0.day <= day }) ?? true {
+                    latest[key] = (day, date.day != nil)
+                }
             }
             // A time in Photos that is more exact than the date of the time line stays.
             let isExact = date.agrees(with: time, in: calendar) && !calendar.isDate(time, inSameDayAs: noon) && !calendar.isDate(time, inSameDayAs: day)
             if !isExact { days[day, default: []].append(photo) }
-            return (date, day)
         }
         let timeline = timeline()
-        for album in timeline.flatMap(\.years).flatMap(\.albums) { for p in album.photos { last = add(p, after: last) } }
-        for p in timeline.flatMap(\.loose) { _ = add(p, after: nil) }
+        for album in timeline.flatMap(\.years).flatMap(\.albums) { for p in album.photos { add(p, inAlbum: true) } }
+        for p in timeline.flatMap(\.loose) { add(p, inAlbum: false) }
 
         var out: [String: Date] = [:]
         for (noon, photos) in days {
