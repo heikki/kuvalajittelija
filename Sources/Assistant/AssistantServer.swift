@@ -175,7 +175,7 @@ struct AssistantTools {
                  Makes a list of changes as one action. One undo in the app removes all of them. When one change is not correct, no change is made.
                  Operations: {"op":"rename","album":KEY,"name":TEXT}, {"op":"set_year","album":KEY,"year":"1968" or "24.6.1968" or "n. 1968"},
                  {"op":"merge","source":KEY,"target":KEY,"name":optional TEXT}, {"op":"move","photos":[NAMES],"album":KEY},
-                 {"op":"new_album","photos":[NAMES],"name":TEXT} (its key is "new:" + the name), {"op":"loose","photos":[NAMES]}.
+                 {"op":"new_album","photos":[NAMES],"name":TEXT} (the later changes of this call use the key "new:" + the name for it; the result gives its final key), {"op":"loose","photos":[NAMES]}.
                  """,
                  inputSchema: ["type": "object", "properties": [
                     "changes": ["type": "array", "items": ["type": "object"]],

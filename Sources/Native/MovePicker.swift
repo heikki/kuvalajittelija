@@ -79,12 +79,8 @@ struct MovePicker: View {
         case .album(let key):
             store.add([photo], to: key)
         case .newAlbum(let name):
-            // A new album of an earlier choice has the key "new:" + the name. The photo goes to that album.
-            if store.sorting.album(newAlbumPrefix + name) != nil {
-                store.add([photo], to: newAlbumPrefix + name)
-            } else {
-                ui.filter.keep(store.newAlbum([photo], name: name))
-            }
+            // An album that has the name already, for example from an earlier choice, gets the photo.
+            if let key = store.add([photo], toAlbumNamed: name) { ui.filter.keep(key) }
         case .decade(let d):
             store.move([photo], toDecade: d)
         case .loose:

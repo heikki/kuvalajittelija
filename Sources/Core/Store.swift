@@ -211,19 +211,20 @@ final class Store {
     }
 
     /// Makes a new album from photos, with a free name "Uusi albumi", "Uusi albumi 2" and so on. Gives the key.
+    /// The key usually is the prefix and the name. An album that got another name, or that the user removed, can still have that key.
+    /// The new album then gets another key, but it keeps its name. Thus only the store can tell the key.
     @discardableResult
     func newAlbum(_ photos: [String], name: String? = nil) -> String {
-        let used = Set(sorting.albums.map { sorting.name(of: $0.key) })
-        let keys = Set(sorting.albums.map(\.key))
-        func free(_ n: String) -> Bool { !used.contains(n) && !keys.contains(newAlbumPrefix + n) && state.albums[newAlbumPrefix + n] == nil }
-        var n = name.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-        if n.isEmpty || !free(n) {
-            let stem = n.isEmpty ? "Uusi albumi" : n
-            n = stem
-            var i = 2
-            while !free(n) { n = "\(stem) \(i)"; i += 1 }
+        /// Gives the text, or the text with the first number that makes it free.
+        func free(_ text: String, _ isUsed: (String) -> Bool) -> String {
+            var result = text, i = 2
+            while isUsed(result) { result = "\(text) \(i)"; i += 1 }
+            return result
         }
-        let key = newAlbumPrefix + n
+        let names = Set(sorting.albumsWithPhotos.map { sorting.name(of: $0.key) })
+        let wanted = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let n = free(wanted.isEmpty ? "Uusi albumi" : wanted, names.contains)
+        let key = free(newAlbumPrefix + n) { sorting.album($0) != nil || state.albums[$0] != nil }
         var prev: [String: String] = [:]
         for p in photos { prev[p] = sorting.place(of: p) }
         perform("Uusi albumi") {
@@ -231,6 +232,15 @@ final class Store {
             writeAlbum(key) { $0.name = n; $0.order = photos; $0.prev = prev }
         }
         return key
+    }
+
+    /// Moves photos to the album that shows the name, or to a new album when no album has the name. Gives the key of a new album.
+    @discardableResult
+    func add(_ group: [String], toAlbumNamed name: String) -> String? {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let album = sorting.albumsWithPhotos.first(where: { sorting.name(of: $0.key) == n }) else { return newAlbum(group, name: n) }
+        add(group, to: album.key)
+        return nil
     }
 
     /// Moves all photos of one album to the end of another album. A name that is not empty renames the result.

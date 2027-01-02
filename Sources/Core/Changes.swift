@@ -51,7 +51,8 @@ enum ChangeError: Error, Equatable, CustomStringConvertible {
 
 extension Store {
     /// The store first checks all changes. When one change is not correct, no change is made.
-    /// A new album of an earlier change can be the album of a later change: use its key "new:<name>".
+    /// A new album of an earlier change can be the album of a later change: use the key "new:<name>".
+    /// The store can give the album another key. In the later changes, "new:<name>" still means the new album.
     /// Gives the keys of the new albums.
     @discardableResult
     func apply(_ changes: [Change], name: String) throws(ChangeError) -> [String] {
@@ -59,6 +60,7 @@ extension Store {
         let photos = Set(sorting.photos)
         func album(_ k: String) throws(ChangeError) { if !keys.contains(k) { throw .unknownAlbum(k) } }
         func known(_ list: [String]) throws(ChangeError) { for p in list where !photos.contains(p) { throw .unknownPhoto(p) } }
+        func requestedKey(_ name: String) -> String { newAlbumPrefix + name.trimmingCharacters(in: .whitespacesAndNewlines) }
         for c in changes {
             switch c {
             case .rename(let a, _): try album(a)
@@ -68,19 +70,25 @@ extension Store {
                 if !probe.setYear(from: y) { throw .badYear(y) }
             case .merge(let s, let t, _): try album(s); try album(t)
             case .move(let p, let a): try known(p); try album(a)
-            case .newAlbum(let p, let n): try known(p); keys.insert(newAlbumPrefix + n.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .newAlbum(let p, let n): try known(p); keys.insert(requestedKey(n))
             case .loose(let p): try known(p)
             }
         }
         var made: [String] = []
+        /// The keys of the new albums, by the keys that the changes use.
+        var real: [String: String] = [:]
+        func key(_ k: String) -> String { real[k] ?? k }
         undoManager?.beginUndoGrouping()
         for c in changes {
             switch c {
-            case .rename(let a, let n): rename(album: a, to: n)
-            case .setYear(let a, let y): setYear(album: a, from: y)
-            case .merge(let s, let t, let n): merge(s, into: t, name: n)
-            case .move(let p, let a): add(p, to: a)
-            case .newAlbum(let p, let n): made.append(newAlbum(p, name: n))
+            case .rename(let a, let n): rename(album: key(a), to: n)
+            case .setYear(let a, let y): setYear(album: key(a), from: y)
+            case .merge(let s, let t, let n): merge(key(s), into: key(t), name: n)
+            case .move(let p, let a): add(p, to: key(a))
+            case .newAlbum(let p, let n):
+                let new = newAlbum(p, name: n)
+                real[requestedKey(n)] = new
+                made.append(new)
             case .loose(let p): removeFromAlbum(p)
             }
         }

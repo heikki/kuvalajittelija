@@ -1249,6 +1249,35 @@ func sampleData() -> PhotoData {
         #expect(store.state == before)
     }
 
+    @Test func aNewAlbumWithAUsedNameGetsTheLaterChanges() throws {
+        let store = try Stores().store()
+        store.rename(album: "a1", to: "Joulu")
+        let made = try store.apply([.newAlbum(photos: ["s1"], name: "Joulu"), .move(photos: ["s2"], album: "new:Joulu")], name: "Muutokset")
+        #expect(made == ["new:Joulu 2"])
+        #expect(store.photos(in: .album("new:Joulu 2")) == ["s1", "s2"])
+        #expect(store.sorting.album("new:Joulu") == nil)
+    }
+
+    @Test func aPhotoGoesToTheAlbumThatShowsTheName() throws {
+        let store = try Stores().store()
+        #expect(store.add(["s1"], toAlbumNamed: "Joulu") == "new:Joulu")
+        store.rename(album: "new:Joulu", to: "Pääsiäinen")
+        // No album shows the name now, so the photo goes to a new album with this name, not to the renamed album.
+        let key = try #require(store.add(["s2"], toAlbumNamed: " Joulu "))
+        #expect(key != "new:Joulu" && store.sorting.name(of: key) == "Joulu")
+        #expect(store.photos(in: .album("new:Joulu")) == ["s1"])
+        // The next photo finds the album by its name.
+        #expect(store.add(["b2"], toAlbumNamed: "Joulu") == nil)
+        #expect(store.photos(in: .album(key)) == ["s2", "b2"])
+    }
+
+    @Test func aNameIsFreeAgainAfterTheAlbumGoes() throws {
+        let store = try Stores().store()
+        store.delete(album: store.newAlbum(["s1"], name: "Joulu"))
+        let key = store.newAlbum(["s2"], name: "Joulu")
+        #expect(store.sorting.name(of: key) == "Joulu")
+    }
+
     @Test func aWrongChangeMakesNoChange() throws {
         let (store, _) = try Undo().store()
         let before = store.state
