@@ -1337,6 +1337,59 @@ func sampleData() -> PhotoData {
     }
 }
 
+@Suite struct LargePhotos {
+    /// Gives the images only when the test asks for it, so that the test can choose their order.
+    final class Loader {
+        private var waiting: [String: CheckedContinuation<String?, Never>] = [:]
+        private(set) var asked: [String] = []
+
+        func load(_ name: String) async -> String? {
+            asked.append(name)
+            return await withCheckedContinuation { waiting[name] = $0 }
+        }
+
+        /// Gives an image to its load. Waits first until the load has started.
+        func give(_ name: String) async {
+            while waiting[name] == nil { await Task.yield() }
+            waiting.removeValue(forKey: name)!.resume(returning: name)
+        }
+    }
+
+    @Test func aLateImageOfAnotherPhotoDoesNotShow() async {
+        let large = LargePhoto<String>(), loader = Loader()
+        let a = Task { await large.show("a") { await loader.load($0) } }
+        while loader.asked != ["a"] { await Task.yield() }
+        let b = Task { await large.show("b") { await loader.load($0) } }
+        await loader.give("b")
+        await b.value
+        await loader.give("a")
+        await a.value
+        #expect(large.image(of: "b") == "b")
+        #expect(large.image(of: "a") == nil)
+    }
+
+    @Test func aPhotoGetsItsSharpImageOnEachVisit() async {
+        let large = LargePhoto<String>()
+        var count = 0
+        func sharpen() async { await large.sharpen("a") { count += 1; return $0 + " sharp" } }
+        await large.show("a") { $0 }
+        #expect(large.image(of: "a") == "a")
+        await sharpen()
+        await sharpen()
+        #expect(large.image(of: "a") == "a sharp" && count == 1)
+        await large.show("b") { $0 }
+        // The page is at b now, so a gets no image.
+        await sharpen()
+        #expect(count == 1)
+        await large.show("a") { $0 }
+        #expect(large.image(of: "a") == "a")
+        await sharpen()
+        #expect(large.image(of: "a") == "a sharp" && count == 2)
+        large.clear()
+        #expect(large.image(of: "a") == nil)
+    }
+}
+
 @Suite struct MCPMessages {
     @Test func readsTheHeadAndTheArgumentsOfACall() throws {
         let line = Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"move","arguments":{"changes":[{"op":"loose","photos":["s1"]}]}}}"#.utf8)

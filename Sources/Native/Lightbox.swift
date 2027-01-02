@@ -23,7 +23,8 @@ struct Lightbox: View {
     /// Scrolls the page so that the small copy of a photo is in view. The close flight then lands in view.
     let reveal: (String) -> Void
     @Environment(\.textScale) private var scale
-    @State private var big: NSImage?
+    /// The big image and the full size image of the photo.
+    @State private var large = LargePhoto<NSImage>()
     @State private var moving = false
     /// False at the small copy, true at the full size. The flight animates this value.
     @State private var open = false
@@ -37,10 +38,6 @@ struct Lightbox: View {
     @FocusState private var focused: Bool
     /// The zoom and the move of the photo. A pinch, a drag and a scroll change them.
     @State private var zoomPan = ZoomPan()
-    /// The full size image of the photo. It loads when the zoom goes past the pixels of the big image.
-    @State private var sharp: NSImage?
-    /// The photo whose full size image the lightbox asked for. The lightbox asks only once for each photo.
-    @State private var sharpAsked: String?
     /// The frame of the lightbox in the coordinate space of the time line. The pinch point and the pan limits use it.
     @State private var area: CGRect = .zero
     /// The monitor of the scroll events. A scroll with two fingers moves the zoomed photo.
@@ -48,9 +45,8 @@ struct Lightbox: View {
 
     var body: some View {
         if let photo = ui.lightbox {
-            let image = sharp ?? big ?? images.anyCached(photo)
-            let size = image?.size ?? CGSize(width: 3, height: 2)
-            let end = Self.fit(size, in: box)
+            let image = image(photo)
+            let end = fit(image)
             // A photo without a small copy on the page grows a little from the middle of the free area.
             let start = ui.frames.frame(photo) ?? end.insetBy(dx: end.width * 0.1, dy: end.height * 0.1)
             let r = open ? end : start
@@ -172,12 +168,16 @@ struct Lightbox: View {
                 return key(press, now) ? .handled : .ignored
             }
             .task(id: "\(images.generation)/\(photo)") {
-                big = nil
-                sharp = nil
-                big = await images.image(photo, points: 1000)
+                await large.show(photo) { await images.image($0, points: 1000) }
             }
         }
     }
+
+    /// The image that shows now. A small image from the cache shows until the big image comes.
+    func image(_ photo: String) -> NSImage? { large.image(of: photo) ?? images.anyCached(photo) }
+
+    /// The fit frame of an image in the free area. A photo with no image yet gets the shape of a usual print.
+    func fit(_ image: NSImage?) -> CGRect { Self.fit(image?.size ?? CGSize(width: 3, height: 2), in: box) }
 
     /// Starts the open flight when the free area has its size. The flight starts only once for each opening.
     func flyIn() {
@@ -196,16 +196,11 @@ struct Lightbox: View {
     /// Loads the full size image when the zoomed photo needs more pixels than the shown image has.
     /// The shown image stays until the full size image comes.
     func loadSharp(_ photo: String, shown: NSImage?, fit: CGRect) {
-        guard sharp == nil, sharpAsked != photo, let shown else { return }
+        guard let shown else { return }
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let pixels = shown.representations.map { CGFloat($0.pixelsWide) }.max() ?? shown.size.width
         guard fit.width * zoomPan.zoom * scale > pixels * 1.1 else { return }
-        sharpAsked = photo
-        Task {
-            let image = await images.full(photo)
-            // The user can go to another photo before the image comes.
-            if ui.lightbox == photo, let image { sharp = image }
-        }
+        Task { await large.sharpen(photo) { await images.full($0) } }
     }
 
     /// Moves the zoomed photo with a scroll on the trackpad or with the wheel of the mouse.
@@ -216,7 +211,7 @@ struct Lightbox: View {
             guard ui.lightbox != nil, open, !moving, zoomPan.isZoomed, zoomPan.pinchStart == nil else { return event }
             // A wheel gives lines. A trackpad gives points.
             let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
-            let fit = Self.fit((sharp ?? big ?? images.anyCached(ui.lightbox!))?.size ?? CGSize(width: 3, height: 2), in: box)
+            let fit = fit(image(ui.lightbox!))
             withoutAnimation {
                 zoomPan.move(by: CGSize(width: event.scrollingDeltaX * k, height: event.scrollingDeltaY * k), fit: fit, area: area)
             }
@@ -279,10 +274,8 @@ struct Lightbox: View {
         waiting = false
         open = false
         box = .zero
-        big = nil
         restZoom = nil
-        sharp = nil
-        sharpAsked = nil
+        large.clear()
         resetZoom()
         stopScroll()
         ui.lightbox = nil
