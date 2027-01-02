@@ -11,6 +11,10 @@ _Avoid_: Group
 **Loose photo**:
 A photo of the project that is in no **Album**.
 
+**Dating**:
+When a photo or an **Album** is from, with its source: the user, a caption or an estimate. The time line, the texts and Photos use the same **Dating**.
+_Avoid_: Year label, known date
+
 **Page**:
 The **Albums** and the **Loose photos** that the window shows now, after the choice of a decade and the filters.
 _Avoid_: View, screen

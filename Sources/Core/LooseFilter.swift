@@ -48,7 +48,7 @@ struct LooseFilter: Equatable {
         case "col": return !bw
         case let c where c.hasPrefix("d"):
             guard let d = Int(c.dropFirst()) else { return true }
-            return Sorting.decade(sorting.estimate(photo)) == d
+            return sorting.looseDating(of: photo).decade == d
         case let c where c.hasPrefix("t"):
             return sorting.data.tags[photo]?.contains(String(c.dropFirst())) ?? false
         default: return true
@@ -62,7 +62,7 @@ struct LooseFilter: Equatable {
 
     private static func loose(_ sorting: Sorting, _ decade: Int?) -> [String] {
         guard let decade else { return sorting.loose }
-        return sorting.loose.filter { Sorting.decade(sorting.estimate($0)) == decade }
+        return sorting.loose.filter { sorting.looseDating(of: $0).decade == decade }
     }
 
     static func isBlackAndWhite(_ photo: String, _ sorting: Sorting) -> Bool {
@@ -78,7 +78,7 @@ struct LooseFilter: Equatable {
             let n = loose.filter { Self.matches($0, id, sorting) }.count
             return n > 0 || id == selection ? Choice(id: id, title: title, count: n) : nil
         }
-        let decades = decade == nil ? Set(loose.map { Sorting.decade(sorting.estimate($0)) }).sorted() : []
+        let decades = decade == nil ? Set(loose.map { sorting.looseDating(of: $0).decade }).sorted() : []
         let groups = [
             Group(title: "Väri", choices: [choice("bw", "Mustavalkoiset"), choice("col", "Värikuvat")].compactMap { $0 }),
             Group(title: "Aika", choices: decades.compactMap { choice("d\($0)", decadeTitle($0)) }),

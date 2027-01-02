@@ -276,8 +276,8 @@ final class TimelineState {
 
     /// Brings an album into view. The page changes to the decade of the album when it shows another decade.
     func reveal(_ key: String) {
-        if let shown = choice.decade, let album = store.sorting.album(key) {
-            let decade = Sorting.decade(store.sorting.year(of: key, photos: album.photos))
+        if let shown = choice.decade, store.sorting.album(key) != nil {
+            let decade = store.sorting.dating(ofAlbum: key).decade
             if decade != shown { choose(decade) }
         }
         serial += 1

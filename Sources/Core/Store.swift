@@ -151,7 +151,7 @@ final class Store {
             }
         case .loose(let decade):
             let moving = group.filter { sorting.place(of: $0) != loosePlace }
-            let other = group.filter { Sorting.decade(sorting.estimate($0)) != decade }
+            let other = group.filter { sorting.looseDating(of: $0).decade != decade }
             perform(moving.isEmpty && other.isEmpty ? "Järjestyksen muutos" : GroupMove.name("Siirto irtokuviin", count: n)) {
                 for p in other { writeYear(p, decade + 5) }
                 for p in moving { setPlace(p, loosePlace) }
@@ -191,7 +191,7 @@ final class Store {
             for p in moving { setPlace(p, loosePlace) }
             // The year of a loose photo can be different from the year of its album. Make the sorting again before the test.
             update()
-            for p in group where Sorting.decade(sorting.estimate(p)) != decade { writeYear(p, decade + 5) }
+            for p in group where sorting.looseDating(of: p).decade != decade { writeYear(p, decade + 5) }
         }
     }
 

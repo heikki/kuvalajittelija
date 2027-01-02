@@ -12,7 +12,7 @@ struct Page {
 
     /// The albums of all years that the filter shows. The loose photos are not included, because the side bar shows them.
     private var matches: [Decade] {
-        choice.filter.apply(to: timeline) { sorting.yearLabel(of: $0.key, photos: $0.photos).text } name: { sorting.name(of: $0) }
+        choice.filter.apply(to: timeline) { sorting.dating(ofAlbum: $0.key).text } name: { sorting.name(of: $0) }
     }
 
     private func shown(_ decades: [Decade]) -> [Decade] {
@@ -115,6 +115,6 @@ struct Page {
         guard let i = photos.firstIndex(of: photo), photos.indices.contains(i + n) else { return nil }
         photos.remove(at: i)
         photos.insert(photo, at: i + n)
-        return (key == loosePlace ? .loose(decade: Sorting.decade(sorting.estimate(photo))) : .album(key), photos)
+        return (key == loosePlace ? .loose(decade: sorting.looseDating(of: photo).decade) : .album(key), photos)
     }
 }

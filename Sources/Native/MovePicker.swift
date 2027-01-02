@@ -27,7 +27,7 @@ struct MovePicker: View {
         let sorting = store.sorting
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var list = sorting.sortedAlbums().map { a -> Option in
-            let year = sorting.yearLabel(of: a.key, photos: a.photos).text
+            let year = sorting.dating(ofAlbum: a.key).text
             return Option(id: .album(a.key), text: "\(year) · \(sorting.name(of: a.key)) (\(a.photos.count))")
         }
         if !q.isEmpty {

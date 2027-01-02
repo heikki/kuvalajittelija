@@ -304,7 +304,7 @@ struct Lightbox: View {
         let place = sorting.place(of: photo)
         var t: String
         if place == loosePlace {
-            t = "Irtokuvat · " + decadeTitle(Sorting.decade(sorting.estimate(photo)))
+            t = "Irtokuvat · " + decadeTitle(sorting.looseDating(of: photo).decade)
         } else {
             t = sorting.name(of: place)
         }
@@ -314,7 +314,7 @@ struct Lightbox: View {
     }
 
     /// The year of the photo, for example "1968" or "n. 1975".
-    func year(_ photo: String) -> String { store.sorting.yearLabel(ofPhoto: photo) }
+    func year(_ photo: String) -> String { store.sorting.dating(of: photo).text }
 
     /// The caption of the photo in quotes, or nil when it has none or when it is only the year.
     func photoCaption(_ photo: String) -> String? {

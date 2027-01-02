@@ -43,30 +43,9 @@ nonisolated struct PhotoDate: Hashable, Comparable, Sendable {
 }
 
 extension Sorting {
-    /// The known date of a photo, or nil when there is only an estimate.
-    /// The order is the same as in the views: the date of the album, or the year of a loose photo, and then the caption.
-    func knownDate(of photo: String) -> PhotoDate? {
-        let place = place(of: photo)
-        if place == loosePlace {
-            if let y = state.years[photo] { return PhotoDate(String(y)) }
-        } else if let d = state.albums[place]?.userDate {
-            return PhotoDate(d)
-        }
-        return captionDate(of: photo).flatMap { PhotoDate($0.text) }
-    }
-
-    /// The date that the views show for a photo: the known date, or the estimated year of its album or of the loose photo.
-    /// A photo without a first year has no real estimate, so it gives nil.
-    func shownDate(of photo: String) -> PhotoDate? {
-        if let d = knownDate(of: photo) { return d }
-        guard data.firstYears[photo] != nil else { return nil }
-        let place = place(of: photo)
-        return PhotoDate(String(place == loosePlace ? estimate(photo) : estimate(album: place, photos: album(place)?.photos ?? [photo])))
-    }
-
     /// The years that the views show, by the name of the photo.
     var shownYears: [String: Int] {
-        Dictionary(uniqueKeysWithValues: photos.compactMap { p in shownDate(of: p).map { (p, $0.year) } })
+        Dictionary(uniqueKeysWithValues: photos.compactMap { p in dating(of: p).date.map { (p, $0.year) } })
     }
 
     /// The times to write to Photos, by the name of the photo. The order of the times is the order of the albums and of their photos.
@@ -79,7 +58,7 @@ extension Sorting {
         // A photo of an album can have an old caption. The photos after it must still come after the photos before it.
         var latest: [DateComponents: (day: Date, isFull: Bool)] = [:]
         func add(_ photo: String, inAlbum: Bool) {
-            guard let time = now[photo], let date = shownDate(of: photo), let noon = date.time(in: calendar) else { return }
+            guard let time = now[photo], let date = dating(of: photo).date, let noon = date.time(in: calendar) else { return }
             var day = noon
             // An album with only a year can come after an album with a full date of the same year. It then gets the next day.
             if inAlbum, date.day == nil, let previous = latest[DateComponents(year: date.year, month: date.month)] {
@@ -116,8 +95,9 @@ extension Sorting {
     func yearsChangedInPhotos(since old: [String: Int]) -> [String: Int] {
         var out: [String: Int] = [:]
         for p in loose {
+            let dating = dating(of: p)
             guard let before = old[p], let now = data.photosYears[p], before != now,
-                  let known = knownDate(of: p), known.year != now,
+                  !dating.isEstimate, dating.year != now,
                   state.years[p] == nil || state.years[p] == before else { continue }
             out[p] = now
         }

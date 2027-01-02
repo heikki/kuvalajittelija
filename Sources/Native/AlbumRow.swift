@@ -69,7 +69,7 @@ struct AlbumRow: View {
             // The new year can move the album to another place of the page, or to another decade.
             ui.reveal(album.key)
         }) {
-            let year = sorting.yearLabel(of: album.key, photos: album.photos)
+            let year = sorting.dating(ofAlbum: album.key)
             Text(highlighted(year.isEstimate ? "arvio " + year.text : year.text))
                 .italic(year.isEstimate)
                 .foregroundStyle(.secondary)

@@ -47,7 +47,7 @@ extension Sorting {
     /// so an album without a known id takes an album with its name, first from its own subfolder.
     func exportPlan(ids: [String: String], written: [String: String] = [:], inPhotos: [ExportedAlbum] = []) -> ExportPlan {
         let items = albumsWithPhotos.enumerated()
-            .map { (i: $0.offset, key: $0.element.key, photos: $0.element.photos, year: year(of: $0.element.key, photos: $0.element.photos)) }
+            .map { (i: $0.offset, key: $0.element.key, photos: $0.element.photos, year: dating(ofAlbum: $0.element.key).year) }
             .sorted { $0.year != $1.year ? $0.year < $1.year : $0.i < $1.i }
             .map { (key: $0.key, name: name(of: $0.key), folder: decadeTitle(Self.decade($0.year)), photos: $0.photos) }
 

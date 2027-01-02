@@ -42,7 +42,8 @@ struct Sorting {
     let loose: [String]
 
     private let albumIndex: [String: Int]
-    private let originals: [String: [String]]
+    /// The photos of each group that the grouping of an older version found, by the key of its album.
+    let originals: [String: [String]]
     private let groupNames: [String: String]
     private let captionDates: [String: CaptionDate]
 
@@ -122,65 +123,10 @@ struct Sorting {
     /// The caption of a photo, or nil when it has none or when it is only the year that the photo shows.
     func caption(of photo: String) -> String? {
         guard let text = data.captions[photo]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text == yearLabel(ofPhoto: photo) ? nil : text
+        return text == dating(of: photo).text ? nil : text
     }
 
     func captionDate(of photo: String) -> CaptionDate? { captionDates[photo] }
-
-    /// Estimates the year of a photo. The order: the year of the user, the caption, and last the first year.
-    /// The first year of a new photo is the year of its creation date in Photos. For a scanned photo, this is the year of the scan.
-    /// A photo with no first year gets the year of today.
-    /// Set useCaption to false to ignore the caption.
-    func estimate(_ photo: String, useCaption: Bool = true) -> Int {
-        if let y = state.years[photo] { return y }
-        if useCaption, let d = captionDates[photo] { return d.year }
-        return data.firstYears[photo] ?? Self.thisYear
-    }
-
-    static var thisYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
-
-    /// The estimated year of an album: the median of the estimates of its photos when Photos has their years.
-    /// Before that, the median of the photos that the grouping of an older version found.
-    /// The captions of the photos do not change the estimate of the album.
-    func estimate(album key: String, photos: [String]) -> Int {
-        let inPhotos = photos.allSatisfy { data.firstYears[$0] != nil && data.firstYears[$0] == data.photosYears[$0] }
-        let v = (inPhotos ? photos : originals[key] ?? photos).map { estimate($0, useCaption: false) }.sorted()
-        return v.isEmpty ? Self.thisYear : v[v.count / 2]
-    }
-
-    /// The year of an album: the year of the user or the estimate.
-    /// An album does not take the date or the year of a caption. Only the user gives a date to an album.
-    func year(of key: String, photos: [String]) -> Int {
-        state.albums[key]?.userYear ?? estimate(album: key, photos: photos)
-    }
-
-    /// The year text of an album on the page, for example "n. 1976" or "24.6.1976". Empty when there is only an estimate.
-    func yearText(of key: String, photos: [String]) -> String {
-        state.albums[key]?.userYearText ?? ""
-    }
-
-    /// The year of a photo as the views show it, for example "1968" or "n. 1975".
-    /// A photo in an album gives the date that the user gave to the album.
-    /// Without that date, the photo gives the date of its caption, or the estimate of the album.
-    /// A loose photo gives the year of the user, the date of its caption, or the estimate.
-    func yearLabel(ofPhoto photo: String) -> String {
-        let place = place(of: photo)
-        if place != loosePlace, let album = album(place) {
-            let label = yearLabel(of: place, photos: album.photos)
-            if label.isEstimate, let d = captionDate(of: photo) { return d.text }
-            return label.text
-        }
-        if let y = state.years[photo] { return String(y) }
-        if let d = captionDate(of: photo) { return d.text }
-        return "n. \(estimate(photo))"
-    }
-
-    /// The year of an album as the views show it: the year text, or the estimate, for example "n. 1975".
-    /// isEstimate is true when the label is only the estimate.
-    func yearLabel(of key: String, photos: [String]) -> (text: String, isEstimate: Bool) {
-        let t = yearText(of: key, photos: photos)
-        return t.isEmpty ? ("n. \(estimate(album: key, photos: photos))", true) : (t, false)
-    }
 
     static func decade(_ year: Int) -> Int { Int((Double(year) / 10).rounded(.down)) * 10 }
 
@@ -206,7 +152,7 @@ struct Sorting {
     func sortedAlbums() -> [Album] {
         func key(_ a: Album) -> Double {
             if let info = state.albums[a.key], info.userYear != nil, let s = info.sort, s != 0 { return s }
-            return Double(year(of: a.key, photos: a.photos)) + 0.5
+            return Double(dating(ofAlbum: a.key).year) + 0.5
         }
         return albumsWithPhotos
             .map { ($0, key($0)) }
@@ -217,13 +163,13 @@ struct Sorting {
     func timeline() -> [Decade] {
         var rows: [Int: [Album]] = [:], loosePhotos: [Int: [String]] = [:], looseIndex: [String: Int] = [:]
         for (i, p) in (state.albums[looseOrderKey]?.order ?? []).enumerated() where looseIndex[p] == nil { looseIndex[p] = i }
-        for a in sortedAlbums() { rows[year(of: a.key, photos: a.photos), default: []].append(a) }
-        for p in loose { loosePhotos[Self.decade(estimate(p)), default: []].append(p) }
+        for a in sortedAlbums() { rows[dating(ofAlbum: a.key).year, default: []].append(a) }
+        for p in loose { loosePhotos[looseDating(of: p).decade, default: []].append(p) }
         let decades = Set(rows.keys.map(Self.decade)).union(loosePhotos.keys).sorted()
         return decades.map { d in
             let years = rows.keys.filter { Self.decade($0) == d }.sorted().map { YearRow(year: $0, albums: rows[$0]!) }
             // The order of the user comes first. The other loose photos follow by the estimated year.
-            let keys: [(photo: String, index: Int, year: Int)] = (loosePhotos[d] ?? []).map { ($0, looseIndex[$0] ?? Int.max, estimate($0)) }
+            let keys: [(photo: String, index: Int, year: Int)] = (loosePhotos[d] ?? []).map { ($0, looseIndex[$0] ?? Int.max, looseDating(of: $0).year) }
             let l = keys.sorted { a, b -> Bool in
                 if a.index != b.index { return a.index < b.index }
                 if a.year != b.year { return a.year < b.year }

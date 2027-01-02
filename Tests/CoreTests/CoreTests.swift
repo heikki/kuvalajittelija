@@ -86,10 +86,10 @@ func sampleData() -> PhotoData {
     @Test func yearsComeFromCaptionsAndPrints() {
         let s = Sorting(data: sampleData(), state: UserState())
         // An album does not take the date or the year of a caption. The first years give the estimate.
-        #expect(s.year(of: "b1", photos: ["b1", "b2"]) == 1955)
-        #expect(s.yearText(of: "b1", photos: ["b1", "b2"]) == "")
-        #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1975)
-        #expect(s.estimate("s2") == 1978)
+        #expect(s.dating(ofAlbum: "b1").year == 1955)
+        #expect(s.dating(ofAlbum: "b1").isEstimate)
+        #expect(s.dating(ofAlbum: "a1").year == 1975)
+        #expect(s.looseDating(of: "s2").year == 1978)
         #expect(s.sortedAlbums().map(\.key) == ["b1", "a1"])
     }
 
@@ -102,11 +102,11 @@ func sampleData() -> PhotoData {
         #expect(info.userDate == "24.6.1968")
         #expect(info.userYearText == "n. 24.6.1968")
         #expect(AlbumInfo().userYearText == nil)
-        let user = s.yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
+        let user = s.dating(ofAlbum: "a1")
         #expect(user.text == "n. 24.6.1968" && !user.isEstimate)
-        let caption = s.yearLabel(of: "b1", photos: ["b1", "b2"])
+        let caption = s.dating(ofAlbum: "b1")
         #expect(caption.text == "n. 1955" && caption.isEstimate)
-        let estimate = Sorting(data: sampleData(), state: UserState()).yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
+        let estimate = Sorting(data: sampleData(), state: UserState()).dating(ofAlbum: "a1")
         #expect(estimate.text == "n. 1975" && estimate.isEstimate)
         #expect(s.state.albums["a1"]?.userDate == "24.6.1968")
     }
@@ -115,10 +115,10 @@ func sampleData() -> PhotoData {
         var state = UserState()
         state.years["s1"] = 1961
         let s = Sorting(data: sampleData(), state: state)
-        #expect(s.yearLabel(ofPhoto: "b2") == "23.5.1953")
-        #expect(s.yearLabel(ofPhoto: "a2") == "n. 1975")
-        #expect(s.yearLabel(ofPhoto: "s1") == "1961")
-        #expect(s.yearLabel(ofPhoto: "s2") == "n. 1978")
+        #expect(s.dating(of: "b2").text == "23.5.1953")
+        #expect(s.dating(of: "a2").text == "n. 1975")
+        #expect(s.dating(of: "s1").text == "1961")
+        #expect(s.dating(of: "s2").text == "n. 1978")
     }
 
     @Test func decadesFromSearchText() {
@@ -151,21 +151,21 @@ func sampleData() -> PhotoData {
         _ = info.setYear(from: "1972")
         state.albums["a1"] = info
         let s = Sorting(data: sampleData(), state: state)
-        #expect(s.year(of: "a1", photos: ["a1", "a2", "a3"]) == 1972)
-        #expect(s.estimate("s1") == 1975)
-        #expect(s.estimate("s2") == 1978)
+        #expect(s.dating(ofAlbum: "a1").year == 1972)
+        #expect(s.looseDating(of: "s1").year == 1975)
+        #expect(s.looseDating(of: "s2").year == 1978)
     }
 
     @Test func estimateOrder() {
         var data = PhotoData(json: ["single": ["p", "q"], "firstYears": ["p": 2026], "type": ["q": [60, 60, "mustavalkoinen", ""]]])
-        #expect(Sorting(data: data, state: UserState()).estimate("p") == 2026)
+        #expect(Sorting(data: data, state: UserState()).looseDating(of: "p").year == 2026)
         // The print type gives no year. A photo with no first year gets the year of today.
-        #expect(Sorting(data: data, state: UserState()).estimate("q") == Sorting.thisYear)
+        #expect(Sorting(data: data, state: UserState()).looseDating(of: "q").year == Sorting.thisYear)
         data.captions = ["p": "Kesä 1971"]
-        #expect(Sorting(data: data, state: UserState()).estimate("p") == 1971)
+        #expect(Sorting(data: data, state: UserState()).looseDating(of: "p").year == 1971)
         var state = UserState()
         state.years["p"] = 1965
-        #expect(Sorting(data: data, state: state).estimate("p") == 1965)
+        #expect(Sorting(data: data, state: state).looseDating(of: "p").year == 1965)
         #expect(PhotoData(file: data.file!)?.firstYears == ["p": 2026])
     }
 
@@ -284,7 +284,7 @@ func sampleData() -> PhotoData {
         let again = Store(project: Project(folder: store.project.folder))
         #expect(again.sorting.albums.first == Album(key: "a1", photos: ["a1", "a2", "a3", "b2", "b1"]))
         #expect(again.sorting.name(of: "a1") == "Juhannus")
-        #expect(again.sorting.yearText(of: "a1", photos: []) == "n. 1968")
+        #expect(again.sorting.dating(ofAlbum: "a1").text == "n. 1968")
         #expect(again.state == store.state)
     }
 
@@ -332,12 +332,12 @@ func sampleData() -> PhotoData {
         // A photo in an album leaves the album and gets the middle year of an empty decade.
         store.move(["a2"], toDecade: 1920)
         #expect(store.sorting.place(of: "a2") == loosePlace)
-        #expect(store.sorting.estimate("a2") == 1925)
+        #expect(store.sorting.looseDating(of: "a2").year == 1925)
         #expect(store.sorting.timeline().first { $0.decade == 1920 }?.loose == ["a2"])
         // A photo from the same decade keeps its year. The caption of b1 gives 1953.
         store.move(["b1"], toDecade: 1950)
         #expect(store.sorting.place(of: "b1") == loosePlace)
-        #expect(store.sorting.estimate("b1") == 1953)
+        #expect(store.sorting.looseDating(of: "b1").year == 1953)
     }
 }
 
@@ -408,7 +408,7 @@ func sampleData() -> PhotoData {
         // b1 is from 1953. The loose photos s1 and s2 are from 1975.
         Undo().act(undo) { store.put(["b1"], in: .loose(decade: 1970), order: ["s1", "b1", "s2"]) }
         #expect(store.sorting.place(of: "b1") == loosePlace)
-        #expect(store.sorting.estimate("b1") == 1975)
+        #expect(store.sorting.looseDating(of: "b1").year == 1975)
         #expect(store.photos(in: .loose(decade: 1970)) == ["s1", "b1", "s2"])
         #expect(undo.undoActionName == "Siirto irtokuviin")
         undo.undo()
@@ -541,7 +541,7 @@ func sampleData() -> PhotoData {
         store.add(["s2", "b2", "a1"], to: "a1")
         #expect(store.photos(in: .album("a1")) == ["a1", "a2", "a3", "s2", "b2"])
         store.move(["a2", "b1"], toDecade: 1950)
-        #expect(store.sorting.estimate("b1") == 1953)
+        #expect(store.sorting.looseDating(of: "b1").year == 1953)
         #expect(store.sorting.place(of: "a2") == loosePlace)
     }
 }
@@ -1112,7 +1112,7 @@ func sampleData() -> PhotoData {
         let t = s.timeline()
         #expect(t.count == 3)
         let albums = AlbumFilter().apply(to: t) { s.name(of: $0) }
-        #expect(albums.map(\.decade) == [Sorting.decade(s.estimate(album: "a1", photos: ["a1", "a2"]))])
+        #expect(albums.map(\.decade) == [s.dating(ofAlbum: "a1").decade])
         #expect(albums.allSatisfy { $0.loose.isEmpty })
     }
 }
@@ -1467,6 +1467,34 @@ func sampleData() -> PhotoData {
         #expect(order(sorting, same) == ["f"] + albums)
     }
 
+    @Test func eachSourceGivesOneDating() {
+        var state = UserState()
+        var dated = AlbumInfo(name: "X")
+        _ = dated.setYear(from: "n. 24.6.1976")
+        state.albums = ["new:X": dated, "new:Y": AlbumInfo(name: "Y")]
+        state.moves = ["a": "new:X", "b": "new:Y", "c": "new:Y"]
+        state.years = ["a": 1950, "u": 1968]
+        let s = Sorting(data: PhotoData(json: [
+            "single": ["a", "b", "c", "u", "k", "e", "n"], "cap": ["a": "Häät 1951", "b": "Kesä 23.5.1963", "k": "Joulu 1971"],
+            "firstYears": ["b": 1975, "c": 1975, "e": 1981],
+        ]), state: state)
+        func check(_ photo: String, _ source: Dating.Source, _ year: Int, _ text: String, _ date: String?) {
+            let d = s.dating(of: photo)
+            #expect(d.source == source && d.year == year && d.text == text && d.date?.text == date, "\(photo): \(d)")
+        }
+        // The album of the user comes before the caption and the year of the photo.
+        check("a", .user, 1976, "n. 24.6.1976", "24.6.1976")
+        check("b", .caption, 1963, "23.5.1963", "23.5.1963")
+        check("c", .estimate, 1975, "n. 1975", "1.1.1975")
+        check("u", .user, 1968, "1968", "1.1.1968")
+        check("k", .caption, 1971, "1971", "1.1.1971")
+        check("e", .estimate, 1981, "n. 1981", "1.1.1981")
+        // A photo without a first year shows the year of today, but Photos does not get it.
+        check("n", .estimate, Sorting.thisYear, "n. \(Sorting.thisYear)", nil)
+        // The photo of an album has its own year for a move to the loose photos.
+        #expect(s.looseDating(of: "a").decade == 1950)
+    }
+
     @Test func anOldCaptionKeepsTheOrderOfTheAlbum() {
         let data = PhotoData(json: [
             "single": ["x", "p1", "p2", "p3"], "cap": ["p2": "Häät 1950"],
@@ -1561,7 +1589,7 @@ func sampleData() -> PhotoData {
         data.readYears(["p": 1970, "q": 1975, "r": 1973, "s": 1980])
         let sorting = Sorting(data: data, state: state)
         #expect(sorting.yearsChangedInPhotos(since: old) == ["p": 1970, "r": 1973])
-        #expect(sorting.estimate("q") == 1960 && sorting.estimate("s") == 1980)
+        #expect(sorting.looseDating(of: "q").year == 1960 && sorting.looseDating(of: "s").year == 1980)
         // The write of the years of the app changes nothing.
         data.readYears(["p": 1968, "q": 1960])
         #expect(Sorting(data: data, state: state).yearsChangedInPhotos(since: ["p": 2026, "q": 2026]).isEmpty)
@@ -1572,12 +1600,12 @@ func sampleData() -> PhotoData {
         data.captions = [:]
         var state = UserState()
         state.moves = ["a2": "b1", "a3": "b1"]
-        #expect(Sorting(data: data, state: state).estimate(album: "b1", photos: ["a2", "a3", "b1", "b2"]) == 1955)
+        #expect(Sorting(data: data, state: state).dating(ofAlbum: "b1").year == 1955)
         // Photos gets the year of the album for all its photos. The photos that left the album a1 do not change its year.
         data.readYears(["a1": 2026, "a2": 2026, "a3": 2026, "b1": 2026, "b2": 2026])
         data.readYears(["a1": 1975, "a2": 1955, "a3": 1955, "b1": 1955, "b2": 1955])
         let sorting = Sorting(data: data, state: state)
-        #expect(sorting.estimate(album: "a1", photos: ["a1"]) == 1975)
-        #expect(sorting.estimate(album: "b1", photos: ["a2", "a3", "b1", "b2"]) == 1955)
+        #expect(sorting.dating(ofAlbum: "a1").year == 1975)
+        #expect(sorting.dating(ofAlbum: "b1").year == 1955)
     }
 }

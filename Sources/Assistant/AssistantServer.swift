@@ -163,7 +163,7 @@ struct AssistantTools {
     static let list: [MCP.Tool] = [
         MCP.Tool(name: "list_albums", description: "Lists the albums: key, name, year, number of photos, print types and captions. Also counts the loose photos by decade.",
                  inputSchema: ["type": "object", "properties": [:]]),
-        MCP.Tool(name: "list_loose", description: "Lists the loose photos with the estimated year, the print type and the caption.",
+        MCP.Tool(name: "list_loose", description: "Lists the loose photos with the year (\"n.\" is an estimate), the print type and the caption.",
                  inputSchema: ["type": "object", "properties": ["decade": ["type": "integer", "description": "Only this decade, for example 1970."]]]),
         MCP.Tool(name: "show_album", description: "Shows the photos of an album as one numbered contact sheet image, \(ContactSheet.maxPhotos) photos at a time.",
                  inputSchema: ["type": "object", "properties": ["album": ["type": "string"], "offset": ["type": "integer", "description": "The first photo, from 0."]],
@@ -187,22 +187,22 @@ struct AssistantTools {
         let s = store.sorting
         var lines: [String] = []
         for a in s.albumsWithPhotos {
-            let year = s.yearLabel(of: a.key, photos: a.photos)
+            let year = s.dating(ofAlbum: a.key)
             let types = Dictionary(grouping: a.photos.compactMap { s.data.types[$0]?.name }, by: { $0 }).mapValues(\.count)
                 .sorted { $0.value > $1.value }.prefix(2).map { "\($0.key) ×\($0.value)" }.joined(separator: "; ")
             let caps = Set(a.photos.compactMap { s.data.captions[$0] }).prefix(3).joined(separator: " | ")
             lines.append("- key \(a.key) · \"\(s.name(of: a.key))\" · \(year.isEstimate ? year.text + " (arvio)" : year.text) · \(photoCount(a.photos.count))"
                          + (types.isEmpty ? "" : " · \(types)") + (caps.isEmpty ? "" : " · kuvatekstit: \(caps)"))
         }
-        let byDecade = Dictionary(grouping: s.loose, by: { Sorting.decade(s.estimate($0)) }).mapValues(\.count).sorted { $0.key < $1.key }
+        let byDecade = Dictionary(grouping: s.loose, by: { s.looseDating(of: $0).decade }).mapValues(\.count).sorted { $0.key < $1.key }
         lines.append("Loose photos: " + byDecade.map { "\(decadeTitle($0.key)) \($0.value)" }.joined(separator: ", "))
         return lines.joined(separator: "\n")
     }
 
     func looseList(decade: Int?) -> String {
         let s = store.sorting
-        return s.loose.filter { decade == nil || Sorting.decade(s.estimate($0)) == decade }.map { p in
-            "- \(p) · n. \(s.estimate(p)) · \(s.data.types[p]?.name ?? PrintType.unknownName)" + (s.data.captions[p].map { " · \($0)" } ?? "")
+        return s.loose.filter { decade == nil || s.looseDating(of: $0).decade == decade }.map { p in
+            "- \(p) · \(s.dating(of: p).text) · \(s.data.types[p]?.name ?? PrintType.unknownName)" + (s.data.captions[p].map { " · \($0)" } ?? "")
         }.joined(separator: "\n")
     }
 
