@@ -5,6 +5,7 @@ import Foundation
 ///   data.json   the photos, and the groups of an older version.
 ///   state.json  the changes of the user: the albums, the moves and the years.
 ///   ids.json    the Photos id of each photo, by the name of the photo.
+///   albums.json the Photos id of each album that the app exported, by the key of the album.
 ///   varmuuskopiot/  a copy of the three files before each import.
 ///   thumbs/, big/  copies of the photos from an older version. The view uses them only when the library does not give a photo.
 /// The import and the check of the albums use the project outside the main actor.
@@ -13,9 +14,26 @@ nonisolated final class Project: @unchecked Sendable {
     let folder: URL
     private var state: [String: [String: JSONValue]] = ["groups": [:], "moves": [:], "years": [:]]
     private var photoIds: [String: String] = [:]
+    private var albumIds: [String: String] = [:]
     private let lock = NSLock()
 
     var ids: [String: String] { lock.withLock { photoIds } }
+
+    /// The Photos ids of the exported albums, by the key of the album.
+    /// They tell what Photos has, so undo and the import do not change them.
+    var exportedAlbums: [String: String] { lock.withLock { albumIds } }
+
+    /// Removes the Photos ids of albums that Photos does not have any more.
+    func forgetExported(ids: Set<String>) {
+        let all = lock.withLock { albumIds = albumIds.filter { !ids.contains($0.value) }; return albumIds }
+        write(all, to: albumsURL)
+    }
+
+    /// Keeps the Photos id of an album after its export.
+    func setExported(album key: String, id: String) {
+        let all = lock.withLock { albumIds[key] = id; return albumIds }
+        write(all, to: albumsURL)
+    }
 
     static var root: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -42,11 +60,13 @@ nonisolated final class Project: @unchecked Sendable {
             for (k, v) in s { state[k] = v }
         }
         if let d = try? Data(contentsOf: idsURL), let m = try? JSONDecoder().decode([String: String].self, from: d) { photoIds = m }
+        if let d = try? Data(contentsOf: albumsURL), let m = try? JSONDecoder().decode([String: String].self, from: d) { albumIds = m }
     }
 
     var dataURL: URL { folder.appendingPathComponent("data.json") }
     var stateURL: URL { folder.appendingPathComponent("state.json") }
     var idsURL: URL { folder.appendingPathComponent("ids.json") }
+    var albumsURL: URL { folder.appendingPathComponent("albums.json") }
     var thumbs: URL { folder.appendingPathComponent("thumbs", isDirectory: true) }
     var bigs: URL { folder.appendingPathComponent("big", isDirectory: true) }
     var exists: Bool { FileManager.default.fileExists(atPath: dataURL.path) }

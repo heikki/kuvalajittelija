@@ -136,39 +136,53 @@ nonisolated enum Library {
         return list.count
     }
 
-    /// One album to make: its name, its subfolder (for example "1960-luku") and its photos in order.
-    struct Plan { let name: String; let folder: String; let ids: [String] }
+    /// The ids of the photos that Photos has now, by the name of the photo.
+    static func present(_ ids: [String: String]) -> [String: String] {
+        var found = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: Array(ids.values), options: nil).enumerateObjects { a, _, _ in found.insert(a.localIdentifier) }
+        return ids.filter { found.contains($0.value) }
+    }
 
-    /// Makes the albums in subfolders of a folder of the library. Puts the photos in the given order as the custom order of the album.
-    /// An album with the same name in the folder or in one of its subfolders gets the new photos and the new order.
-    /// The app made it at an earlier export. If its subfolder is not correct now, the album moves to the correct subfolder.
-    @concurrent static func make(_ plans: [Plan], folder title: String) async throws -> (made: Int, updated: [String]) {
-        let root = try await folder(title, in: nil)
-        // Find the albums of earlier exports and the folder that holds each one.
-        var existing: [String: (album: PHAssetCollection, parent: PHCollectionList)] = [:]
-        func walk(_ list: PHCollectionList) {
+    /// The albums in the export folder and in its subfolders. Makes nothing in Photos.
+    static func exportedAlbums() -> [ExportedAlbum] {
+        guard let root = existingFolder(exportFolder, in: nil) else { return [] }
+        return collections(in: root).map { ExportedAlbum(id: $0.album.localIdentifier, name: $0.album.localizedTitle ?? "", folder: $0.folder) }
+    }
+
+    /// The albums of a folder and of its subfolders, each with the folder that holds it. An album directly in the folder has an empty folder name.
+    private static func collections(in root: PHCollectionList) -> [(album: PHAssetCollection, parent: PHCollectionList, folder: String)] {
+        var out: [(album: PHAssetCollection, parent: PHCollectionList, folder: String)] = []
+        func walk(_ list: PHCollectionList, _ name: String) {
             PHCollection.fetchCollections(in: list, options: nil).enumerateObjects { c, _, _ in
-                if let a = c as? PHAssetCollection, let t = a.localizedTitle, existing[t] == nil { existing[t] = (a, list) }
-                if let f = c as? PHCollectionList { walk(f) }
+                if let a = c as? PHAssetCollection { out.append((a, list, name)) }
+                if let f = c as? PHCollectionList { walk(f, f.localizedTitle ?? "") }
             }
         }
-        walk(root)
+        walk(root, "")
+        return out
+    }
+
+    /// Writes the albums of an export plan to subfolders of the export folder. The order of the photos becomes the custom order of the album.
+    /// An existing album gets the name, the photos and the subfolder of the plan.
+    /// Calls done after each album with its key and its Photos id, so that an error does not lose the ids of the albums before it.
+    @concurrent static func write(albums: [ExportPlan.Album], done: @Sendable (_ key: String, _ id: String) -> Void) async throws {
+        let root = try await folder(exportFolder, in: nil)
+        var existing: [String: (album: PHAssetCollection, parent: PHCollectionList)] = [:]
+        for c in collections(in: root) { existing[c.album.localIdentifier] = (c.album, c.parent) }
         var subfolders: [String: PHCollectionList] = [:]
-        var made = 0, updated: [String] = [], done = Set<String>()
-        for plan in plans {
-            // Two albums with one name go into one album.
-            if !done.insert(plan.name).inserted { continue }
+        for plan in albums {
             let target: PHCollectionList
             if let f = subfolders[plan.folder] { target = f } else { target = try await folder(plan.folder, in: root); subfolders[plan.folder] = target }
-            let assets = PHAsset.fetchAssets(withLocalIdentifiers: plan.ids, options: nil)
             var byId: [String: PHAsset] = [:]
-            assets.enumerateObjects { a, _, _ in byId[a.localIdentifier] = a }
-            let ordered = plan.ids.compactMap { byId[$0] }
-            let old = existing[plan.name]
+            PHAsset.fetchAssets(withLocalIdentifiers: plan.photos, options: nil).enumerateObjects { a, _, _ in byId[a.localIdentifier] = a }
+            let ordered = plan.photos.compactMap { byId[$0] }
+            let old = plan.existing.flatMap { existing[$0] }
+            var id = old?.album.localIdentifier
             try await PHPhotoLibrary.shared().performChanges {
                 if let (album, parent) = old {
                     let now = PHAsset.fetchAssets(in: album, options: nil)
                     let req = PHAssetCollectionChangeRequest(for: album, assets: now)
+                    if album.localizedTitle != plan.name { req?.title = plan.name }
                     req?.removeAssets(now)
                     req?.insertAssets(ordered as NSArray, at: IndexSet(integersIn: 0..<ordered.count))
                     if parent.localIdentifier != target.localIdentifier {
@@ -178,23 +192,39 @@ nonisolated enum Library {
                 } else {
                     let req = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: plan.name)
                     req.insertAssets(ordered as NSArray, at: IndexSet(integersIn: 0..<ordered.count))
+                    id = req.placeholderForCreatedAssetCollection.localIdentifier
                     PHCollectionListChangeRequest(for: target)?.addChildCollections([req.placeholderForCreatedAssetCollection] as NSArray)
                 }
             }
-            if old != nil { updated.append(plan.name) } else { made += 1 }
+            if let id { done(plan.key, id) }
         }
-        return (made, updated)
     }
 
-    /// Finds a folder by its name at the top level or in a parent folder. Makes the folder when it is not there.
-    static func folder(_ title: String, in parent: PHCollectionList?) async throws -> PHCollectionList {
+    /// Removes albums of the export folder from Photos. The photos stay in the library.
+    /// An album that is not in the export folder now stays.
+    @concurrent static func remove(albums ids: Set<String>) async throws {
+        guard let root = existingFolder(exportFolder, in: nil) else { return }
+        let albums = collections(in: root).map(\.album).filter { ids.contains($0.localIdentifier) }
+        guard !albums.isEmpty else { return }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCollectionChangeRequest.deleteAssetCollections(albums as NSArray)
+        }
+    }
+
+    /// Finds a folder by its name at the top level or in a parent folder.
+    private static func existingFolder(_ title: String, in parent: PHCollectionList?) -> PHCollectionList? {
         let list: PHFetchResult<PHCollection> = parent.map { PHCollection.fetchCollections(in: $0, options: nil) }
             ?? PHCollectionList.fetchTopLevelUserCollections(with: nil)
         var found: PHCollectionList?
         list.enumerateObjects { c, _, stop in
             if let f = c as? PHCollectionList, f.localizedTitle == title { found = f; stop.pointee = true }
         }
-        if let found { return found }
+        return found
+    }
+
+    /// Finds a folder by its name at the top level or in a parent folder. Makes the folder when it is not there.
+    static func folder(_ title: String, in parent: PHCollectionList?) async throws -> PHCollectionList {
+        if let found = existingFolder(title, in: parent) { return found }
         var placeholder: PHObjectPlaceholder?
         try await PHPhotoLibrary.shared().performChanges {
             let req = PHCollectionListChangeRequest.creationRequestForCollectionList(withTitle: title)

@@ -22,14 +22,6 @@ struct YearRow: Equatable, Identifiable {
     var id: Int { year }
 }
 
-struct ExportItem: Equatable, Codable {
-    let name: String
-    /// The subfolder of the album, for example "1970-luku".
-    let decade: String
-    let date: String
-    let files: [String]
-}
-
 /// The albums and the loose photos that the photo data and the changes of the user give.
 /// It follows the rules of the earlier web page, so that old projects give the same result.
 struct Sorting {
@@ -237,16 +229,5 @@ struct Sorting {
             }.map(\.photo)
             return Decade(decade: d, years: years, loose: l)
         }
-    }
-
-    /// The albums for the export to Photos, in year order. The date is the date of the user.
-    func exportPlan() -> [ExportItem] {
-        albumsWithPhotos.enumerated()
-            .map { (i: $0.offset, album: $0.element, year: year(of: $0.element.key, photos: $0.element.photos)) }
-            .sorted { $0.year != $1.year ? $0.year < $1.year : $0.i < $1.i }
-            .map { e in
-                let date = state.albums[e.album.key]?.userDate ?? ""
-                return ExportItem(name: name(of: e.album.key), decade: decadeTitle(Self.decade(e.year)), date: date, files: e.album.photos)
-            }
     }
 }

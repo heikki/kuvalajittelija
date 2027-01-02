@@ -108,7 +108,7 @@ func sampleData() -> PhotoData {
         #expect(caption.text == "n. 1955" && caption.isEstimate)
         let estimate = Sorting(data: sampleData(), state: UserState()).yearLabel(of: "a1", photos: ["a1", "a2", "a3"])
         #expect(estimate.text == "n. 1975" && estimate.isEstimate)
-        #expect(s.exportPlan().first { $0.name == "Juhannus" }?.date == "24.6.1968")
+        #expect(s.state.albums["a1"]?.userDate == "24.6.1968")
     }
 
     @Test func photoYearLabels() {
@@ -189,10 +189,55 @@ func sampleData() -> PhotoData {
         #expect(t[0].years.map(\.year) == [1955])
         #expect(t[1].years.map(\.year) == [1975])
         #expect(t[1].loose == ["s1", "s2"])
-        #expect(s.exportPlan() == [
-            ExportItem(name: "Ryhmä 2", decade: "1950-luku", date: "", files: ["b1", "b2"]),
-            ExportItem(name: "Ryhmä 1", decade: "1970-luku", date: "", files: ["a1", "a2", "a3"]),
+        #expect(s.exportPlan(ids: ids(s)).albums == [
+            .init(key: "b1", name: "Ryhmä 2", folder: "1950-luku", photos: ["id-b1", "id-b2"], existing: nil),
+            .init(key: "a1", name: "Ryhmä 1", folder: "1970-luku", photos: ["id-a1", "id-a2", "id-a3"], existing: nil),
         ])
+    }
+
+    /// A Photos id for each photo.
+    func ids(_ s: Sorting) -> [String: String] { Dictionary(uniqueKeysWithValues: s.photos.map { ($0, "id-" + $0) }) }
+
+    @Test func exportKeepsAlbumsWithTheSameName() {
+        var state = UserState()
+        state.albums["a1"] = AlbumInfo(name: "Joulu")
+        state.albums["b1"] = AlbumInfo(name: "Joulu")
+        let s = Sorting(data: sampleData(), state: state)
+        // An older version made only one of them. The album of the same decade gets it.
+        let old = ExportedAlbum(id: "P1", name: "Joulu", folder: "1970-luku")
+        let plan = s.exportPlan(ids: ids(s), inPhotos: [old])
+        #expect(plan.albums.map(\.name) == ["Joulu", "Joulu"])
+        #expect(plan.albums.map(\.existing) == [nil, "P1"])
+        #expect(plan.unknown.isEmpty)
+        // The next export finds both by their ids, also when Photos has them in another folder or with another name.
+        let both = [ExportedAlbum(id: "P1", name: "Muu", folder: ""), ExportedAlbum(id: "P2", name: "Joulu", folder: "1970-luku")]
+        #expect(s.exportPlan(ids: ids(s), written: ["a1": "P1", "b1": "P2"], inPhotos: both).albums.map(\.existing) == ["P2", "P1"])
+    }
+
+    @Test func exportFollowsANewNameAndRemovesItsOldAlbums() {
+        var state = UserState()
+        state.albums["a1"] = AlbumInfo(name: "Juhannus")
+        let s = Sorting(data: sampleData(), state: state)
+        let old = ExportedAlbum(id: "P3", name: "Poistettu", folder: "1960-luku")
+        let other = ExportedAlbum(id: "P4", name: "Oma", folder: "")
+        let plan = s.exportPlan(ids: ids(s), written: ["a1": "P1", "b1": "P2", "new:Poistettu": "P3"],
+                                inPhotos: [ExportedAlbum(id: "P1", name: "Ryhmä 1", folder: "1970-luku"), old, other])
+        // The user removed the album P2 in Photos, so the export makes it again.
+        #expect(plan.albums.map(\.name) == ["Ryhmä 2", "Juhannus"])
+        #expect(plan.albums.map(\.existing) == [nil, "P1"])
+        #expect(plan.removed == [old])
+        // The app did not make this album, so it stays.
+        #expect(plan.unknown == [other])
+    }
+
+    @Test func exportTellsTheMissingPhotos() {
+        let s = Sorting(data: sampleData(), state: UserState())
+        let b = ExportedAlbum(id: "P2", name: "Ryhmä 2", folder: "1950-luku")
+        let plan = s.exportPlan(ids: ["a1": "id-a1", "a3": "id-a3"], inPhotos: [b])
+        #expect(plan.albums.map(\.photos) == [["id-a1", "id-a3"]])
+        #expect(plan.missing == [.init(name: "Ryhmä 2", count: 2), .init(name: "Ryhmä 1", count: 1)])
+        // The album with no photos is still in the project, so its album in Photos is not unknown.
+        #expect(plan.unknown.isEmpty)
     }
 }
 
@@ -243,6 +288,15 @@ func sampleData() -> PhotoData {
         #expect(again.state == store.state)
     }
 
+    @Test func theProjectKeepsTheExportedAlbums() throws {
+        let project = try store().project
+        project.setExported(album: "a1", id: "P1")
+        project.setExported(album: "new:Joulu", id: "P2")
+        #expect(Project(folder: project.folder).exportedAlbums == ["a1": "P1", "new:Joulu": "P2"])
+        project.forgetExported(ids: ["P1"])
+        #expect(Project(folder: project.folder).exportedAlbums == ["new:Joulu": "P2"])
+    }
+
     @Test func importKeepsACopy() throws {
         let store = try store()
         let project = store.project
@@ -257,14 +311,13 @@ func sampleData() -> PhotoData {
 
     @Test func looseOrder() throws {
         let store = try store()
-        let albums = store.sorting.albums, plan = store.sorting.exportPlan()
+        let albums = store.sorting.albums
         #expect(store.sorting.timeline().last?.loose == ["s1", "s2"])
         let decade = try #require(store.timeline.last?.decade)
         store.put(["s2"], in: .loose(decade: decade), order: ["s2", "s1"])
         #expect(store.sorting.timeline().last?.loose == ["s2", "s1"])
         // The order of the loose photos is no album and no place.
         #expect(store.sorting.albums == albums)
-        #expect(store.sorting.exportPlan() == plan)
         #expect(store.sorting.place(of: "s1") == loosePlace)
         // A new loose photo comes after the photos in the order of the user.
         store.removeFromAlbum(["b2"])

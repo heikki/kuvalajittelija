@@ -192,33 +192,62 @@ extension AppModel {
         window?.makeFirstResponder(window?.contentView)
         Task {
             try? await Task.sleep(for: .milliseconds(50))
-            confirmExport(store.sorting.exportPlan())
+            guard await Library.requestAccess() else {
+                alert("Ei lupaa Kuviin", "Salli Kuvalajittelijalle pääsy kohdassa Järjestelmäasetukset › Tietosuoja ja turvallisuus › Kuvat.")
+                return
+            }
+            confirmExport(store.sorting.exportPlan(ids: Library.present(project.ids), written: project.exportedAlbums, inPhotos: Library.exportedAlbums()))
         }
     }
 
-    func confirmExport(_ list: [ExportItem]) {
-        let folder = Library.exportFolder
-        let plans = list.map { e in
-            Library.Plan(name: e.name, folder: e.decade, ids: e.files.compactMap { project.ids[$0] })
-        }.filter { !$0.ids.isEmpty }
-        guard !plans.isEmpty else { alert("Ei albumeja", "Projektissa ei ole albumeja, joissa on kuvia."); return }
+    func confirmExport(_ plan: ExportPlan) {
+        guard !plan.albums.isEmpty || !plan.removed.isEmpty else { alert("Ei albumeja", "Projektissa ei ole albumeja, joissa on kuvia."); return }
+        let updated = plan.albums.filter { $0.existing != nil }.count, new = plan.albums.count - updated
         let a = NSAlert()
-        a.messageText = "Luodaanko \(plans.count) albumia Kuviin?"
-        a.informativeText = "Albumit tulevat kansioon ”\(folder)” vuosikymmenten alikansioihin. Kuvat ovat albumissa samassa järjestyksessä kuin aikajanalla. Kansiossa jo olevan nimisen albumin kuvat ja järjestys päivitetään."
-        a.addButton(withTitle: "Luo albumit")
+        a.messageText = "Viedäänkö Kuviin \(albumCount(plan.albums.count))?"
+        a.informativeText = "Uusia on \(new) ja päivitettäviä \(updated). Albumit tulevat kansioon ”\(Library.exportFolder)” vuosikymmenten alikansioihin. Päivitettävä albumi saa aikajanan nimen, kuvat ja järjestyksen. Kuvat, jotka olet itse lisännyt siihen Kuvissa, poistuvat albumista mutta eivät kirjastosta."
+        if !plan.removed.isEmpty {
+            // The user must see each album that goes away, so the list is complete.
+            a.informativeText += "\n\nKuvista poistetaan \(albumCount(plan.removed.count)), koska niitä ei enää ole lajittelijassa: "
+                + plan.removed.map(Self.title).joined(separator: ", ") + ". Kuvat jäävät kirjastoon."
+        }
+        a.addButton(withTitle: "Vie albumit")
         a.addButton(withTitle: "Kumoa")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         run { [self] in
-            status("Luodaan albumeja…")
+            status("Viedään albumeja…")
             do {
-                let r = try await Library.make(plans, folder: folder)
-                var text = "Kansioon ”\(folder)” tuli \(r.made) albumia."
-                if !r.updated.isEmpty { text += " \(r.updated.count) albumia oli jo olemassa, ja niiden kuvat ja järjestys päivitettiin." }
-                alert("Albumit luotu", text)
+                try await Library.write(albums: plan.albums) { [project] key, id in project.setExported(album: key, id: id) }
+                if !plan.removed.isEmpty {
+                    let ids = Set(plan.removed.map(\.id))
+                    try await Library.remove(albums: ids)
+                    project.forgetExported(ids: ids)
+                }
+                var text = ["Kansiossa ”\(Library.exportFolder)” on nyt \(new) uutta ja \(updated) päivitettyä albumia."]
+                if !plan.removed.isEmpty { text.append("Kuvista poistettiin \(albumCount(plan.removed.count)).") }
+                if !plan.missing.isEmpty {
+                    text.append("Kuvista puuttui \(photoCount(plan.missing.reduce(0) { $0 + $1.count })): "
+                        + Self.list(plan.missing.map { "\($0.name) (\($0.count))" }) + ".")
+                }
+                if !plan.unknown.isEmpty {
+                    text.append("Näitä kansion albumeja ei ole lajittelijassa: "
+                        + Self.list(plan.unknown.map(Self.title))
+                        + ". Ne jäivät ennalleen, ja voit poistaa ne Kuvissa.")
+                }
+                alert("Albumit viety", text.joined(separator: "\n\n"))
             } catch {
-                alert("Albumien luonti epäonnistui", error.localizedDescription)
+                alert("Albumien vienti epäonnistui", error.localizedDescription)
             }
         }
+    }
+
+    private func albumCount(_ n: Int) -> String { n == 1 ? "1 albumi" : "\(n) albumia" }
+
+    private static func title(_ a: ExportedAlbum) -> String { a.folder.isEmpty ? a.name : "\(a.name) (\(a.folder))" }
+
+    /// The first names of a list, and the number of the others.
+    private static func list(_ names: [String]) -> String {
+        names.prefix(12).joined(separator: ", ") + (names.count > 12 ? " ja \(names.count - 12) muuta" : "")
     }
 }
 
