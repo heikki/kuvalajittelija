@@ -315,7 +315,7 @@ struct Lightbox: View {
         } else {
             t = sorting.name(of: place)
         }
-        let seq = ui.sequence(of: photo)
+        let seq = ui.page.sequence(of: photo)
         if seq.count > 1, let i = seq.firstIndex(of: photo) { t += " · \(i + 1)/\(seq.count)" }
         return t
     }
@@ -342,40 +342,21 @@ struct Lightbox: View {
             return true
         }
         guard !moving else { return false }
-        if press.key == .upArrow || press.key == .downArrow {
-            // Up and down: the first photo of the album or loose photo block above or below, in the order of the page.
-            let blocks = ui.blocks()
-            guard let b = blocks.firstIndex(where: { $0.contains(photo) }) else { return true }
-            let t = b + (press.key == .downArrow ? 1 : -1)
-            if t >= 0, t < blocks.count, let first = blocks[t].first { ui.go(to: first, repeated: repeated) }
-            return true
-        }
-        let seq = ui.sequence(of: photo)
-        guard let i = seq.firstIndex(of: photo) else { return false }
-        let place = store.sorting.place(of: photo)
-        if press.modifiers.contains(.option), press.key == .leftArrow || press.key == .rightArrow {
-            // The loose photos of a decade and an album keep their own orders.
-            // A loose photo moves among the shown loose photos of its decade.
-            let group = place == loosePlace ? ui.looseGroup(of: photo) : seq
-            guard let k = group.firstIndex(of: photo) else { return true }
-            let t = k + (press.key == .rightArrow ? 1 : -1)
-            guard t >= 0, t < group.count else { return true }
-            var order = group
-            order.remove(at: k)
-            order.insert(photo, at: t)
-            let target: Place = place == loosePlace ? .loose(decade: Sorting.decade(store.sorting.estimate(photo))) : .album(place)
-            ui.put([photo], in: target, shown: order)
-            return true
-        }
-        var j = i
+        let option = press.modifiers.contains(.option), count = press.modifiers.contains(.shift) ? 10 : 1
+        let step: Page.Step
         switch press.key {
-        case .leftArrow: j = max(0, i - (press.modifiers.contains(.shift) ? 10 : 1))
-        case .rightArrow: j = min(seq.count - 1, i + (press.modifiers.contains(.shift) ? 10 : 1))
-        case .home: j = 0
-        case .end: j = seq.count - 1
+        case .leftArrow where option, .rightArrow where option:
+            if let new = ui.page.order(moving: photo, by: press.key == .rightArrow ? 1 : -1) { ui.put([photo], in: new.place, shown: new.photos) }
+            return true
+        case .leftArrow: step = .photos(-count)
+        case .rightArrow: step = .photos(count)
+        case .upArrow: step = .block(-1)
+        case .downArrow: step = .block(1)
+        case .home: step = .first
+        case .end: step = .last
         default: return false
         }
-        if j != i { ui.go(to: seq[j], repeated: repeated) }
+        if let to = ui.page.photo(step, from: photo) { ui.go(to: to, repeated: repeated) }
         return true
     }
 }

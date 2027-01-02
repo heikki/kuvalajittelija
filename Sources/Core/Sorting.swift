@@ -14,6 +14,8 @@ struct Decade: Equatable, Identifiable {
     let loose: [String]
     var id: Int { decade }
     var title: String { decadeTitle(decade) }
+    /// The albums of the decade, in time order.
+    var albums: [Album] { years.flatMap(\.albums) }
 }
 
 struct YearRow: Equatable, Identifiable {

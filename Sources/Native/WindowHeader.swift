@@ -16,7 +16,7 @@ struct TimelineHeader: View {
     @FocusState private var searching: Bool
 
     var body: some View {
-        let topics = topics()
+        let topics = ui.page.topics
         let now = topics.first { $0.topic.pattern == ui.filter.topic } ?? topics[0]
         HStack(spacing: 12) {
             PillMenu(title: "\(now.title) (\(now.count))", active: !ui.filter.topic.isEmpty) {
@@ -34,18 +34,6 @@ struct TimelineHeader: View {
         .padding(.trailing, 16)
         .frame(height: headerHeight)
         .windowHandle()
-    }
-
-    /// The topics with the counts of their albums. A topic looks in all years, so its count is of all years.
-    /// When the user chose a decade of the result, the counts are of the decade. The first choice always follows the decade.
-    private func topics() -> [(topic: AlbumFilter.Topic, title: String, count: Int)] {
-        let sorting = model.store.sorting
-        func names(_ decades: [Decade]) -> [String] { decades.flatMap { $0.years.flatMap { $0.albums.map { sorting.name(of: $0.key) } } } }
-        let all = model.store.timeline, shown = names(ui.choice.apply(to: all))
-        return ui.filter.topicCounts(ui.filter.isOn ? shown : names(all)).map { t in
-            guard t.topic.pattern.isEmpty else { return (t.topic, t.topic.title, t.count) }
-            return (t.topic, ui.choice.decade.map { "\($0)-luvun albumit" } ?? t.topic.title, shown.count)
-        }
     }
 
     /// The search field. ⌘F goes to it, and Esc clears it.

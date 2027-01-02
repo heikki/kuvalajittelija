@@ -19,17 +19,9 @@ struct DecadeRail: View {
     /// The space for the longest bar.
     private var bar: CGFloat { Self.widths.clamp(width) - 2 * (Self.outside + Self.inside) - 4 }
 
-    private struct Row: Identifiable {
-        let decade: Int
-        let inAlbums: Int
-        let loose: Int
-        let found: Int
-        var id: Int { decade }
-    }
-
     var body: some View {
         let on = ui.filter.isOn
-        let rows = rows(filtered: on)
+        let rows = ui.page.rows
         let most = max(1, rows.map { $0.inAlbums + $0.loose }.max() ?? 1)
         VStack(alignment: .leading, spacing: headerGap) {
             // The buttons of the window are here.
@@ -57,14 +49,6 @@ struct DecadeRail: View {
         }
         // The edge goes over the page a little.
         .zIndex(1)
-    }
-
-    private func rows(filtered: Bool) -> [Row] {
-        let found = filtered ? Dictionary(uniqueKeysWithValues: ui.matches().map { ($0.decade, $0.years.reduce(0) { $0 + $1.albums.count }) }) : [:]
-        return store.timeline.map { d in
-            Row(decade: d.decade, inAlbums: d.years.reduce(0) { $0 + $1.albums.reduce(0) { $0 + $1.photos.count } },
-                loose: d.loose.count, found: found[d.decade] ?? 0)
-        }
     }
 
     private func button<Bars: View>(_ decade: Int?, _ title: String, _ count: Int, dim: Bool, @ViewBuilder bars: () -> Bars) -> some View {
@@ -95,7 +79,7 @@ struct DecadeRail: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func bars(_ r: Row, _ most: Int) -> some View {
+    private func bars(_ r: Page.Row, _ most: Int) -> some View {
         HStack(spacing: 2) {
             ForEach([(r.inAlbums, Color.albumBar), (r.loose, Color.looseBarMark)].filter { $0.0 > 0 }, id: \.1) { n, colour in
                 Capsule().fill(colour).frame(width: max(4, bar * CGFloat(n) / CGFloat(most)), height: 6)

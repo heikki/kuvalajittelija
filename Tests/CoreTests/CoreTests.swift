@@ -966,6 +966,79 @@ func sampleData() -> PhotoData {
     }
 }
 
+/// Two albums and four loose photos. The album K is from 1955 and the album J from 1975. All names are made up.
+@Suite struct Pages {
+    func page(_ choice: PageChoice) -> Page {
+        let data = PhotoData(json: [
+            "groups": [["k1", "k2", "k3"], ["j1", "j2"]], "names": ["Kesä", "Joulu"],
+            "single": ["m1", "m2", "v1", "v2"],
+            "type": [
+                "m1": [60, 60, "mustavalkoinen", ""], "m2": [60, 60, "mustavalkoinen", ""],
+                "v1": [125, 88, "värikuva", ""], "v2": [125, 88, "värikuva", ""],
+            ],
+            "firstYears": ["k1": 1955, "k2": 1955, "k3": 1955, "j1": 1975, "j2": 1975, "m1": 1955, "m2": 1955, "v1": 1955, "v2": 1975],
+        ])
+        let sorting = Sorting(data: data, state: UserState())
+        return choice.page(of: sorting, sorting.timeline())
+    }
+
+    @Test func theDecadeOfTheLoosePhotosGoesWithTheSearch() {
+        var c = PageChoice(decade: 1970)
+        c.filter.text = "kesä"
+        c.looseFilter.selection = "d1950"
+        #expect(page(c).looseSections.map(\.decade) == [1950])
+        // The page goes back to the 1970s, so the side bar shows all loose photos of the 1970s.
+        c.filter.text = ""
+        #expect(c.decade == 1970 && c.looseFilter.selection == "")
+        #expect(page(c).looseSections.flatMap(\.photos) == ["v2"])
+        // A colour is a choice in each decade, so it stays.
+        c.looseFilter.selection = "bw"
+        c.choose(1950)
+        #expect(page(c).looseSections.flatMap(\.photos) == ["m1", "m2"])
+        #expect(page(c).looseMenu.now.title == "Mustavalkoiset")
+    }
+
+    @Test func theCountsAgreeWithTheAlbums() {
+        var c = PageChoice()
+        #expect(page(c).rows == [Page.Row(decade: 1950, inAlbums: 3, loose: 3, found: 0), Page.Row(decade: 1970, inAlbums: 2, loose: 1, found: 0)])
+        c.filter.topic = "joulu"
+        #expect(page(c).decades.flatMap(\.albums).map(\.key) == ["j1"])
+        #expect(page(c).rows.map(\.found) == [0, 1])
+        c.choose(1950)
+        #expect(page(c).decades.isEmpty && page(c).foundInAllYears == 1)
+        #expect(page(c).topics.first?.title == "1950-luvun albumit" && page(c).topics.first?.count == 1)
+    }
+
+    @Test func theKeysGoThroughThePhotos() {
+        let p = page(PageChoice())
+        #expect(p.blocks == [["k1", "k2", "k3"], ["j1", "j2"], ["m1", "m2", "v1"], ["v2"]])
+        #expect(p.photo(.photos(1), from: "k1") == "k2")
+        #expect(p.photo(.photos(10), from: "k1") == "k3")
+        #expect(p.photo(.photos(1), from: "k3") == nil)
+        #expect(p.photo(.photos(-1), from: "k1") == nil)
+        #expect(p.photo(.first, from: "k3") == "k1" && p.photo(.last, from: "k1") == "k3")
+        #expect(p.photo(.block(1), from: "k2") == "j1" && p.photo(.block(-1), from: "m2") == "j1")
+        #expect(p.photo(.block(-1), from: "k2") == nil && p.photo(.block(1), from: "v2") == nil)
+        // The loose photos are one list over the decades.
+        #expect(p.photo(.photos(1), from: "v1") == "v2")
+        // A hidden photo has no other photo beside it.
+        var c = PageChoice()
+        c.looseFilter.selection = "bw"
+        #expect(page(c).photo(.photos(1), from: "v1") == nil && page(c).sequence(of: "v1") == ["v1"])
+    }
+
+    @Test func aPhotoMovesInItsOwnPlace() {
+        let p = page(PageChoice())
+        let album = p.order(moving: "k1", by: 1)
+        #expect(album?.place == .album("k1") && album?.photos == ["k2", "k1", "k3"])
+        #expect(p.order(moving: "k3", by: 1) == nil && p.order(moving: "k1", by: -1) == nil)
+        let loose = p.order(moving: "v1", by: -1)
+        #expect(loose?.place == .loose(decade: 1950) && loose?.photos == ["m1", "v1", "m2"])
+        // A loose photo does not move to the next decade.
+        #expect(p.order(moving: "v1", by: 1) == nil)
+    }
+}
+
 @Suite struct LooseFilters {
     /// Four loose photos: two black and white from the 1950s, two colour photos from the 1980s. Two photos have tags.
     func sorting(_ state: UserState = UserState()) -> Sorting {

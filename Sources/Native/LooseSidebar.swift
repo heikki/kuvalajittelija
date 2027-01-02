@@ -53,7 +53,7 @@ struct LooseSidebar: View {
     }
 
     var panel: some View {
-        let sections = ui.looseSections()
+        let sections = ui.page.looseSections
         return VStack(alignment: .leading, spacing: headerGap) {
             header
                 .padding(.horizontal, Self.margin)
@@ -104,10 +104,7 @@ struct LooseSidebar: View {
     /// The menu is also the title: its first choice tells the name of the side bar and the count of the photos.
     var header: some View {
         HStack(spacing: 12) {
-            let decade = ui.choice.decade
-            let all = LooseFilter.all(store.sorting, decade: decade)
-            let groups = ui.looseFilter.groups(store.sorting, decade: decade)
-            let now = groups.flatMap(\.choices).first { $0.id == ui.looseFilter.selection } ?? all
+            let (all, groups, now) = ui.page.looseMenu
             PillMenu(title: "\(now.title) (\(now.count))") {
                 Picker("Näytä irtokuvat", selection: $ui.looseFilter.selection) {
                     Text(verbatim: "\(all.title) (\(all.count))").tag(all.id)

@@ -11,6 +11,10 @@ _Avoid_: Group
 **Loose photo**:
 A photo of the project that is in no **Album**.
 
+**Page**:
+The **Albums** and the **Loose photos** that the window shows now, after the choice of a decade and the filters.
+_Avoid_: View, screen
+
 **Export**:
 One write of all **Albums** of the project to Photos.
 _Avoid_: Publish, sync

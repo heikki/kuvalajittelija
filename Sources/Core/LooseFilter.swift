@@ -35,6 +35,9 @@ struct LooseFilter: Equatable {
     /// The id of the selected choice. An empty id shows all loose photos.
     var selection = ""
 
+    /// True when the filter shows only the photos of one decade.
+    var isDecade: Bool { selection.hasPrefix("d") }
+
     init(selection: String = "") { self.selection = selection }
 
     /// True when a loose photo matches a choice. An unknown choice matches all photos.

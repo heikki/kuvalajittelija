@@ -38,7 +38,7 @@ struct TimelineView: View {
     }
 
     var body: some View {
-        let timeline = ui.timeline(), titles = ui.choice.showsTitles
+        let timeline = ui.page.decades, titles = ui.choice.showsTitles
         ScrollViewReader { scroll in
         // The decades on the left, the albums in the middle, the loose photos on the right.
         // Each has its header at the top of the window.
@@ -63,7 +63,7 @@ struct TimelineView: View {
                                     // A title that goes away must not choose the sticky title with its old place.
                                     .onDisappear { headers.top[decade.decade] = nil }
                             }
-                            ForEach(decade.years.flatMap(\.albums)) { album in
+                            ForEach(decade.albums) { album in
                                 AlbumRow(album: album, store: store, ui: ui, images: images, size: thumbSize)
                                     .id(album.key)
                             }
@@ -167,7 +167,7 @@ struct EmptyPage: View {
     let ui: TimelineState
 
     var body: some View {
-        let filter = ui.filter, elsewhere = ui.matches().reduce(0) { $0 + $1.years.reduce(0) { $0 + $1.albums.count } }
+        let filter = ui.filter, elsewhere = ui.page.foundInAllYears
         let topic = AlbumFilter.topics.first { $0.pattern == filter.topic }?.title ?? ""
         // An empty project has nothing to look for.
         if filter.isOn || ui.choice.decade != nil {

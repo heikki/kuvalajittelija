@@ -34,7 +34,7 @@ final class TimelineState {
         if store.timeline.contains(where: { $0.decade == stored }) { choice.choose(stored) }
     }
 
-    /// The decade and the filter that the page shows. The side bar of the decades sets the decade.
+    /// The decade and the filters that the page shows. The side bar of the decades sets the decade.
     var choice = PageChoice()
     private static let decadeKey = "decade"
 
@@ -43,8 +43,6 @@ final class TimelineState {
         endSearch()
         choice.choose(decade)
         if !choice.filter.isOn { UserDefaults.standard.set(decade ?? 0, forKey: Self.decadeKey) }
-        // The other decades have no place in the side bar of the loose photos then.
-        if decade != nil, looseFilter.selection.hasPrefix("d") { looseFilter.selection = "" }
     }
 
     /// Sets the page for a picture of KL_SNAP: KL_DECADE=1970 (0 for all years), KL_TOPIC=<pattern>, KL_SEARCH=<text>,
@@ -76,26 +74,13 @@ final class TimelineState {
         if searching { searching = false }
     }
 
-    /// The albums of all years that the filter shows. The loose photos are in the side bar.
-    func matches() -> [Decade] {
-        let sorting = store.sorting
-        return filter.apply(to: store.timeline) { sorting.yearLabel(of: $0.key, photos: $0.photos).text } name: { sorting.name(of: $0) }
-    }
-
-    /// The decades of the page.
-    func timeline() -> [Decade] { choice.apply(to: matches()) }
+    /// What the window shows now. A view reads its own part of it.
+    var page: Page { choice.page(of: store.sorting, store.timeline) }
 
     /// The filter of the loose photos in the side bar. The menu of the side bar sets it.
-    var looseFilter = LooseFilter()
-
-    /// The loose photos that the side bar shows, by decade.
-    func looseSections() -> [LooseFilter.Section] {
-        looseFilter.sections(store.timeline, store.sorting, decade: choice.decade)
-    }
-
-    /// The shown loose photos of the section of a photo, in the order of the side bar. The lightbox moves a photo in this list.
-    func looseGroup(of photo: String) -> [String] {
-        looseSections().first { $0.photos.contains(photo) }?.photos ?? [photo]
+    var looseFilter: LooseFilter {
+        get { choice.looseFilter }
+        set { choice.looseFilter = newValue }
     }
 
     /// Puts some photos into a place in one action, with the shown photos of the place in the given order.
@@ -132,7 +117,7 @@ final class TimelineState {
         if flags.contains(.command) {
             select { $0.toggle(photo) }
         } else if flags.contains(.shift) {
-            let group = blocks().first { $0.contains(photo) } ?? [photo]
+            let group = page.blocks.first { $0.contains(photo) } ?? [photo]
             select { $0.extend(to: photo, in: group) }
         } else if !selection.isEmpty {
             select { $0.clear() }
@@ -143,7 +128,7 @@ final class TimelineState {
 
     /// The photos that a drag or the menu of a photo moves: the selection in the order of the page, or only the photo.
     func group(of photo: String) -> [String] {
-        selection.group(of: photo, in: blocks())
+        selection.group(of: photo, in: page.blocks)
     }
 
     /// Esc clears the selection. A text field and the lightbox keep their own Esc.
@@ -273,21 +258,6 @@ final class TimelineState {
         openZoom = frames.zoom(photo)
         endSearch()
         lightbox = photo
-    }
-
-    /// The albums in the order of the page, then the decades of the side bar, with their photos.
-    /// The selection uses this order.
-    func blocks() -> [[String]] {
-        timeline().flatMap { d in d.years.flatMap { $0.albums.map(\.photos) } } + looseSections().map(\.photos)
-    }
-
-    /// The photos that the arrow keys go through: the album of the photo, or all loose photos that the side bar shows.
-    func sequence(of photo: String) -> [String] {
-        let sorting = store.sorting
-        let place = sorting.place(of: photo)
-        if place != loosePlace { return sorting.album(place)?.photos ?? [photo] }
-        let shown = looseSections().flatMap(\.photos)
-        return shown.contains(photo) ? shown : [photo]
     }
 
     /// Joins an album to another album and shows the result.
